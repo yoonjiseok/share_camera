@@ -7,8 +7,8 @@ import { errorMessage } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { isInviteCode, savePendingInvite } from '../../invite/pendingInvite';
 import { Alert } from '../../ui/alert';
-import { Button, Card, Centered, ErrorState, Loading, styles } from '../../ui/components';
-import { spacing } from '../../ui/theme';
+import { Button, Card, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
+import { colors, spacing, type } from '../../ui/theme';
 
 // Opened from https://<INVITE_HOST>/i/{code} or sharecamera://i/{code}.
 export default function InviteScreen() {
@@ -54,26 +54,37 @@ export default function InviteScreen() {
   }
   if (!preview.data?.valid) {
     return (
-      <Centered>
-        <Text style={styles.title}>쓸 수 없는 초대예요</Text>
-        <Text style={styles.message}>
-          링크가 만료됐거나 새 링크로 바뀌었어요.{'\n'}친구에게 새 링크를 부탁해 주세요.
-        </Text>
-        <Button title="닫기" variant="secondary" onPress={goHome} />
-      </Centered>
+      <Screen>
+        <EmptyState
+          title="쓸 수 없는 초대예요"
+          message={'링크가 만료됐거나 새 링크로 바뀌었어요.\n친구에게 새 링크를 부탁해 주세요.'}>
+          <Button title="닫기" variant="outline" size="md" onPress={goHome} style={{ marginTop: spacing.lg }} />
+        </EmptyState>
+      </Screen>
     );
   }
 
   return (
-    <View style={[styles.screen, { padding: spacing.lg, justifyContent: 'center', gap: spacing.lg }]}>
-      <Card style={{ alignItems: 'center', padding: spacing.xl }}>
-        <Text style={styles.muted}>초대받은 방</Text>
-        <Text style={[styles.title, { textAlign: 'center' }]}>{preview.data.roomName}</Text>
-        <Text style={styles.muted}>멤버 {preview.data.memberCount}명</Text>
-      </Card>
-      <Button title="들어가기" onPress={() => void enter()} loading={accept.isPending} />
-      {!signedIn && <Text style={styles.message}>로그인한 뒤 바로 이 방으로 이어져요.</Text>}
-    </View>
+    <Screen style={{ padding: spacing.xl }}>
+      <View style={{ flex: 1, justifyContent: 'center' }}>
+        <Card style={{ alignItems: 'center', paddingVertical: 40, gap: spacing.sm }}>
+          <Text style={type.caption}>초대받은 모임방</Text>
+          <Text accessibilityRole="header" style={[type.title, { textAlign: 'center' }]}>
+            {preview.data.roomName}
+          </Text>
+          <Text style={type.caption}>친구 {preview.data.memberCount}명이 함께하고 있어요</Text>
+        </Card>
+      </View>
+      <View style={{ gap: spacing.xs }}>
+        {!signedIn && (
+          <Text style={[type.caption, { textAlign: 'center', color: colors.grey, marginBottom: spacing.sm }]}>
+            로그인한 뒤 바로 이 방으로 이어져요.
+          </Text>
+        )}
+        <Button title="방에 들어가기" onPress={() => void enter()} loading={accept.isPending} />
+        <Button title="나중에 할게요" variant="text" size="sm" onPress={goHome} />
+      </View>
+    </Screen>
   );
 }
 

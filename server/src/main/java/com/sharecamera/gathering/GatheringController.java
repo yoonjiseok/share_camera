@@ -42,6 +42,12 @@ public class GatheringController {
         return gatheringService.end(userId, gatheringId);
     }
 
+    @GetMapping("/v1/gatherings/{gatheringId}")
+    public GatheringDetailResponse detail(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("gatheringId") UUID gatheringId) {
+        return gatheringService.detail(userId, gatheringId);
+    }
+
     @GetMapping("/v1/rooms/{roomId}/gatherings")
     public GatheringListResponse list(
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("roomId") UUID roomId) {

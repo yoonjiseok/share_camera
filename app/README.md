@@ -2,8 +2,10 @@
 
 React Native (Expo, development build) app. The binding spec is `../CLAUDE.md`.
 
-Current phase: 뼈대 — login, rooms, invite link + QR, gathering start/end.
-Camera, upload, album, hearts, subscription and notifications are not built yet.
+Built: login, rooms, invite link + QR, gatherings, app camera, upload queue, "모임 사진 가져오기",
+album (filter, sort, viewer, hearts, remove, save), limit and paywall, subscription, notifications,
+report and block. Nothing here has been run on a phone or simulator yet — see "Not verified on a
+device" below.
 
 ## Setup
 
@@ -31,17 +33,93 @@ Set these in your shell or in a local env file that is not committed. Never comm
 | `EXPO_PUBLIC_API_BASE_URL` | Server base URL, without a trailing slash | `http://localhost:8080` |
 | `EXPO_PUBLIC_INVITE_HOST` | Host of the invite link `https://<INVITE_HOST>/i/{code}`. Adds iOS associated domains and Android app links at build time | unset (https invite links do not open the app) |
 | `EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY` | Kakao native app key, passed to the Kakao config plugin at build time | `<KAKAO_NATIVE_APP_KEY>` placeholder (Kakao login fails) |
+| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | RevenueCat public SDK key for the App Store app | `<REVENUECAT_IOS_KEY>` placeholder (the paywall says purchases are unavailable) |
+| `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | RevenueCat public SDK key for the Play Store app | `<REVENUECAT_ANDROID_KEY>` placeholder (same) |
+| `EXPO_PUBLIC_SUPPORT_CONTACT` | Operator contact shown in settings (required by store review for apps with user content) | `<SUPPORT_CONTACT>` placeholder (settings says it will be shown before launch) |
 
 Changing `EXPO_PUBLIC_INVITE_HOST` or `EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY` needs a new native build.
 On the Android emulator, `localhost` is the emulator itself; use `http://10.0.2.2:8080`.
 
-### Needed outside this repo before login and invite links work
+### Needed outside this repo
 
 - Kakao Developers: register iOS bundle id `com.sharecamera.app`, Android package
   `com.sharecamera.app` and the Android key hash.
-- Apple: enable the Sign in with Apple capability for the bundle id.
+- Apple: enable the Sign in with Apple capability and Push Notifications for the bundle id.
 - Invite host: serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`
   for paths `/i/*`.
+- Firebase (push notifications): put `GoogleService-Info.plist` and `google-services.json` from the
+  Firebase console in this folder (`app/`), and upload the APNs key to Firebase. Until **both**
+  files exist, `app.config.ts` leaves the Firebase plugins out, so `expo config` / prebuild keep
+  working and the app runs without push. Decide whether these files are committed; they are not
+  secrets, but they are not in the repo today.
+- RevenueCat: create the monthly subscription product in App Store Connect and Play Console, attach
+  it to the **current offering** as the monthly package, and point the webhook at the server. The
+  app sets RevenueCat's app user id to our user id and the subscriber attribute `roomId` before a
+  purchase or restore.
+
+## Browser preview
+
+```sh
+npx expo start --web --port 8081   # against a server started with the "local" profile
+```
+
+For looking at screens on a machine without Xcode / Android SDK. Platform files (`*.web.ts(x)`)
+stand in for native modules; the native files stay the real implementation.
+
+| Native | Browser stand-in |
+| --- | --- |
+| Kakao / Apple login | prompt for a name, token `dev:{name}` (local server only) |
+| Keychain token storage | `sessionStorage` (one login per tab) |
+| App camera (VisionCamera) | webcam via `getUserMedia`; without one, the shutter opens a file chooser |
+| QR scanner | paste the invite link |
+| Upload queue storage and background upload | in-memory queue, `fetch` PUT; nothing survives a reload |
+| Photo library scan / system photo picker | file chooser; capture time = the file's modified time |
+| Save to the phone's library | browser download |
+| Store purchase (RevenueCat) | `POST /v1/dev/rooms/{roomId}/subscription` after a confirm dialog; restore is unavailable |
+| Push notifications (FCM) | none; screens still reload on focus and by polling |
+| Share sheet / alerts | `window.prompt` / `window.alert` / `window.confirm` |
+
+## How uploads work
+
+`src/upload/queue.ts` (pure logic, unit-tested) + `src/upload/platform.ts` (device side).
+
+1. A photo is put in the queue the moment it is taken or confirmed for import. The queue is saved
+   to device storage right away.
+2. On the device: SHA-256 of the original file's bytes, plus two JPEG copies (longest edge
+   `THUMB_EDGE` / `PREVIEW_EDGE` in `src/constants.ts`). The original is never re-encoded.
+3. `POST /v1/gatherings/{id}/photos` → PUT original + two copies to the returned addresses →
+   `POST /v1/photos/{id}/complete`. `uploads: null` means the server already has it: skipped.
+4. Failures are retried with a growing delay (2 s doubling, capped at 5 min). Errors that cannot
+   succeed (e.g. `GATHERING_CLOSED`) stay in the queue as failed until the user retries or discards.
+5. Upload addresses are never stored or logged. A resumed item first tries `complete`, and asks for
+   new addresses if the server answers `UPLOAD_INCOMPLETE`.
+6. Wi-Fi only: settings → "셀룰러 데이터로 올리기". The queue pauses on cellular and resumes when
+   the network changes.
+7. After the app is closed: transfers use an iOS background URL session, and an
+   `expo-background-task` job re-runs the queue periodically (the OS decides when). The queue also
+   resumes at launch and when the app returns to the foreground.
+
+## Location data
+
+- App camera: no location is passed to the capture call.
+- Import: `src/importing/stripLocation.ts` is the only place that removes location. It zeroes the
+  EXIF GPS directory in place (`src/importing/exifGps.ts`): same file size, no re-encoding. If it
+  cannot fully read the EXIF block, or the file still mentions GPS coordinates in XMP text, the
+  photo is **not uploaded** and the user is told. It runs on iPhone, Android and the browser preview.
+- This is unit-tested on synthetic JPEG-style data only. Whether it works on real iPhone HEIC files
+  is the open item in `../CLAUDE.md` and still has to be tested on a device.
+- Android never requests `READ_MEDIA_IMAGES` / `ACCESS_MEDIA_LOCATION` (blocked in `app.config.ts`);
+  import starts from the system photo picker.
+
+## Not verified on a device
+
+No simulator or phone was available. Typecheck, lint, unit tests, `expo-doctor` and JS bundling for
+web and iOS pass; that says nothing about native behaviour. Still to check on real devices:
+VisionCamera capture (quality, max resolution, flash, zoom, HEIC vs JPEG), saving to the library,
+background upload after the app is closed, the iPhone library scan and HEIC location removal, the
+Android photo picker (returns untouched originals without location?), RevenueCat purchase / restore,
+FCM token registration and notification taps, universal links, and the native build itself
+(Firebase needs static frameworks on iOS: `useFrameworks: 'static'` is set).
 
 ## Scripts
 
@@ -60,8 +138,15 @@ any server API change, run `npm run gen:api` and fix what `npm run typecheck` re
 
 ## Layout
 
-- `src/app/` — screens (Expo Router). `i/[code]` is the invite deep link.
+- `src/app/` — screens (Expo Router). `i/[code]` is the invite deep link; `rooms/[roomId]/` room,
+  invite, settings, paywall; `gatherings/[gatheringId]/` album, camera, import.
 - `src/api/` — fetch client with token refresh, endpoints, Korean error messages.
 - `src/auth/` — session state, secure token storage, Kakao / Apple sign-in.
 - `src/invite/` — invite code kept while the user logs in.
-- `src/ui/` — theme and shared components.
+- `src/camera/` — app camera and QR scanner (VisionCamera; webcam stand-in for the browser).
+- `src/upload/` — upload queue, device file work, status text.
+- `src/importing/` — "모임 사진 가져오기": candidates, location removal.
+- `src/album/` — limit / lock display logic, viewer, saving originals.
+- `src/billing/` — RevenueCat purchase and restore. `src/push/` — FCM.
+- `src/settings/` — device-local settings (cellular upload, save to library).
+- `src/ui/` — theme (`theme.ts`), icons, shared components. Font: Noto Sans KR.

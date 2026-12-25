@@ -5,6 +5,8 @@ import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
+import com.sharecamera.photo.PhotoRemover;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -19,9 +21,11 @@ public class UserService {
     private static final Pattern PROFILE_COLOR = Pattern.compile("^#[0-9A-Fa-f]{6}$");
 
     private final JdbcClient jdbc;
+    private final PhotoRemover photoRemover;
 
-    public UserService(JdbcClient jdbc) {
+    public UserService(JdbcClient jdbc, PhotoRemover photoRemover) {
         this.jdbc = jdbc;
+        this.photoRemover = photoRemover;
     }
 
     public boolean isActive(UUID userId) {
@@ -113,14 +117,28 @@ public class UserService {
                 .update();
     }
 
+    /** Logout on a device: forget its push token. Only the caller's own token can be removed. */
+    @Transactional
+    public void unregisterDevice(UUID userId, String pushToken) {
+        if (pushToken == null || pushToken.isBlank()) {
+            throw new ApiException(ErrorCode.VALIDATION, "알림 정보가 비어 있어요.");
+        }
+        jdbc.sql("DELETE FROM devices WHERE user_id = :userId AND push_token = :pushToken")
+                .param("userId", userId)
+                .param("pushToken", pushToken)
+                .update();
+    }
+
     /**
-     * Withdrawal (CLAUDE.md "탈퇴"), for the tables that exist in this phase:
-     * erase login identities and device info, blank the nickname.
-     * TODO(photos phase): also remove every photo the user uploaded, as CLAUDE.md requires.
+     * Withdrawal (CLAUDE.md "탈퇴"): take out every photo the user uploaded (their files are
+     * queued for deletion), erase login identities and device info, blank the nickname.
+     * A subscription the user pays for stays until its paid period ends, as when leaving a room.
      */
     @Transactional
     public void withdraw(UUID userId) {
-        OffsetDateTime now = Db.ts(Db.now());
+        Instant at = Db.now();
+        photoRemover.removeAllOfUploader(userId, at);
+        OffsetDateTime now = Db.ts(at);
         jdbc.sql("UPDATE room_members SET left_at = :now WHERE user_id = :id AND left_at IS NULL")
                 .param("now", now)
                 .param("id", userId)

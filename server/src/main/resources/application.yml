@@ -36,5 +36,59 @@ app:
     # Hypothesis value: auto close after this long since the last photo.
     auto-close-after: 3h
     auto-close-check-interval: PT5M
+    # Hypothesis value (new): how long after a gathering closed "import" uploads are still accepted.
+    import-window: 24h
+  limit:
+    # Hypothesis value: free photos per gathering, counted across the whole room.
+    free-photos-per-gathering: 100
+    # Hypothesis value: how long a locked photo is kept before it is removed.
+    locked-retention: 30d
+    # Hypothesis value: free rooms keep a gathering's photos this long after it ended.
+    free-retention: 30d
+    # Hypothesis value: "locked photos will be deleted" notice this long before removal.
+    deletion-notice: 3d
+    # Hypothesis value: pending rows older than this are deleted.
+    pending-retention: 7d
+    # Hypothesis value (new): the "limit approaching" push is sent when a gathering reaches this many photos.
+    approaching-at: 80
+  storage:
+    # Cloudflare R2 S3 endpoint, e.g. https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+    endpoint: ${STORAGE_ENDPOINT}
+    # Optional: host used in presigned URLs when clients reach the storage under another address
+    # than the server does (local preview in Docker). Empty = same as endpoint.
+    public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:}
+    region: ${STORAGE_REGION:auto}
+    bucket: ${STORAGE_BUCKET}
+    access-key-id: ${STORAGE_ACCESS_KEY_ID}
+    secret-access-key: ${STORAGE_SECRET_ACCESS_KEY}
+    upload-url-ttl: 1h
+    view-url-ttl: 15m
+    original-url-ttl: 5m
+    deletion-interval: PT1H
+  push:
+    # Firebase service account JSON (the file's content). Empty = push sending is a no-op.
+    fcm-credentials-json: ${FCM_CREDENTIALS_JSON:}
+    # New-photo pushes are batched per gathering: sent after this long without a new photo,
+    # or at the latest max-delay after the first unsent photo.
+    new-photo-quiet-period: 1m
+    new-photo-max-delay: 5m
+    new-photo-flush-interval: PT15S
+  subscription:
+    # Hypothesis value: monthly price shown by the app (the store decides what is charged).
+    price-krw: 3900
+    # Hypothesis value: download period after the paid period ended.
+    grace: 30d
+    # A late renewal webhook must not flip a paying room to "grace": wait this long past the period end.
+    period-end-slack: 1h
+    transition-check-interval: PT1H
+    # Value RevenueCat sends in the Authorization header of every webhook. Empty = all webhooks rejected.
+    revenuecat-webhook-auth: ${REVENUECAT_WEBHOOK_AUTH:}
+  report:
+    # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
+    operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}
+  jobs:
+    # Daily jobs (locked photo expiry, free retention, deletion notice, pending cleanup).
+    daily-cron: "0 0 4 * * *"
+    daily-zone: Asia/Seoul
   scheduling:
     enabled: true

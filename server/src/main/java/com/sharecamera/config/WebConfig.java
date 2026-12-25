@@ -18,8 +18,10 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         // Public endpoints: login, refresh, and the invite preview (GET /v1/invites/{code}).
         // "/v1/invites/*" matches only the single-segment preview path, not ".../accept".
+        // The RevenueCat webhook carries no bearer token; it checks its own shared secret header.
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/v1/**")
-                .excludePathPatterns("/v1/auth/login", "/v1/auth/refresh", "/v1/invites/*");
+                .excludePathPatterns(
+                        "/v1/auth/login", "/v1/auth/refresh", "/v1/invites/*", "/v1/webhooks/revenuecat");
     }
 }

@@ -4,9 +4,10 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { Alert } from '../ui/alert';
-import { Button, styles } from '../ui/components';
+import { Button, Screen } from '../ui/components';
+import { Icon } from '../ui/Icon';
 import { ProfileFields } from '../ui/ProfileFields';
-import { colors, spacing } from '../ui/theme';
+import { colors, spacing, TOUCH, type } from '../ui/theme';
 
 export default function OnboardingScreen() {
   const { state, updateProfile, signOut } = useAuth();
@@ -31,39 +32,48 @@ export default function OnboardingScreen() {
   }
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { padding: spacing.lg, gap: spacing.lg }]}
-      keyboardShouldPersistTaps="handled">
-      <Text style={styles.message}>친구들에게 보일 이름과 색을 골라 주세요.</Text>
-      <ProfileFields
-        nickname={nickname}
-        profileColor={profileColor}
-        onChangeNickname={setNickname}
-        onChangeColor={setProfileColor}
-      />
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: ageConfirmed }}
-        onPress={() => setAgeConfirmed((value) => !value)}
-        style={styles.row}>
-        <View
-          style={{
-            width: 24,
-            height: 24,
-            borderRadius: 6,
-            borderWidth: 2,
-            borderColor: ageConfirmed ? colors.primary : colors.border,
-            backgroundColor: ageConfirmed ? colors.primary : colors.surface,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}>
-          {ageConfirmed && <Text style={{ color: colors.surface, fontWeight: '700' }}>✓</Text>}
+    <Screen tone="surface">
+      <ScrollView
+        contentContainerStyle={{ padding: spacing.xxl, gap: spacing.xxl, flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled">
+        <View style={{ gap: spacing.sm, marginTop: spacing.xxl }}>
+          <Text accessibilityRole="header" style={type.title}>
+            프로필 만들기
+          </Text>
+          <Text style={[type.body, { color: colors.grey }]}>친구들에게 보일 이름과 색을 골라 주세요.</Text>
         </View>
-        <Text style={styles.body}>만 14세 이상이에요 (필수)</Text>
-      </Pressable>
-      <Button title="시작하기" onPress={submit} disabled={!canSubmit} loading={saving} />
-      <Button title="다른 계정으로 로그인" variant="secondary" onPress={() => void signOut()} />
-    </ScrollView>
+        <ProfileFields
+          nickname={nickname}
+          profileColor={profileColor}
+          onChangeNickname={setNickname}
+          onChangeColor={setProfileColor}
+        />
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: ageConfirmed }}
+          onPress={() => setAgeConfirmed((value) => !value)}
+          style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+          <View
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 7,
+              borderWidth: 2,
+              borderColor: ageConfirmed ? colors.accent : colors.lineStrong,
+              backgroundColor: ageConfirmed ? colors.accent : colors.surface,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}>
+            {ageConfirmed && <Icon name="check" size={16} color={colors.surface} strokeWidth={3} />}
+          </View>
+          <Text style={type.bodyMedium}>만 14세 이상이에요 (필수)</Text>
+        </Pressable>
+        <View style={{ flex: 1 }} />
+        <View style={{ gap: spacing.xs }}>
+          <Button title="시작하기" onPress={submit} disabled={!canSubmit} loading={saving} />
+          <Button title="다른 계정으로 로그인" variant="text" size="sm" onPress={() => void signOut()} />
+        </View>
+      </ScrollView>
+    </Screen>
   );
 }

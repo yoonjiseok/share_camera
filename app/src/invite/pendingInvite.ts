@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { deleteItem, getItem, setItem } from './kv';
 
 // Invite code the user opened before finishing login / onboarding.
 const KEY = 'sharecamera.pendingInvite';
@@ -11,17 +11,17 @@ export function isInviteCode(value: unknown): value is string {
 
 export async function savePendingInvite(code: string): Promise<void> {
   if (!isInviteCode(code)) return;
-  await SecureStore.setItemAsync(KEY, code);
+  await setItem(KEY, code);
 }
 
 // Returns the stored code and removes it, so the invite is continued only once.
 export async function takePendingInvite(): Promise<string | null> {
-  const code = await SecureStore.getItemAsync(KEY);
+  const code = await getItem(KEY);
   if (code === null) return null;
-  await SecureStore.deleteItemAsync(KEY);
+  await deleteItem(KEY);
   return isInviteCode(code) ? code : null;
 }
 
 export async function clearPendingInvite(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
+  await deleteItem(KEY);
 }

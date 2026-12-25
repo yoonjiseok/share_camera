@@ -1,15 +1,24 @@
 // Provisional client-side values. The length limits mirror the server's validation
 // (UserService / RoomService); keep them in step. Confirm with the product owner before launch.
 export const PROFILE_COLORS = [
-  '#FF8A7A',
-  '#FFB45E',
-  '#F5D04C',
-  '#8FD694',
-  '#6CC5D9',
-  '#7E9BF2',
-  '#B58AF0',
-  '#F28AC0',
+  '#F3D3DC',
+  '#F2D9C9',
+  '#F6E3B8',
+  '#E9E2C8',
+  '#D7E3D2',
+  '#CFE1E6',
+  '#D9DDEF',
+  '#E3D9F2',
 ] as const;
 
 export const NICKNAME_MAX_LENGTH = 20;
 export const ROOM_NAME_MAX_LENGTH = 30;
+
+// Client-only display values (not server rules).
+// Longest edge of the two downscaled copies made on the device before upload.
+export const THUMB_EDGE = 480;
+export const PREVIEW_EDGE = 2048;
+// Used photos / limit at which the album and camera start showing "한도 임박".
+export const NEAR_LIMIT_RATIO = 0.9;
+// How often the album and camera reload while a gathering is open (no websockets).
+export const OPEN_GATHERING_POLL_MS = 10_000;

@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Room fields plus members and the open gathering, as one flat JSON object. */
+/** Room fields plus members, the open gathering and the caller's notification switches, as one flat JSON object. */
 public record RoomDetailResponse(
         UUID id,
         String name,
@@ -13,12 +13,18 @@ public record RoomDetailResponse(
         int maxMembers,
         UUID openGatheringId,
         Instant createdAt,
+        boolean subscribed,
         List<Member> members,
-        GatheringResponse openGathering) {
+        GatheringResponse openGathering,
+        Notifications notifications) {
 
     public record Member(UUID userId, String nickname, String profileColor, Instant joinedAt) {}
 
-    public static RoomDetailResponse of(RoomResponse room, List<Member> members, GatheringResponse openGathering) {
+    /** The caller's per-room notification switches. */
+    public record Notifications(boolean gathering, boolean newPhoto) {}
+
+    public static RoomDetailResponse of(
+            RoomResponse room, List<Member> members, GatheringResponse openGathering, Notifications notifications) {
         return new RoomDetailResponse(
                 room.id(),
                 room.name(),
@@ -26,7 +32,9 @@ public record RoomDetailResponse(
                 room.maxMembers(),
                 room.openGatheringId(),
                 room.createdAt(),
+                room.subscribed(),
                 members,
-                openGathering);
+                openGathering,
+                notifications);
     }
 }

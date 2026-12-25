@@ -19,6 +19,8 @@ public class UserController {
 
     public record RegisterDeviceRequest(String platform, String pushToken) {}
 
+    public record UnregisterDeviceRequest(String pushToken) {}
+
     private final UserService userService;
 
     public UserController(UserService userService) {
@@ -47,5 +49,12 @@ public class UserController {
     public void registerDevice(
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @RequestBody RegisterDeviceRequest request) {
         userService.registerDevice(userId, request.platform(), request.pushToken());
+    }
+
+    @DeleteMapping("/v1/devices")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void unregisterDevice(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @RequestBody UnregisterDeviceRequest request) {
+        userService.unregisterDevice(userId, request.pushToken());
     }
 }

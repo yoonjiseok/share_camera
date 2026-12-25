@@ -11,6 +11,10 @@ public enum ErrorCode {
     INVITE_INVALID(HttpStatus.GONE),
     GATHERING_ALREADY_OPEN(HttpStatus.CONFLICT),
     AGE_NOT_CONFIRMED(HttpStatus.FORBIDDEN),
+    PHOTO_LOCKED(HttpStatus.FORBIDDEN),
+    GATHERING_CLOSED(HttpStatus.CONFLICT),
+    UPLOAD_INCOMPLETE(HttpStatus.CONFLICT),
+    ALREADY_SUBSCRIBED_ELSEWHERE(HttpStatus.CONFLICT),
     INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final HttpStatus status;

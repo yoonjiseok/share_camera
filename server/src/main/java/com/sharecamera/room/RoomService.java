@@ -10,6 +10,7 @@ import com.sharecamera.gathering.GatheringResponse;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -27,7 +28,9 @@ public class RoomService {
                    (SELECT count(*) FROM room_members m
                      WHERE m.room_id = r.id AND m.left_at IS NULL) AS member_count,
                    (SELECT g.id FROM gatherings g
-                     WHERE g.room_id = r.id AND g.status = 'open') AS open_gathering_id
+                     WHERE g.room_id = r.id AND g.status = 'open') AS open_gathering_id,
+                   EXISTS (SELECT 1 FROM subscriptions s
+                            WHERE s.room_id = r.id AND s.status IN ('active', 'grace')) AS subscribed
               FROM rooms r
             """;
 
@@ -107,7 +110,38 @@ public class RoomService {
                 .optional()
                 .orElse(null);
 
-        return RoomDetailResponse.of(room, members, openGathering);
+        return RoomDetailResponse.of(room, members, openGathering, notifications(userId, roomId));
+    }
+
+    /** Switches the caller's notifications for this room. Null fields are left unchanged. */
+    @Transactional
+    public RoomDetailResponse.Notifications updateNotifications(
+            UUID userId, UUID roomId, Boolean gathering, Boolean newPhoto) {
+        requireMember(roomId, userId);
+        jdbc.sql("""
+                        UPDATE room_members
+                           SET notify_gathering = COALESCE(:gathering, notify_gathering),
+                               notify_new_photo = COALESCE(:newPhoto, notify_new_photo)
+                         WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
+                        """)
+                .param("gathering", gathering, Types.BOOLEAN)
+                .param("newPhoto", newPhoto, Types.BOOLEAN)
+                .param("roomId", roomId)
+                .param("userId", userId)
+                .update();
+        return notifications(userId, roomId);
+    }
+
+    private RoomDetailResponse.Notifications notifications(UUID userId, UUID roomId) {
+        return jdbc.sql("""
+                        SELECT notify_gathering, notify_new_photo FROM room_members
+                         WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
+                        """)
+                .param("roomId", roomId)
+                .param("userId", userId)
+                .query((rs, n) -> new RoomDetailResponse.Notifications(
+                        rs.getBoolean("notify_gathering"), rs.getBoolean("notify_new_photo")))
+                .single();
     }
 
     @Transactional
@@ -198,6 +232,7 @@ public class RoomService {
                 rs.getInt("member_count"),
                 rs.getInt("max_members"),
                 Db.uuid(rs, "open_gathering_id"),
-                Db.instant(rs, "created_at"));
+                Db.instant(rs, "created_at"),
+                rs.getBoolean("subscribed"));
     }
 }

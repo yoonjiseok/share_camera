@@ -3,13 +3,25 @@ import { config } from '../config';
 import { createApiClient } from './client';
 import type {
   AuthProvider,
+  BlockedUser,
+  DevicePlatform,
   Gathering,
+  GatheringDetail,
+  HeartState,
   Invite,
   InvitePreview,
   LoginResponse,
+  OriginalUrl,
+  Photo,
+  PhotoPage,
+  PhotoSort,
   Room,
   RoomDetail,
+  RoomNotifications,
+  Subscription,
   UpdateMeRequest,
+  UploadStart,
+  UploadStartRequest,
   User,
 } from './types';
 
@@ -56,4 +68,53 @@ export const api = {
     client.request<Gathering>('POST', `/v1/gatherings/${id(gatheringId)}/end`),
   listGatherings: (roomId: string) =>
     client.request<{ gatherings: Gathering[] }>('GET', `/v1/rooms/${id(roomId)}/gatherings`),
+  getGathering: (gatheringId: string) =>
+    client.request<GatheringDetail>('GET', `/v1/gatherings/${id(gatheringId)}`),
+
+  // Upload: start -> PUT three files to the returned URLs -> complete.
+  startUpload: (gatheringId: string, body: UploadStartRequest) =>
+    client.request<UploadStart>('POST', `/v1/gatherings/${id(gatheringId)}/photos`, { body }),
+  completeUpload: (photoId: string) =>
+    client.request<Photo>('POST', `/v1/photos/${id(photoId)}/complete`),
+
+  listPhotos: (
+    gatheringId: string,
+    query: { uploaderId?: string; sort?: PhotoSort; cursor?: string; limit?: number } = {},
+  ) => {
+    const params = Object.entries(query)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => `${key}=${id(String(value))}`)
+      .join('&');
+    return client.request<PhotoPage>(
+      'GET',
+      `/v1/gatherings/${id(gatheringId)}/photos${params ? `?${params}` : ''}`,
+    );
+  },
+  // Short-lived address of the original file. Never log it.
+  getOriginalUrl: (photoId: string) =>
+    client.request<OriginalUrl>('GET', `/v1/photos/${id(photoId)}/original-url`),
+  removePhoto: (photoId: string) => client.request<void>('DELETE', `/v1/photos/${id(photoId)}`),
+  setHeart: (photoId: string, hearted: boolean) =>
+    client.request<HeartState>(hearted ? 'PUT' : 'DELETE', `/v1/photos/${id(photoId)}/heart`),
+
+  reportPhoto: (photoId: string, reason: string) =>
+    client.request<void>('POST', '/v1/reports', { body: { photoId, reason } }),
+  listBlocks: () => client.request<{ users: BlockedUser[] }>('GET', '/v1/blocks'),
+  setBlocked: (userId: string, blocked: boolean) =>
+    client.request<void>(blocked ? 'PUT' : 'DELETE', `/v1/blocks/${id(userId)}`),
+
+  updateRoomNotifications: (roomId: string, changes: Partial<RoomNotifications>) =>
+    client.request<RoomNotifications>('PATCH', `/v1/rooms/${id(roomId)}/notifications`, {
+      body: changes,
+    }),
+  getSubscription: (roomId: string) =>
+    client.request<Subscription>('GET', `/v1/rooms/${id(roomId)}/subscription`),
+  // Browser preview only: exists on a server started with the "local" profile.
+  devSetSubscription: (roomId: string, active: boolean) =>
+    client.request<unknown>('POST', `/v1/dev/rooms/${id(roomId)}/subscription`, { body: { active } }),
+
+  registerDevice: (platform: DevicePlatform, pushToken: string) =>
+    client.request<void>('POST', '/v1/devices', { body: { platform, pushToken } }),
+  unregisterDevice: (pushToken: string) =>
+    client.request<void>('DELETE', '/v1/devices', { body: { pushToken } }),
 };

@@ -7,6 +7,7 @@ import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.room.RoomService;
+import com.sharecamera.subscription.SubscriptionService;
 import com.sharecamera.user.UserService;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,14 +31,22 @@ public class GatheringService {
     private final JdbcClient jdbc;
     private final RoomService roomService;
     private final UserService userService;
+    private final SubscriptionService subscriptionService;
     private final Duration autoCloseAfter;
+    private final int freeLimit;
 
     public GatheringService(
-            JdbcClient jdbc, RoomService roomService, UserService userService, AppProperties properties) {
+            JdbcClient jdbc,
+            RoomService roomService,
+            UserService userService,
+            SubscriptionService subscriptionService,
+            AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.userService = userService;
+        this.subscriptionService = subscriptionService;
         this.autoCloseAfter = properties.gathering().autoCloseAfter();
+        this.freeLimit = properties.limit().freePhotosPerGathering();
     }
 
     @Transactional
@@ -97,6 +106,42 @@ public class GatheringService {
                 .param("id", gatheringId)
                 .update();
         return find(gatheringId);
+    }
+
+    /** The gathering with its limit state, counted by the server. */
+    @Transactional(readOnly = true)
+    public GatheringDetailResponse detail(UUID userId, UUID gatheringId) {
+        GatheringResponse gathering = find(gatheringId);
+        roomService.requireMember(gathering.roomId(), userId);
+
+        boolean limitExempt = jdbc.sql("SELECT limit_exempt FROM gatherings WHERE id = :id")
+                .param("id", gatheringId)
+                .query(Boolean.class)
+                .single();
+        int lockedCount = jdbc.sql("""
+                        SELECT count(*) FROM photos
+                         WHERE gathering_id = :id AND status = 'ready' AND locked
+                        """)
+                .param("id", gatheringId)
+                .query(Integer.class)
+                .single();
+        int readyCount = jdbc.sql("SELECT count(*) FROM photos WHERE gathering_id = :id AND status = 'ready'")
+                .param("id", gatheringId)
+                .query(Integer.class)
+                .single();
+        boolean limitApplies = !limitExempt && !subscriptionService.isRoomSubscribed(gathering.roomId());
+        return new GatheringDetailResponse(
+                gathering.id(),
+                gathering.roomId(),
+                gathering.name(),
+                gathering.status(),
+                gathering.startedAt(),
+                gathering.endedAt(),
+                readyCount,
+                limitApplies ? freeLimit : null,
+                readyCount - lockedCount,
+                lockedCount,
+                limitExempt);
     }
 
     @Transactional(readOnly = true)

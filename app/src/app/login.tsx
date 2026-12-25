@@ -1,15 +1,14 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import type { AuthProvider } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { getAppleToken, getKakaoToken } from '../auth/providers';
 import { Alert } from '../ui/alert';
-import { styles } from '../ui/components';
-import { colors, radius, spacing } from '../ui/theme';
+import { Screen } from '../ui/components';
+import { colors, font, radius, spacing, tints, type } from '../ui/theme';
 
 export default function LoginScreen() {
   const { signIn } = useAuth();
@@ -36,31 +35,56 @@ export default function LoginScreen() {
   }
 
   return (
-    <SafeAreaView style={[styles.screen, { padding: spacing.lg }]}>
-      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.sm }}>
-        <Text style={styles.title}>모임 사진,{'\n'}찍으면 바로 모여요</Text>
-        <Text style={styles.message}>
-          친구들과 방을 만들고 함께 찍어 보세요.
-        </Text>
+    <Screen tone="surface" style={{ paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl }}>
+      <View style={{ flex: 1, justifyContent: 'center', gap: spacing.xxl }}>
+        {/* A small photo grid in the mockups' tints, standing in for a gathering's album. */}
+        <View aria-hidden style={{ flexDirection: 'row', gap: 6 }}>
+          {tints.slice(0, 5).map((tint) => (
+            <View key={tint} style={{ flex: 1, aspectRatio: 1, borderRadius: radius.tile, backgroundColor: tint }} />
+          ))}
+        </View>
+        <View style={{ gap: spacing.sm }}>
+          <Text accessibilityRole="header" style={type.display}>
+            모임 사진,{'\n'}찍으면 바로 모여요
+          </Text>
+          <Text style={[type.body, { color: colors.grey }]}>
+            친구들과 방을 만들고 함께 찍으면{'\n'}원본 그대로 한곳에 모여요.
+          </Text>
+        </View>
       </View>
-      <View style={{ gap: spacing.sm, opacity: busy ? 0.6 : 1 }}>
+      <View style={{ gap: spacing.sm }}>
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => login('kakao')}
-          style={[styles.button, { backgroundColor: colors.kakao }]}>
-          <Text style={[styles.buttonText, { color: colors.kakaoText }]}>카카오로 시작하기</Text>
+          style={({ pressed }) => ({
+            minHeight: 56,
+            borderRadius: radius.lg,
+            backgroundColor: colors.kakao,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed || busy ? 0.7 : 1,
+          })}>
+          {busy ? (
+            <ActivityIndicator color={colors.kakaoText} />
+          ) : (
+            <Text style={{ fontFamily: font.bold, fontSize: 17, color: colors.kakaoText }}>카카오로 시작하기</Text>
+          )}
         </Pressable>
         {appleAvailable && (
           <AppleAuthentication.AppleAuthenticationButton
             buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
             buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-            cornerRadius={radius.md}
+            cornerRadius={radius.lg}
             onPress={() => login('apple')}
-            style={{ height: 52 }}
+            style={{ height: 56 }}
           />
         )}
+        <Text style={[type.small, { textAlign: 'center', marginTop: spacing.sm }]}>
+          닉네임과 프로필 색만 받아요. 연락처는 보지 않아요.
+        </Text>
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }

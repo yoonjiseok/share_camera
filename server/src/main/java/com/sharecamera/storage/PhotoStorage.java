@@ -1,0 +1,109 @@
+package com.sharecamera.storage;
+
+import com.sharecamera.config.AppProperties;
+import jakarta.annotation.PreDestroy;
+import java.net.URI;
+import java.time.Duration;
+import org.springframework.stereotype.Component;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+
+/**
+ * Photo files in Cloudflare R2 (S3-compatible API). Photo bytes never pass through this
+ * server: clients upload and download with short-lived presigned URLs, and the server only
+ * signs URLs, checks that objects exist and deletes them. The bucket is never public.
+ *
+ * Presigned URLs must never be logged.
+ */
+@Component
+public class PhotoStorage {
+
+    private final S3Client client;
+    private final S3Presigner presigner;
+    private final String bucket;
+    private final Duration uploadUrlTtl;
+
+    public PhotoStorage(AppProperties properties) {
+        AppProperties.Storage config = properties.storage();
+        this.bucket = config.bucket();
+        this.uploadUrlTtl = config.uploadUrlTtl();
+
+        StaticCredentialsProvider credentials = StaticCredentialsProvider.create(
+                AwsBasicCredentials.create(config.accessKeyId(), config.secretAccessKey()));
+        Region region = Region.of(config.region());
+        // Path-style addressing works with R2 and with MinIO (tests, local preview).
+        S3Configuration s3Configuration =
+                S3Configuration.builder().pathStyleAccessEnabled(true).build();
+
+        this.client = S3Client.builder()
+                .endpointOverride(URI.create(config.endpoint()))
+                .region(region)
+                .credentialsProvider(credentials)
+                .serviceConfiguration(s3Configuration)
+                // S3-compatible stores do not all accept the SDK's default extra checksums.
+                .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+                .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
+                .build();
+
+        String publicEndpoint = config.publicEndpoint() == null || config.publicEndpoint().isBlank()
+                ? config.endpoint()
+                : config.publicEndpoint();
+        this.presigner = S3Presigner.builder()
+                .endpointOverride(URI.create(publicEndpoint))
+                .region(region)
+                .credentialsProvider(credentials)
+                .serviceConfiguration(s3Configuration)
+                .build();
+    }
+
+    /** URL the client PUTs the file to. Valid for the configured upload TTL. */
+    public String presignUpload(String key) {
+        return presigner
+                .presignPutObject(b -> b.signatureDuration(uploadUrlTtl)
+                        .putObjectRequest(r -> r.bucket(bucket).key(key)))
+                .url()
+                .toString();
+    }
+
+    /** URL the client GETs the file from. */
+    public String presignDownload(String key, Duration ttl) {
+        return presigner
+                .presignGetObject(b -> b.signatureDuration(ttl)
+                        .getObjectRequest(r -> r.bucket(bucket).key(key)))
+                .url()
+                .toString();
+    }
+
+    public boolean exists(String key) {
+        try {
+            client.headObject(r -> r.bucket(bucket).key(key));
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    /** Deleting a key that does not exist succeeds, so a retried deletion is harmless. */
+    public void delete(String key) {
+        client.deleteObject(r -> r.bucket(bucket).key(key));
+    }
+
+    @PreDestroy
+    void close() {
+        presigner.close();
+        client.close();
+    }
+}

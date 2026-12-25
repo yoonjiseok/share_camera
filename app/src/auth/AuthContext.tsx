@@ -4,7 +4,10 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 import { api, setSessionExpiredHandler } from '../api';
 import { ApiError } from '../api/errors';
 import type { AuthProvider as LoginProvider, UpdateMeRequest, User } from '../api/types';
+import { signOutOfBilling } from '../billing/purchases';
 import { clearPendingInvite } from '../invite/pendingInvite';
+import { unregisterPush } from '../push/push';
+import { uploadQueue } from '../upload';
 import { signOutOfProviders } from './providers';
 import { tokenStore } from './tokenStore';
 
@@ -48,6 +51,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
 
   const reset = useCallback(async () => {
+    // While the access token still works: stop notifications to this device.
+    await unregisterPush();
+    // Photos still waiting must not go up under the next login.
+    await uploadQueue.clear();
+    await signOutOfBilling();
     await tokenStore.clear();
     await clearPendingInvite();
     await signOutOfProviders();
@@ -83,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: reset,
       deleteAccount: async () => {
+        await unregisterPush();
         await api.deleteMe();
         await reset();
       },

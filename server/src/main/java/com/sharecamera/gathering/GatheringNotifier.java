@@ -1,16 +1,20 @@
 package com.sharecamera.gathering;
 
+import com.sharecamera.push.PushNotifier;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
-/**
- * Hook point for the "gathering started" push notification to room members.
- * Intentionally does nothing yet: FCM is integrated in a later phase.
- */
+/** Sends the "gathering started" push to the room's other members. */
 @Component
 public class GatheringNotifier {
 
+    private final PushNotifier pushNotifier;
+
+    public GatheringNotifier(PushNotifier pushNotifier) {
+        this.pushNotifier = pushNotifier;
+    }
+
     public void gatheringStarted(GatheringResponse gathering, UUID startedBy) {
-        // No-op for now.
+        pushNotifier.gatheringStarted(gathering.roomId(), gathering.id(), startedBy);
     }
 }

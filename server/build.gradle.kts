@@ -24,6 +24,11 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql")
     // Signs our own JWTs and verifies Apple identity tokens against Apple's JWKS.
     implementation("com.nimbusds:nimbus-jose-jwt:9.48")
+    // Cloudflare R2 through its S3-compatible API (presigned URLs, HEAD, DELETE).
+    implementation(platform("software.amazon.awssdk:bom:2.61.7"))
+    implementation("software.amazon.awssdk:s3")
+    // Firebase Cloud Messaging.
+    implementation("com.google.firebase:firebase-admin:9.12.0")
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

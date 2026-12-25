@@ -67,7 +67,8 @@ export interface paths {
         put?: never;
         /** Register (or re-assign) this device's push token */
         post: operations["registerDevice"];
-        delete?: never;
+        /** Forget this device's push token (logout). Only the caller's own token is removed. */
+        delete: operations["unregisterDevice"];
         options?: never;
         head?: never;
         patch?: never;
@@ -108,6 +109,44 @@ export interface paths {
         head?: never;
         /** Rename the room (any member) */
         patch: operations["renameRoom"];
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch the caller's notifications for this room. Omitted fields are unchanged. */
+        patch: operations["updateRoomNotifications"];
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        /** The room's subscription state and the price to show */
+        get: operations["getRoomSubscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/rooms/{roomId}/leave": {
@@ -224,12 +263,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/gatherings/{gatheringId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        /** A gathering with its limit state, counted by the server */
+        get: operations["getGathering"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/gatherings/{gatheringId}/end": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                gatheringId: string;
+                gatheringId: components["parameters"]["GatheringId"];
             };
             cookie?: never;
         };
@@ -243,13 +301,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/gatherings/{gatheringId}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        /** The gathering's ready photos. Photos of users the caller blocked are left out. Locked photos are included, without file addresses unless the caller uploaded them. */
+        get: operations["listPhotos"];
+        put?: never;
+        /** Start uploading a photo. Returns the uploader's existing photo for the same `contentHash` in this gathering if there is one, otherwise creates a pending photo. Requires age confirmation. */
+        post: operations["startPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tell the server the three files are uploaded. The server checks they exist and decides visible or locked. Uploader only. Idempotent. */
+        post: operations["completePhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take out a photo the caller uploaded. It disappears for everyone and its files are deleted. */
+        delete: operations["removePhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}/original-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        /** Short-lived address of the original file, for saving to the phone */
+        get: operations["getPhotoOriginalUrl"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}/heart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Give the caller's heart. Doing it twice changes nothing. */
+        put: operations["heartPhoto"];
+        post?: never;
+        /** Take the caller's heart back. Doing it twice changes nothing. */
+        delete: operations["unheartPhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report a photo. The operator is notified immediately. */
+        post: operations["reportPhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users the caller blocked, most recently blocked first */
+        get: operations["listBlocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blocks/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Block a user; their photos no longer appear in the caller's album listings. Idempotent. */
+        put: operations["blockUser"];
+        post?: never;
+        /** Unblock a user. Idempotent. */
+        delete: operations["unblockUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/revenuecat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Called by RevenueCat, not by the app. Authenticated by the `Authorization` header value configured in RevenueCat (a shared secret), not by a bearer token. */
+        post: operations["revenueCatWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev/rooms/{roomId}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile `local`; on any other server this path answers 404. Switches the room's subscription on (paid by the caller) or off (straight to `expired`). */
+        post: operations["devSetRoomSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "ALREADY_SUBSCRIBED_ELSEWHERE" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -296,6 +541,9 @@ export interface components {
             platform: "ios" | "android";
             pushToken: string;
         };
+        UnregisterDeviceRequest: {
+            pushToken: string;
+        };
         RoomNameRequest: {
             /** @description Trimmed by the server; must not be blank. */
             name: string;
@@ -310,6 +558,8 @@ export interface components {
             openGatheringId: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description True while a subscription's benefits are in force for the room: during the paid period and during the grace period after it. */
+            subscribed: boolean;
         };
         RoomList: {
             rooms: components["schemas"]["Room"][];
@@ -327,6 +577,18 @@ export interface components {
             /** @description Current members, in the order they joined. */
             members: components["schemas"]["Member"][];
             openGathering: components["schemas"]["Gathering"] | null;
+            notifications: components["schemas"]["RoomNotifications"];
+        };
+        /** @description The caller's notification switches for one room. */
+        RoomNotifications: {
+            /** @description "Gathering started" pushes. */
+            gathering: boolean;
+            /** @description "New photos" pushes. */
+            newPhoto: boolean;
+        };
+        UpdateNotificationsRequest: {
+            gathering?: boolean;
+            newPhoto?: boolean;
         };
         Invite: {
             code: string;
@@ -363,6 +625,147 @@ export interface components {
         };
         GatheringList: {
             gatherings: components["schemas"]["Gathering"][];
+        };
+        GatheringDetail: components["schemas"]["Gathering"] & {
+            /** @description Free photo limit that applies to this gathering. Null when the room is subscribed or the gathering is exempt. */
+            photoLimit: number | null;
+            /** @description Ready photos that are not locked. */
+            visibleCount: number;
+            /** @description Ready photos over the limit. */
+            lockedCount: number;
+            /** @description True for the room's first gathering, which has no limit. */
+            limitExempt: boolean;
+        };
+        StartUploadRequest: {
+            /** @description Hash of the original file (hex or base64), used to avoid uploading the same photo twice. */
+            contentHash: string;
+            /**
+             * Format: int64
+             * @description Size of the original file in bytes.
+             */
+            byteSize: number;
+            width: number;
+            height: number;
+            /** @description Must start with `image/`. */
+            mimeType: string;
+            /** Format: date-time */
+            takenAt: string;
+            /** @enum {string} */
+            source: "camera" | "import";
+        };
+        UploadStart: {
+            photo: components["schemas"]["Photo"];
+            uploads: components["schemas"]["UploadUrls"] | null;
+        };
+        /** @description Short-lived addresses; HTTP PUT the file bytes to each one. Any `Content-Type` header may be sent and is stored with the file. */
+        UploadUrls: {
+            /** Format: uri */
+            originalUrl: string;
+            /**
+             * Format: uri
+             * @description For the grid image.
+             */
+            thumbUrl: string;
+            /**
+             * Format: uri
+             * @description For the large-view image.
+             */
+            previewUrl: string;
+        };
+        Photo: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            gatheringId: string;
+            /** Format: uuid */
+            uploaderId: string;
+            /** @enum {string} */
+            status: "pending" | "ready";
+            /** @enum {string} */
+            source: "camera" | "import";
+            width: number;
+            height: number;
+            /** Format: date-time */
+            takenAt: string;
+            /**
+             * Format: date-time
+             * @description Null while pending.
+             */
+            uploadedAt: string | null;
+            /** @description True when the photo is over the free limit. */
+            locked: boolean;
+            /**
+             * Format: date-time
+             * @description When a locked photo will be removed unless the room subscribes.
+             */
+            lockExpiresAt: string | null;
+            heartCount: number;
+            /** @description Whether the caller gave a heart. */
+            hearted: boolean;
+            /** @description Whether the caller uploaded it. */
+            mine: boolean;
+            /**
+             * Format: uri
+             * @description Short-lived address of the grid image. Null while pending, and null for a locked photo unless the caller uploaded it.
+             */
+            thumbUrl: string | null;
+            /**
+             * Format: uri
+             * @description Short-lived address of the large-view image. Null in the same cases as `thumbUrl`.
+             */
+            previewUrl: string | null;
+        };
+        PhotoList: {
+            photos: components["schemas"]["Photo"][];
+            /** @description Pass as `cursor` to get the next page; null on the last page. */
+            nextCursor: string | null;
+        };
+        OriginalUrl: {
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        HeartState: {
+            heartCount: number;
+            hearted: boolean;
+        };
+        ReportRequest: {
+            /** Format: uuid */
+            photoId: string;
+            /** @description Trimmed by the server; must not be blank. */
+            reason: string;
+        };
+        BlockedUser: {
+            /** Format: uuid */
+            userId: string;
+            nickname: string | null;
+            profileColor: string | null;
+        };
+        BlockList: {
+            users: components["schemas"]["BlockedUser"][];
+        };
+        Subscription: {
+            /**
+             * @description `none`: never subscribed. `active`: paid period running. `grace`: paid period over, photos can still be downloaded and the free rules are not applied yet. `expired`: the free rules apply.
+             * @enum {string}
+             */
+            status: "none" | "active" | "grace" | "expired";
+            /** Format: uuid */
+            payerId: string | null;
+            /** @description Whether the caller is the payer. */
+            mine: boolean;
+            /** Format: date-time */
+            currentPeriodEnd: string | null;
+            /** Format: date-time */
+            graceUntil: string | null;
+            /** @description Monthly price to show, in won. */
+            priceKrw: number;
+            /** @description True when the caller already pays for another room. One person pays for one room, so the app must not start a purchase for this room. */
+            subscribedElsewhere: boolean;
+        };
+        DevSubscriptionRequest: {
+            active: boolean;
         };
     };
     responses: {
@@ -414,6 +817,8 @@ export interface components {
     };
     parameters: {
         RoomId: string;
+        GatheringId: string;
+        PhotoId: string;
         InviteCode: string;
     };
     requestBodies: never;
@@ -581,6 +986,30 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    unregisterDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnregisterDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed (or was not registered). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     listRooms: {
         parameters: {
             query?: never;
@@ -687,6 +1116,61 @@ export interface operations {
                 };
             };
             400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateRoomNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationsRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller's switches after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomNotifications"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRoomSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscription state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -910,12 +1394,37 @@ export interface operations {
             };
         };
     };
+    getGathering: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The gathering. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatheringDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     endGathering: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                gatheringId: string;
+                gatheringId: components["parameters"]["GatheringId"];
             };
             cookie?: never;
         };
@@ -933,6 +1442,429 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listPhotos: {
+        parameters: {
+            query?: {
+                /** @description Only photos uploaded by this user. */
+                uploaderId?: string;
+                /** @description `recent` (default): newest upload first. `hearts`: most hearts first, then newest first. */
+                sort?: "recent" | "hearts";
+                /** @description `nextCursor` of the previous page, with the same `sort` and `uploaderId`. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of photos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoList"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The photo and where to upload its three files. `uploads` is null when the photo is already `ready` (nothing to upload). A `pending` duplicate comes back as the same photo with fresh upload addresses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStart"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`) or age not confirmed (`AGE_NOT_CONFIRMED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`): `camera` needs an open gathering; `import` is also accepted for a configured time (24 hours) after the gathering closed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    completePhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ready photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Photo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the uploader (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description At least one of the three files is not in the storage yet (`UPLOAD_INCOMPLETE`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removePhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the uploader (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getPhotoOriginalUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and when it stops working. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalUrl"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`), or the photo is locked for the caller (`PHOTO_LOCKED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    heartPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Heart state after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeartState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`), or the photo is locked for the caller (`PHOTO_LOCKED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    unheartPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Heart state after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeartState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`), or the photo is locked for the caller (`PHOTO_LOCKED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    reportPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Reported. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBlocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Blocked users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    blockUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Blocked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller tried to block themself (`VALIDATION`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    unblockUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unblocked (or was not blocked). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    revenueCatWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Stored. Also returned for events that were already processed or need no action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Validation"];
+            /** @description Missing or wrong shared secret (`UNAUTHORIZED`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    devSetRoomSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The room's subscription after the switch. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The caller already pays for another room, or this room is already paid for by another member (`ALREADY_SUBSCRIBED_ELSEWHERE`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
 }

@@ -1,20 +1,40 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
+import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { config } from '../config';
+import { updateAppSettings, useAppSettings } from '../settings/appSettings';
 import { Alert } from '../ui/alert';
-import { Button, Card, SectionTitle, styles } from '../ui/components';
+import { Avatar, Button, Card, Header, Row, Screen, SectionTitle, styles, SwitchRow } from '../ui/components';
 import { ProfileFields } from '../ui/ProfileFields';
-import { spacing } from '../ui/theme';
+import { spacing, type } from '../ui/theme';
+import { uploadQueue, useUploadQueue } from '../upload';
 
 export default function SettingsScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const { state, updateProfile, signOut, deleteAccount } = useAuth();
   const user = state.status === 'signedIn' ? state.user : null;
+  const settings = useAppSettings();
+  const waiting = useUploadQueue().items.length;
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
+
+  const blocks = useQuery({ queryKey: ['blocks'], queryFn: api.listBlocks });
+  const unblock = useMutation({
+    mutationFn: (userId: string) => api.setBlocked(userId, false),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['blocks'] });
+      void queryClient.invalidateQueries({ queryKey: ['photos'] });
+    },
+    onError: (error) => Alert.alert('차단을 풀지 못했어요', errorMessage(error)),
+  });
 
   const trimmed = nickname.trim();
   const changed = trimmed !== (user?.nickname ?? '') || profileColor !== (user?.profileColor ?? null);
@@ -32,51 +52,126 @@ export default function SettingsScreen() {
   }
 
   function confirmLogout() {
-    Alert.alert('로그아웃할까요?', undefined, [
-      { text: '취소', style: 'cancel' },
-      { text: '로그아웃', onPress: () => void signOut() },
-    ]);
-  }
-
-  function confirmDelete() {
     Alert.alert(
-      '정말 탈퇴할까요?',
-      '내가 올린 사진이 모든 방에서 사라지고 되돌릴 수 없어요.',
+      '로그아웃할까요?',
+      waiting > 0 ? `아직 올리지 못한 사진 ${waiting}장은 올라가지 않아요.` : undefined,
       [
         { text: '취소', style: 'cancel' },
-        {
-          text: '탈퇴하기',
-          style: 'destructive',
-          onPress: async () => {
-            setLeaving(true);
-            try {
-              await deleteAccount();
-            } catch (error) {
-              setLeaving(false);
-              Alert.alert('탈퇴하지 못했어요', errorMessage(error));
-            }
-          },
-        },
+        { text: '로그아웃', onPress: () => void signOut() },
       ],
     );
   }
 
+  function confirmDelete() {
+    Alert.alert('정말 탈퇴할까요?', '내가 올린 사진이 모든 방에서 사라지고 되돌릴 수 없어요.', [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '탈퇴하기',
+        style: 'destructive',
+        onPress: async () => {
+          setLeaving(true);
+          try {
+            await deleteAccount();
+          } catch (error) {
+            setLeaving(false);
+            Alert.alert('탈퇴하지 못했어요', errorMessage(error));
+          }
+        },
+      },
+    ]);
+  }
+
+  const blocked = blocks.data?.users ?? [];
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <SectionTitle>프로필</SectionTitle>
-      <Card style={{ gap: spacing.md }}>
-        <ProfileFields
-          nickname={nickname}
-          profileColor={profileColor}
-          onChangeNickname={setNickname}
-          onChangeColor={setProfileColor}
-        />
-        <Button title="저장" onPress={save} disabled={!changed || !trimmed || !profileColor} loading={saving} />
-      </Card>
-      <View style={{ gap: spacing.sm, marginTop: spacing.lg }}>
-        <Button title="로그아웃" variant="secondary" onPress={confirmLogout} />
-        <Button title="탈퇴하기" variant="danger" onPress={confirmDelete} loading={leaving} />
-      </View>
-    </ScrollView>
+    <Screen>
+      <Header title="설정" onBack={() => router.back()} />
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }} keyboardShouldPersistTaps="handled">
+        <Card style={{ gap: spacing.xl }}>
+          <ProfileFields
+            nickname={nickname}
+            profileColor={profileColor}
+            onChangeNickname={setNickname}
+            onChangeColor={setProfileColor}
+          />
+          <Button
+            title="프로필 저장"
+            variant="dark"
+            size="md"
+            onPress={save}
+            disabled={!changed || !trimmed || !profileColor}
+            loading={saving}
+          />
+        </Card>
+
+        <SectionTitle>사진</SectionTitle>
+        <View style={styles.list}>
+          <SwitchRow
+            title="셀룰러 데이터로 올리기"
+            description={settings.allowCellular ? '어디서든 바로 올려요' : 'Wi-Fi에 연결됐을 때만 올려요'}
+            value={settings.allowCellular}
+            onChange={(allowCellular) => {
+              void updateAppSettings({ allowCellular }).then(() => uploadQueue.drain());
+            }}
+          />
+          <SwitchRow
+            last
+            title="찍은 사진을 사진첩에도 저장"
+            description="앱 카메라로 찍은 사진을 휴대폰에도 남겨요"
+            value={settings.saveToLibrary}
+            onChange={(saveToLibrary) => void updateAppSettings({ saveToLibrary })}
+          />
+        </View>
+
+        <SectionTitle>차단한 친구</SectionTitle>
+        <View style={styles.list}>
+          {blocks.isPending ? (
+            <Row last>
+              <Text style={type.caption}>불러오는 중이에요…</Text>
+            </Row>
+          ) : blocks.isError ? (
+            <Row last>
+              <Text style={[type.caption, { flex: 1 }]}>{errorMessage(blocks.error)}</Text>
+              <Button title="다시 시도" variant="text" size="sm" onPress={() => void blocks.refetch()} />
+            </Row>
+          ) : blocked.length === 0 ? (
+            <Row last>
+              <Text style={type.caption}>차단한 친구가 없어요.</Text>
+            </Row>
+          ) : (
+            blocked.map((person, index) => (
+              <Row key={person.userId} last={index === blocked.length - 1}>
+                <Avatar nickname={person.nickname} color={person.profileColor} />
+                <Text numberOfLines={1} style={[type.bodyMedium, { flex: 1 }]}>
+                  {person.nickname ?? '이름 없는 친구'}
+                </Text>
+                <Button
+                  title="차단 풀기"
+                  variant="outline"
+                  size="sm"
+                  disabled={unblock.isPending}
+                  onPress={() => unblock.mutate(person.userId)}
+                />
+              </Row>
+            ))
+          )}
+        </View>
+
+        <SectionTitle>문의와 신고</SectionTitle>
+        <Card style={{ gap: spacing.xs }}>
+          <Text style={type.body}>
+            문제가 되는 사진은 사진을 크게 연 뒤 더 보기에서 신고하거나 올린 친구를 차단할 수 있어요.
+          </Text>
+          <Text style={type.caption}>
+            {config.supportContact ? `운영자 연락처: ${config.supportContact}` : '운영자 연락처는 출시 전에 이곳에 표시돼요.'}
+          </Text>
+        </Card>
+
+        <View style={{ gap: spacing.sm, marginTop: spacing.xl }}>
+          <Button title="로그아웃" variant="outline" size="md" onPress={confirmLogout} />
+          <Button title="탈퇴하기" variant="danger" size="md" onPress={confirmDelete} loading={leaving} />
+        </View>
+      </ScrollView>
+    </Screen>
   );
 }
