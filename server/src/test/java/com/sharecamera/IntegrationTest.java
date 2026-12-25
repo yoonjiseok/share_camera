@@ -18,8 +18,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +64,7 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
  * in Testcontainers, so partial unique indexes, CHECK constraints, row locks and presigned
  * URLs behave as in production. Stubbed: the login provider's token check and account
  * calls (unlink, revoke), the push provider, the operator webhook and RevenueCat's REST API.
+ * The clock that decides the push quiet hours is fixed at noon in Seoul unless a test moves it.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -175,6 +180,45 @@ public abstract class IntegrationTest {
         }
     }
 
+    /**
+     * The time of day the push code sees. Noon in Seoul by default, so the tests behave the
+     * same whenever they run; a test that needs the night sets it and puts it back.
+     */
+    public static class TestClock extends Clock {
+
+        public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+        private volatile Instant now = todayAt(12, 0);
+
+        /** Today's date in Seoul at the given time of day. */
+        public static Instant todayAt(int hour, int minute) {
+            return LocalDate.now(SEOUL).atTime(LocalTime.of(hour, minute)).atZone(SEOUL).toInstant();
+        }
+
+        public void set(Instant instant) {
+            now = instant;
+        }
+
+        public void reset() {
+            now = todayAt(12, 0);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return SEOUL;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+    }
+
     /** Remembers every report notice instead of calling the operator webhook. */
     public static class RecordingOperatorNotifier implements OperatorNotifier {
 
@@ -284,6 +328,12 @@ public abstract class IntegrationTest {
 
         @Bean
         @Primary
+        TestClock testClock() {
+            return new TestClock();
+        }
+
+        @Bean
+        @Primary
         RecordingOperatorNotifier recordingOperatorNotifier() {
             return new RecordingOperatorNotifier();
         }
@@ -316,6 +366,9 @@ public abstract class IntegrationTest {
 
     @Autowired
     protected RecordingPushSender pushes;
+
+    @Autowired
+    protected TestClock clock;
 
     @Autowired
     protected RecordingOperatorNotifier operatorNotices;

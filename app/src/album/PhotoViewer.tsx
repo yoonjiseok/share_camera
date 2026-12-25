@@ -135,9 +135,9 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       <SafeAreaView style={styles.screen}>
         <View style={styles.top}>
           <IconButton name="close" label="닫기" color={colors.nightText} onPress={onClose} />
-          <Avatar nickname={uploader?.nickname ?? null} color={uploader?.profileColor ?? null} />
-          <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={[type.bodyBold, { color: colors.nightText }]}>
+          <Avatar nickname={uploader?.nickname ?? null} color={uploader?.profileColor ?? null} size={28} />
+          <View style={{ flex: 1, marginLeft: spacing.xs }}>
+            <Text numberOfLines={1} style={[type.bodyMedium, { fontSize: 14, lineHeight: 20 }, { color: colors.nightText }]}>
               {uploaderName}
             </Text>
             <Text numberOfLines={1} style={[type.small, { color: colors.nightMuted }]}>
@@ -145,7 +145,7 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
               {photo.locked ? ' · 친구들에게는 잠겨 보여요' : ''}
             </Text>
           </View>
-          <Text style={[type.small, { color: colors.nightMuted, marginRight: spacing.sm }]}>
+          <Text style={[type.small, { color: colors.nightMuted, marginRight: spacing.md }]}>
             {index + 1} / {photos.length}
           </Text>
         </View>
@@ -195,15 +195,14 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
             accessibilityState={{ selected: heart.hearted }}
             onPress={() => void toggleHeart()}
             style={styles.heart}>
-            <Icon name="heart" color={heart.hearted ? colors.live : colors.nightText} filled={heart.hearted} />
-            <Text style={{ fontFamily: font.bold, fontSize: 15, color: colors.nightText }}>{heart.heartCount}</Text>
+            <Icon name="heart" size={22} color={heart.hearted ? colors.live : colors.nightText} filled={heart.hearted} />
+            <Text style={{ fontFamily: font.regular, fontSize: 14, color: colors.nightText }}>{heart.heartCount}</Text>
           </Pressable>
           <View style={{ flex: 1 }} />
           <IconButton
             name="download"
             label="원본으로 저장"
             color={colors.nightText}
-            background={colors.nightButton}
             disabled={busy}
             onPress={() => void save()}
           />
@@ -212,16 +211,14 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
               name="trash"
               label="앨범에서 빼기"
               color={colors.nightText}
-              background={colors.nightButton}
-              onPress={confirmRemove}
+                onPress={confirmRemove}
             />
           ) : (
             <IconButton
               name="more"
               label="신고와 차단"
               color={colors.nightText}
-              background={colors.nightButton}
-              strokeWidth={3}
+                strokeWidth={2.5}
               onPress={() => setMenu('more')}
             />
           )}
@@ -243,23 +240,14 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.night },
-  top: { minHeight: 56, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  top: { minHeight: 52, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   bottom: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
+    paddingLeft: spacing.xl,
+    paddingRight: spacing.md,
+    paddingVertical: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: spacing.xs,
   },
-  heart: {
-    minHeight: 44,
-    minWidth: 72,
-    paddingHorizontal: 14,
-    borderRadius: 22,
-    backgroundColor: colors.nightButton,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-  },
+  heart: { minHeight: 44, minWidth: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 });

@@ -67,13 +67,13 @@ export function CameraPreview({ ref, facing, flash, active, onCapabilities }: Ca
   if (!permission.hasPermission) {
     return (
       <View style={styles.notice}>
-        <Text style={[type.bodyBold, styles.noticeText]}>카메라를 쓰려면 허용이 필요해요</Text>
+        <Text style={[type.bodyMedium, styles.noticeText]}>카메라를 쓰려면 허용이 필요해요</Text>
         <Text style={[type.caption, styles.noticeText, { color: colors.nightMuted }]}>
           찍은 사진은 이 모임방에만 올라가요.
         </Text>
         <Button
           title={permission.canRequestPermission ? '카메라 허용하기' : '설정에서 허용하기'}
-          variant="surface"
+          variant="light"
           size="md"
           onPress={() =>
             permission.canRequestPermission ? void permission.requestPermission() : void Linking.openSettings()
@@ -85,7 +85,7 @@ export function CameraPreview({ ref, facing, flash, active, onCapabilities }: Ca
   if (!device) {
     return (
       <View style={styles.notice}>
-        <Text style={[type.bodyBold, styles.noticeText]}>쓸 수 있는 카메라를 찾지 못했어요</Text>
+        <Text style={[type.bodyMedium, styles.noticeText]}>쓸 수 있는 카메라를 찾지 못했어요</Text>
       </View>
     );
   }

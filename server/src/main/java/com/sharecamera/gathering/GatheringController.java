@@ -39,7 +39,10 @@ public class GatheringController {
     @PostMapping("/v1/gatherings/{gatheringId}/end")
     public GatheringResponse end(
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("gatheringId") UUID gatheringId) {
-        return gatheringService.end(userId, gatheringId);
+        GatheringResponse gathering = gatheringService.end(userId, gatheringId);
+        // Called after the end transaction has committed.
+        gatheringNotifier.sendDueSummaries();
+        return gathering;
     }
 
     @GetMapping("/v1/gatherings/{gatheringId}")

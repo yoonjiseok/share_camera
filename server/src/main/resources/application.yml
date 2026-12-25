@@ -91,6 +91,17 @@ app:
     new-photo-quiet-period: 1m
     new-photo-max-delay: 5m
     new-photo-flush-interval: PT15S
+    # Hypothesis value (new): quiet hours. Pushes that can wait are not sent between these
+    # times of day (HH:mm, in quiet-zone). A gathering summary that falls into the window is
+    # sent when it ends. Same start and end = no quiet hours.
+    quiet-start: "22:00"
+    quiet-end: "09:00"
+    quiet-zone: Asia/Seoul
+    # A summary that could not be sent within this long after the gathering ended is dropped
+    # (the server was down); it would only confuse.
+    summary-max-delay: 24h
+    # Hypothesis value (new): a room is nudged to meet again when its last gathering ended this long ago.
+    reminder-after: 21d
   subscription:
     # Hypothesis value: monthly price shown by the app (the store decides what is charged).
     price-krw: 3900
@@ -113,8 +124,11 @@ app:
     # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
     operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}
   jobs:
-    # Daily jobs (locked photo expiry, free retention, deletion notice, pending cleanup).
+    # Nightly clean-up (locked photo expiry, free retention, pending cleanup). Sends no pushes.
     daily-cron: "0 0 4 * * *"
+    # Hypothesis value (new): when the once-a-day pushes go out (deletion notices, the nudge to
+    # meet again). Must lie outside the push quiet hours.
+    daytime-push-cron: "0 0 12 * * *"
     daily-zone: Asia/Seoul
   links:
     # Store pages shown on the invite landing page (GET /i/{code}). Empty = no button.

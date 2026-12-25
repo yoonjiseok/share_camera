@@ -19,7 +19,7 @@ import { updateAppSettings, useAppSettings } from '../../../settings/appSettings
 import { Alert } from '../../../ui/alert';
 import { Button, ErrorState, IconButton, Loading, Screen } from '../../../ui/components';
 import { Icon } from '../../../ui/Icon';
-import { colors, font, radius, spacing, type } from '../../../ui/theme';
+import { colors, font, HAIRLINE, radius, spacing, type } from '../../../ui/theme';
 import { onPhotoUploaded, uploadQueue, useUploadQueue } from '../../../upload';
 import { uploadStatus } from '../../../upload/status';
 import { UploadNotice } from '../../../upload/UploadNotice';
@@ -95,7 +95,7 @@ export default function CameraScreen() {
         <View style={{ alignSelf: 'stretch' }}>
           <UploadNotice dark gatheringId={detail.id} />
         </View>
-        <Button title="앨범 보기" variant="surface" size="md" onPress={() => router.replace(`/gatherings/${detail.id}`)} />
+        <Button title="앨범 보기" variant="outlineLight" size="md" style={{ marginTop: spacing.md }} onPress={() => router.replace(`/gatherings/${detail.id}`)} />
       </Screen>
     );
   }
@@ -142,8 +142,8 @@ export default function CameraScreen() {
             {room.data?.name ?? ''}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.live }} />
-            <Text numberOfLines={1} style={[type.caption, { color: colors.nightMuted, flexShrink: 1 }]}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live }} />
+            <Text numberOfLines={1} style={[type.small, { color: colors.nightMuted, flexShrink: 1 }]}>
               모임 중 · {detail.name}
             </Text>
           </View>
@@ -152,35 +152,36 @@ export default function CameraScreen() {
           accessibilityRole="button"
           disabled={ending}
           onPress={() => confirmEnd(detail)}
-          style={({ pressed }) => [styles.endButton, (pressed || ending) && { opacity: 0.6 }]}>
-          <Text style={{ fontFamily: font.medium, fontSize: 14, color: colors.nightText }}>모임 끝내기</Text>
+          hitSlop={5}
+          style={({ pressed }) => [styles.endButton, (pressed || ending) && { opacity: 0.5 }]}>
+          <Text style={{ fontFamily: font.regular, fontSize: 13, letterSpacing: -0.1, color: colors.nightText }}>모임 끝내기</Text>
         </Pressable>
       </View>
 
       <View style={styles.finder}>
         <CameraPreview ref={camera} facing={facing} flash={flash} active={focused} onCapabilities={setCapabilities} />
-        <View style={[styles.badge, { left: 14 }]}>
+        <View style={[styles.badge, { left: 12 }]}>
           <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={styles.badgeStrong}>
             {summary.countLabel}
           </Text>
         </View>
-        <View style={[styles.badge, { right: 14 }]}>
-          <Text style={[type.caption, { fontFamily: font.medium, color: colors.nightMuted }]}>원본 화질</Text>
+        <View style={[styles.badge, { right: 12 }]}>
+          <Text style={[type.small, { color: colors.nightText }]}>원본 화질</Text>
         </View>
         <View style={styles.toast}>
           {summary.state === 'over' ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push(`/paywall?roomId=${detail.roomId}&gatheringId=${detail.id}`)}
-              style={[styles.notice, { backgroundColor: colors.accent }]}>
-              <Icon name="lock" size={18} color={colors.nightText} />
+              style={styles.notice}>
+              <Icon name="lock" size={16} color={colors.live} />
               <Text style={[type.caption, { flex: 1, color: colors.nightText }]}>
                 한도를 넘은 사진은 친구들에게 잠겨 보여요 · 구독 보기
               </Text>
             </Pressable>
           ) : summary.state === 'near' ? (
             <View style={styles.notice}>
-              <Icon name="alert" size={18} color={colors.live} />
+              <Icon name="alert" size={16} color={colors.live} />
               <Text style={[type.caption, { flex: 1, color: colors.nightText }]}>
                 한도 임박 · 넘으면 친구들에게 잠겨 보여요
               </Text>
@@ -190,7 +191,7 @@ export default function CameraScreen() {
             <UploadNotice dark gatheringId={detail.id} />
           ) : arrived > 0 ? (
             <View accessibilityLiveRegion="polite" style={styles.notice}>
-              <Icon name="check" size={18} color={colors.success} strokeWidth={2.5} />
+              <Icon name="check" size={16} color={colors.nightText} />
               <Text style={[type.caption, { flex: 1, color: colors.nightText }]}>
                 방금 찍은 {arrived}장이 방에 올라갔어요
               </Text>
@@ -237,7 +238,7 @@ export default function CameraScreen() {
           {lastShot ? (
             <Image source={{ uri: lastShot }} contentFit="cover" style={StyleSheet.absoluteFill} />
           ) : (
-            <Icon name="image" size={22} color={colors.nightText} />
+            <Icon name="image" size={20} color={colors.nightMuted} />
           )}
         </Pressable>
         <Pressable
@@ -251,9 +252,8 @@ export default function CameraScreen() {
         <IconButton
           name="flip"
           label="카메라 전환"
-          size={52}
+          size={48}
           color={colors.nightText}
-          background={colors.nightButton}
           onPress={() => {
             setFacing(facing === 'back' ? 'front' : 'back');
             setZoom(1);
@@ -283,54 +283,61 @@ function Option({
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: active }}
       onPress={onPress}
-      style={[styles.option, active && { backgroundColor: colors.nightText }]}>
-      {icon && <Icon name={icon} size={16} color={active ? colors.night : colors.nightMuted} />}
-      <Text style={{ fontFamily: font.medium, fontSize: 13, color: active ? colors.night : colors.nightMuted }}>
-        {label}
-      </Text>
+      style={({ pressed }) => [styles.optionTarget, pressed && { opacity: 0.5 }]}>
+      <View style={[styles.option, active && { borderColor: colors.nightText }]}>
+        {icon && <Icon name={icon} size={14} color={active ? colors.nightText : colors.nightMuted} />}
+        <Text
+          style={{
+            fontFamily: active ? font.medium : font.regular,
+            fontSize: 12,
+            color: active ? colors.nightText : colors.nightMuted,
+          }}>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  closed: { alignItems: 'center', justifyContent: 'center', padding: 32, gap: spacing.md },
+  closed: { alignItems: 'center', justifyContent: 'center', padding: spacing.huge, gap: spacing.md },
   header: {
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.md,
+    paddingLeft: spacing.sm,
+    paddingRight: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
-  title: { fontFamily: font.bold, fontSize: 17, color: colors.nightText },
+  title: { fontFamily: font.medium, fontSize: 16, lineHeight: 22, letterSpacing: -0.3, color: colors.nightText },
+  // A slim outlined pill inside a full-height touch target.
   endButton: {
-    minHeight: 44,
-    paddingHorizontal: spacing.lg,
+    height: 34,
+    paddingHorizontal: 14,
     borderRadius: radius.pill,
-    backgroundColor: colors.nightButton,
+    borderWidth: HAIRLINE,
+    borderColor: colors.nightLine,
     justifyContent: 'center',
   },
-  finder: {
-    flex: 1,
-    marginHorizontal: spacing.md,
-    borderRadius: radius.xl,
-    backgroundColor: colors.nightPanel,
-    overflow: 'hidden',
-  },
+  // The viewfinder runs edge to edge.
+  finder: { flex: 1, backgroundColor: colors.nightPanel, overflow: 'hidden' },
   badge: {
     position: 'absolute',
-    top: 14,
-    backgroundColor: colors.night,
-    borderRadius: 16,
-    paddingVertical: 6,
+    top: 12,
+    height: 28,
+    justifyContent: 'center',
+    backgroundColor: colors.nightVeil,
+    borderRadius: radius.pill,
     paddingHorizontal: spacing.md,
   },
-  badgeStrong: { fontFamily: font.bold, fontSize: 14, color: colors.nightText },
-  toast: { position: 'absolute', left: 14, right: 14, bottom: 14, gap: spacing.sm },
+  badgeStrong: { fontFamily: font.medium, fontSize: 12, lineHeight: 18, color: colors.nightText },
+  toast: { position: 'absolute', left: 12, right: 12, bottom: 12, gap: spacing.sm },
   notice: {
-    backgroundColor: colors.night,
-    borderRadius: radius.lg,
-    paddingVertical: 10,
+    backgroundColor: colors.nightVeil,
+    borderRadius: radius.control,
+    minHeight: 44,
+    paddingVertical: spacing.sm,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -338,47 +345,48 @@ const styles = StyleSheet.create({
   },
   options: {
     paddingHorizontal: spacing.lg,
-    paddingTop: 14,
+    paddingTop: spacing.sm,
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: spacing.sm,
+    columnGap: spacing.sm,
   },
+  optionTarget: { minHeight: 44, justifyContent: 'center' },
   option: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: radius.md,
-    backgroundColor: colors.nightRaised,
+    height: 30,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: HAIRLINE,
+    borderColor: colors.nightLine,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   footer: {
-    paddingHorizontal: 28,
-    paddingTop: spacing.lg,
+    paddingHorizontal: 36,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.xxl,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   lastShot: {
-    width: 52,
-    height: 52,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: colors.nightText,
-    backgroundColor: colors.nightButton,
+    width: 48,
+    height: 48,
+    borderRadius: radius.photo,
+    borderWidth: HAIRLINE,
+    borderColor: colors.nightLine,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   shutter: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    borderWidth: 4,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 1.5,
     borderColor: colors.nightText,
-    padding: 4,
+    padding: 5,
   },
   shutterCore: { flex: 1, borderRadius: 30, backgroundColor: colors.nightText },
 });

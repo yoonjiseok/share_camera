@@ -18,12 +18,15 @@ import org.springframework.stereotype.Component;
  * The daily jobs of CLAUDE.md "정기 작업" that touch photos. Each step runs on its own so a
  * failure in one does not skip the others, and each photo / gathering is removed in its own
  * transaction.
+ *
+ * Two runs a day: the clean-up at night, which sends no pushes, and the deletion notices at
+ * the daytime push slot, so nobody is woken by them.
  */
 @Component
 public class DailyPhotoJobs {
 
     private static final Logger log = LoggerFactory.getLogger(DailyPhotoJobs.class);
-    /** The job runs once a day, so each photo falls into exactly one day-wide notice window. */
+    /** The notices run once a day, so each photo falls into exactly one day-wide notice window. */
     private static final Duration RUN_INTERVAL = Duration.ofDays(1);
 
     private record Expiring(UUID roomId, int photoCount) {}
@@ -54,9 +57,14 @@ public class DailyPhotoJobs {
         Instant now = Db.now();
         step("locked photo expiry", () -> removeExpiredLockedPhotos(now));
         step("free retention", () -> removePhotosPastFreeRetention(now));
+        step("pending cleanup", () -> remover.deleteStalePending(now));
+    }
+
+    @Scheduled(cron = "${app.jobs.daytime-push-cron}", zone = "${app.jobs.daily-zone}")
+    public void runDaytimeNotices() {
+        Instant now = Db.now();
         step("deletion notice", () -> notifyLockedPhotosExpiring(now));
         step("grace ending notice", () -> notifyGraceEnding(now));
-        step("pending cleanup", () -> remover.deleteStalePending(now));
     }
 
     /** Removes locked photos whose lock_expires_at has passed. */

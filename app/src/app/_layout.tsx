@@ -1,10 +1,8 @@
-import {
-  NotoSansKR_400Regular,
-  NotoSansKR_500Medium,
-  NotoSansKR_700Bold,
-  useFonts,
-} from '@expo-google-fonts/noto-sans-kr';
+// Each weight is imported from its own folder: the package's index pulls in all nine font files.
+import { NotoSansKR_400Regular } from '@expo-google-fonts/noto-sans-kr/400Regular';
+import { NotoSansKR_500Medium } from '@expo-google-fonts/noto-sans-kr/500Medium';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { useFonts } from 'expo-font';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -25,7 +23,6 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     NotoSansKR_400Regular,
     NotoSansKR_500Medium,
-    NotoSansKR_700Bold,
   });
 
   // If the font cannot load, carry on with the system font rather than block the app.
@@ -103,7 +100,7 @@ function RootStack() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
       <Stack.Protected guard={ready}>
         <Stack.Screen name="index" />
         <Stack.Screen name="scan" />

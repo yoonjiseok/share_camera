@@ -6,7 +6,7 @@ import { isViewable } from '../album/limit';
 import { forgetUrl, stableUrl } from '../album/stableUrl';
 import type { Photo } from '../api/types';
 import { Icon } from './Icon';
-import { colors, font, radius, tints } from './theme';
+import { colors, font, PHOTO_GAP, tints } from './theme';
 
 type Props = {
   // Null: nothing to show yet (placeholder tint only).
@@ -16,10 +16,11 @@ type Props = {
   index: number;
   label?: string;
   children?: ReactNode;
+  // The caller sizes the tile: an explicit width and height, or flex inside a row.
   style?: StyleProp<ViewStyle>;
 };
 
-// A square photo tile. Shows a soft tint until the thumbnail has loaded.
+// A photo tile. Shows a soft tint until the thumbnail has loaded.
 export function PhotoThumb({ photoId, thumbUrl, index, label, children, style }: Props) {
   const key = `${photoId}:thumb`;
   return (
@@ -42,55 +43,88 @@ export function PhotoThumb({ photoId, thumbUrl, index, label, children, style }:
 // Someone else's locked photo.
 export function LockTile({ style }: { style?: StyleProp<ViewStyle> }) {
   return (
-    <View accessibilityRole="image" accessibilityLabel="잠긴 사진" style={[styles.tile, styles.dark, style]}>
-      <Icon name="lock" size={22} color={colors.surface} />
+    <View accessibilityRole="image" accessibilityLabel="잠긴 사진" style={[styles.tile, styles.locked, style]}>
+      <Icon name="lock" size={18} color={colors.grey} />
     </View>
   );
 }
 
-// "+34": the photos that do not fit in the row.
+// "+34": the locked photos that do not fit in the grid.
 export function MoreTile({ count, label, style }: { count: number; label: string; style?: StyleProp<ViewStyle> }) {
   return (
-    <View accessibilityRole="image" accessibilityLabel={label} style={[styles.tile, styles.dark, style]}>
-      <Text style={{ fontFamily: font.bold, fontSize: 15, color: colors.surface }}>+{count}</Text>
+    <View accessibilityRole="image" accessibilityLabel={label} style={[styles.tile, styles.locked, style]}>
+      <Text style={styles.moreText}>+{count}</Text>
     </View>
   );
 }
 
-const COVER_TILES = 4;
+function coverTile(photo: Photo | undefined, index: number, style: StyleProp<ViewStyle>, children?: ReactNode) {
+  if (photo && !isViewable(photo)) return <LockTile key={index} style={style} />;
+  return (
+    <PhotoThumb key={index} index={index} photoId={photo?.id ?? null} thumbUrl={photo?.thumbUrl ?? null} style={style}>
+      {children}
+    </PhotoThumb>
+  );
+}
 
-// The row of thumbnails on a room or gathering card: the first photos, then "+N".
-export function CoverRow({ photos, total }: { photos: Photo[]; total: number }) {
+// The photos that lead a room in the room list, edge to edge: one large and two small.
+export function CoverMosaic({ photos, total }: { photos: Photo[]; total: number }) {
+  if (total <= 0) return null;
+  if (total === 1) {
+    return <View aria-hidden>{coverTile(photos[0], 0, styles.wide)}</View>;
+  }
+  if (total === 2) {
+    return (
+      <View aria-hidden style={styles.row}>
+        {[0, 1].map((index) => coverTile(photos[index], index, styles.square))}
+      </View>
+    );
+  }
+  return (
+    <View aria-hidden style={[styles.row, { aspectRatio: 1.5 }]}>
+      {coverTile(photos[0], 0, { flex: 2 })}
+      <View style={{ flex: 1, gap: PHOTO_GAP }}>
+        {coverTile(photos[1], 1, { flex: 1 })}
+        {coverTile(photos[2], 2, { flex: 1 })}
+      </View>
+    </View>
+  );
+}
+
+const STRIP_TILES = 4;
+
+// The row of photos that leads a gathering, edge to edge: the first photos, the last one
+// carrying "+N" when there are more.
+export function CoverStrip({ photos, total }: { photos: Photo[]; total: number }) {
   if (total <= 0) return null;
   return (
-    <View aria-hidden style={{ flexDirection: 'row', gap: 6 }}>
-      {Array.from({ length: COVER_TILES }, (_, index) => {
-        const photo = photos[index];
-        if (index === COVER_TILES - 1 && total > COVER_TILES) {
-          return <MoreTile key={index} count={total - (COVER_TILES - 1)} label="" style={styles.fill} />;
-        }
-        if (photo && !isViewable(photo)) return <LockTile key={index} style={styles.fill} />;
-        return index < total ? (
-          <PhotoThumb
-            key={index}
-            index={index}
-            photoId={photo?.id ?? null}
-            thumbUrl={photo?.thumbUrl ?? null}
-            style={styles.fill}
-          />
-        ) : (
-          <View key={index} style={{ flex: 1 }} />
+    <View aria-hidden style={styles.row}>
+      {Array.from({ length: STRIP_TILES }, (_, index) => {
+        if (index >= total) return <View key={index} style={{ flex: 1 }} />;
+        const more = index === STRIP_TILES - 1 && total > STRIP_TILES;
+        return coverTile(
+          photos[index],
+          index,
+          styles.square,
+          more ? (
+            <View style={styles.veil}>
+              <Text style={[styles.moreText, { color: colors.nightText }]}>+{total - STRIP_TILES}</Text>
+            </View>
+          ) : undefined,
         );
       })}
     </View>
   );
 }
 
-export const COVER_PHOTO_COUNT = COVER_TILES;
+export const COVER_PHOTO_COUNT = STRIP_TILES;
 
 const styles = StyleSheet.create({
-  // Sized by the caller: `fill` inside a row, or an explicit width and height in a grid.
-  tile: { aspectRatio: 1, borderRadius: radius.tile, overflow: 'hidden' },
-  fill: { flex: 1 },
-  dark: { backgroundColor: colors.lockTile, alignItems: 'center', justifyContent: 'center' },
+  tile: { overflow: 'hidden' },
+  row: { flexDirection: 'row', gap: PHOTO_GAP },
+  square: { flex: 1, aspectRatio: 1 },
+  wide: { aspectRatio: 1.5 },
+  locked: { backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center' },
+  veil: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.nightVeil, alignItems: 'center', justifyContent: 'center' },
+  moreText: { fontFamily: font.medium, fontSize: 14, letterSpacing: -0.2, color: colors.grey },
 });

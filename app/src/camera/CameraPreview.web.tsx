@@ -58,7 +58,7 @@ export function CameraPreview({ ref, facing, active, onCapabilities }: CameraPre
       <video ref={video} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       {!live && (
         <View style={styles.notice}>
-          <Text style={[type.bodyBold, styles.noticeText]}>미리보기: 카메라를 쓸 수 없어요</Text>
+          <Text style={[type.bodyMedium, styles.noticeText]}>미리보기: 카메라를 쓸 수 없어요</Text>
           <Text style={[type.caption, styles.noticeText, { color: colors.nightMuted }]}>
             셔터를 누르면 사진 파일을 골라 올릴 수 있어요.
           </Text>

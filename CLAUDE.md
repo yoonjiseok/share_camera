@@ -38,7 +38,7 @@
 | 하트 | 사진마다 한 사람이 한 번 |
 | 내 사진 빼기 | 내가 올린 사진만 뺀다. 모두의 앨범에서 사라지고 서버 파일도 지운다 |
 | 저장 | 한 장, 여러 장, 모임 전체를 원본으로 휴대폰에 저장 |
-| 알림 | 모임 시작, 새 사진(묶어서), 한도 임박, 사진 삭제 예정(잠긴 사진, 구독 방 해제 뒤 정리). 방마다 종류별로 끌 수 있다 |
+| 알림 | 모임 시작, 새 사진(묶어서), 모임 요약, 다음 모임 알림, 한도 임박, 사진 삭제 예정(잠긴 사진, 구독 방 해제 뒤 정리). 방마다 종류별로 끌 수 있다 |
 | 구독 | 사람 단위 월 구독 결제, 복원, 해지 안내 |
 | 신고·차단 | 사진 신고, 사용자 차단 |
 
@@ -141,10 +141,10 @@
 | `refresh_tokens` | 로그인 유지 토큰 | user_id, token_hash 유일(원문은 저장하지 않는다), expires_at, revoked_at |
 | `provider_unlinks` | 탈퇴 때 실패한 카카오·Apple 연결 해제 재시도 | user_id, provider, payload, attempts, next_attempt_at, done_at, gave_up_at |
 | `devices` | 알림 받을 기기 | user_id, platform(ios/android), push_token 유일 |
-| `rooms` | 방 | name, created_by, max_members, coverage_ended_at(구독 방이 아니게 된 시각), coverage_notice_sent_at(삭제 예정 알림을 보낸 시각), deleted_at |
-| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring |
+| `rooms` | 방 | name, created_by, max_members, coverage_ended_at(구독 방이 아니게 된 시각), coverage_notice_sent_at(삭제 예정 알림을 보낸 시각), reminder_sent_at(다음 모임 알림을 보낸 시각), deleted_at |
+| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring, notify_summary, notify_reminder |
 | `invites` | 초대 코드 | room_id, code 유일, expires_at, revoked_at |
-| `gatherings` | 모임 | room_id, name, status(open/closed), limit_exempt, started_at, last_photo_at, ended_at, photo_count. 방마다 open은 하나 |
+| `gatherings` | 모임 | room_id, name, status(open/closed), limit_exempt, started_at, last_photo_at, ended_at, photo_count, summary_sent_at(요약 알림을 처리한 시각). 방마다 open은 하나 |
 | `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/import), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at. 빼지 않은 행에 (gathering_id, uploader_id, content_hash) 유일 |
 | `hearts` | 하트 | PK (photo_id, user_id) |
 | `storage_deletions` | 지울 파일 대기열 | object_key, reason, due_at, done_at |
@@ -171,6 +171,8 @@
 | 차단 | 차단한 사람의 앨범 목록과 새 사진 알림 장수에서 상대의 사진을 뺀다 |
 | 결제 알림 | `subscription_events`에 먼저 쌓고, 같은 `provider_event_id`는 두 번 처리하지 않는다. 한 사람에게 스토어 구독이 둘이면 나중에 알려진 것을 쓴다 |
 | 신고 | 저장한 뒤 같은 요청 안에서 운영자 웹훅을 부른다 |
+| 모임 끝 | 사진이 한 장이라도 있으면 방 멤버에게 요약 알림을 한 번 보낸다(장수, 하트가 있으면 하트 안내). 누르면 그 모임 앨범이 하트순으로 열린다. 밤 10시~아침 9시에 끝났으면 아침 9시 뒤에 보내고, 24시간 안에 못 보냈으면 보내지 않는다 |
+| 알림 시간 | 사용자가 방금 한 일에 따른 알림(모임 시작, 새 사진, 한도 임박)은 바로 보낸다. 그 밖의 알림(모임 요약, 다음 모임, 사진 삭제 예정)은 밤 10시~아침 9시에 보내지 않는다 |
 
 모임 행을 잠그는 이유: 99장일 때 두 사람이 동시에 올리면 둘 다 100번째로 판정될 수 있다.
 
@@ -180,11 +182,12 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 
 | 주기 | 작업 |
 | --- | --- |
-| 5분 | 마지막 사진 뒤 3시간이 지난 모임을 닫는다 |
+| 5분 | 마지막 사진 뒤 3시간이 지난 모임을 닫는다. 보낼 때가 된 모임 요약 알림을 보낸다 |
 | 1시간 | `storage_deletions`의 파일을 저장소에서 지운다 |
-| 매일 | `lock_expires_at`이 지난 잠긴 사진을 뺀다 |
+| 매일 새벽 4시 | `lock_expires_at`이 지난 잠긴 사진을 뺀다 |
 | 매일 | 무료 방에서 끝난 지 30일이 지난 모임의 사진을 뺀다. `coverage_ended_at`에서 30일이 안 지난 방은 건너뛴다 |
-| 매일 | 삭제가 3일 남은 잠긴 사진을 알린다. 구독 방이 아니게 된 방의 사진 삭제도 3일 전에 알린다 |
+| 매일 낮 12시 | 삭제가 3일 남은 잠긴 사진을 알린다. 구독 방이 아니게 된 방의 사진 삭제도 3일 전에 알린다 |
+| 매일 낮 12시 | 마지막 모임이 끝난 지 21일이 지났고 그 뒤 새 모임이 없는 방에 다음 모임 알림을 한 번 보낸다. 멤버가 2명 이상이고 그 모임에 사진이 있었던 방만 |
 | 1시간 | 결제 기간이 1시간 넘게 지난 구독을 expired로 바꾼다(늦게 오는 갱신 알림을 기다린다) |
 | 1시간 | 결제 기간이 끝났거나 끝나가는 구독을 RevenueCat과 다시 맞춘다 |
 | 1시간 | 실패한 카카오·Apple 연결 해제를 다시 시도한다 |
@@ -249,6 +252,10 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 | 사진 가져오기 기간 | 모임이 끝난 뒤 24시간 |
 | 한도 임박 알림 | 80장 |
 | 새 사진 알림 묶음 | 마지막 사진 뒤 1분, 길어도 5분 |
+| 알림을 보내지 않는 시간 | 밤 10시~아침 9시(한국 시간) |
+| 낮 알림 시각 | 낮 12시 |
+| 다음 모임 알림 | 마지막 모임 뒤 21일 |
+| 모임 요약 알림 포기 | 모임이 끝난 뒤 24시간 |
 | 구독 만료 판정 여유 | 결제 기간 뒤 1시간 |
 | 로그인 유지 | 접근 토큰 30분, 갱신 토큰 30일 |
 | 임시 주소 유효 시간 | 올리기 1시간, 보기 15분, 원본 5분 |
@@ -266,7 +273,7 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 아이폰에서 설치 뒤 그 방으로 이어가는 방식. 안드로이드는 스토어 설치 참조값으로 구현했다
 - 방장 권한을 둘지. 지금은 멤버 누구나 방 이름 바꾸기, 초대 링크 새로 만들기, 모임 끝내기를 할 수 있다
 - Spring Boot 3.5를 유지할지 4.x로 올릴지
-- 글꼴. Noto Sans KR 세 굵기가 앱 용량을 15~17MB 늘린다
+- 글꼴. Noto Sans KR 두 굵기(보통, 중간)만 넣었고 앱 용량을 약 12MB 늘린다. 더 줄일지
 - 아이폰 원본 형식(HEIC)에서 화질 손실 없이 위치 기록이 지워지는지. 사전 확인 주간에 시험한다
 - VisionCamera로 찍은 사진이 기본 카메라와 같은 화질인지. 두 기기에서 비교한다
 - 처리방침, 이용약관, 국외 이전 고지 문구. 앱에는 링크 자리만 있고(`EXPO_PUBLIC_PRIVACY_URL`, `EXPO_PUBLIC_TERMS_URL`) 동의 단계는 없다

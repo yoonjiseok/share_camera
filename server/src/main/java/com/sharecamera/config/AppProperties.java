@@ -81,11 +81,24 @@ public record AppProperties(
             Duration originalUrlTtl,
             Duration deletionInterval) {}
 
+    /**
+     * @param quietStart start of the nightly window (HH:mm in quietZone) in which pushes that
+     *     can wait are held back
+     * @param quietEnd end of that window; a gathering summary held back is sent from here on
+     * @param summaryMaxDelay a summary that could not be sent within this long after the
+     *     gathering ended is dropped
+     * @param reminderAfter a room is nudged when its last gathering ended this long ago
+     */
     public record Push(
             String fcmCredentialsJson,
             Duration newPhotoQuietPeriod,
             Duration newPhotoMaxDelay,
-            Duration newPhotoFlushInterval) {}
+            Duration newPhotoFlushInterval,
+            String quietStart,
+            String quietEnd,
+            String quietZone,
+            Duration summaryMaxDelay,
+            Duration reminderAfter) {}
 
     /**
      * @param revenuecatApiKey optional RevenueCat secret API key (REST API v1); without it
@@ -107,7 +120,12 @@ public record AppProperties(
 
     public record Report(String operatorWebhookUrl) {}
 
-    public record Jobs(String dailyCron, String dailyZone) {}
+    /**
+     * @param dailyCron the nightly clean-up; it sends no pushes
+     * @param daytimePushCron when the once-a-day pushes go out (deletion notices, the nudge to
+     *     meet again); must lie outside the push quiet hours
+     */
+    public record Jobs(String dailyCron, String daytimePushCron, String dailyZone) {}
 
     /**
      * The invite landing page and the app link files served on the invite host. Every value

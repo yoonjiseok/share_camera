@@ -7,21 +7,22 @@ import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import type { RoomDetail, RoomNotifications } from '../../../api/types';
 import { ROOM_NAME_MAX_LENGTH } from '../../../constants';
+import { NOTIFICATION_SWITCHES } from '../../../push/switches';
 import { Alert } from '../../../ui/alert';
 import {
   Button,
+  Chevron,
   ErrorState,
   Header,
   Loading,
   Row,
   Screen,
+  Section,
   SectionTitle,
-  styles,
   SwitchRow,
   TextPrompt,
 } from '../../../ui/components';
-import { Icon } from '../../../ui/Icon';
-import { colors, spacing, type } from '../../../ui/theme';
+import { GUTTER, spacing, type } from '../../../ui/theme';
 
 export default function RoomManageScreen() {
   const { roomId } = useLocalSearchParams<{ roomId: string }>();
@@ -90,60 +91,39 @@ export default function RoomManageScreen() {
   return (
     <Screen>
       <Header title="방 설정" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
-        <View style={styles.list}>
+      <ScrollView contentContainerStyle={{ paddingBottom: spacing.huge }}>
+        <Section>
           <Row label="방 이름 바꾸기" onPress={() => setRenaming(true)}>
-            <Text style={[type.bodyMedium, { flex: 1 }]}>방 이름</Text>
+            <Text style={[type.body, { flex: 1 }]}>방 이름</Text>
             <Text numberOfLines={1} style={[type.caption, { flexShrink: 1 }]}>
               {name}
             </Text>
-            <Icon name="chevron" size={20} color={colors.grey} />
+            <Chevron />
           </Row>
           <Row last label="구독" onPress={() => router.push(`/paywall?roomId=${roomId}`)}>
-            <Text style={[type.bodyMedium, { flex: 1 }]}>구독</Text>
+            <Text style={[type.body, { flex: 1 }]}>구독</Text>
             <Text style={type.caption}>{subscribed ? '구독 방' : '무료'}</Text>
-            <Icon name="chevron" size={20} color={colors.grey} />
+            <Chevron />
           </Row>
-        </View>
+        </Section>
 
         <SectionTitle>이 방의 알림</SectionTitle>
-        <View style={styles.list}>
-          <SwitchRow
-            title="모임 시작"
-            description="누군가 모임을 시작하면 알려요"
-            value={notifications.gathering}
-            onChange={(gathering) => notify.mutate({ gathering })}
-          />
-          <SwitchRow
-            title="새 사진"
-            description="친구가 올린 사진을 묶어서 알려요"
-            value={notifications.newPhoto}
-            onChange={(newPhoto) => notify.mutate({ newPhoto })}
-          />
-          <SwitchRow
-            title="한도 임박"
-            description="모임의 무료 장수 한도에 가까워지면 알려요"
-            value={notifications.limit}
-            onChange={(limit) => notify.mutate({ limit })}
-          />
-          {/* One switch for both deletion notices: locked photos, and a room that is no longer subscribed. */}
-          <SwitchRow
-            last
-            title="사진 삭제 예정"
-            description="잠긴 사진이나 방의 사진이 지워지기 전에 알려요"
-            value={notifications.lockedExpiring}
-            onChange={(lockedExpiring) => notify.mutate({ lockedExpiring })}
-          />
-        </View>
+        <Section>
+          {NOTIFICATION_SWITCHES.map(({ key, title, description }, index) => (
+            <SwitchRow
+              key={key}
+              last={index === NOTIFICATION_SWITCHES.length - 1}
+              title={title}
+              description={description}
+              value={notifications[key]}
+              onChange={(value) => notify.mutate({ [key]: value })}
+            />
+          ))}
+        </Section>
 
-        <Button
-          title="방 나가기"
-          variant="danger"
-          size="md"
-          loading={leave.isPending}
-          onPress={confirmLeave}
-          style={{ marginTop: spacing.xl }}
-        />
+        <View style={{ alignItems: 'flex-start', paddingHorizontal: GUTTER - spacing.md, marginTop: spacing.xxxl }}>
+          <Button title="방 나가기" variant="danger" size="md" loading={leave.isPending} onPress={confirmLeave} />
+        </View>
       </ScrollView>
 
       <TextPrompt

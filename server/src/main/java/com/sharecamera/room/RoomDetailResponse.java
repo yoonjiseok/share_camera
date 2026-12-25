@@ -25,8 +25,16 @@ public record RoomDetailResponse(
      *
      * @param lockedExpiring the "삭제 예정" kind: locked photos about to be deleted, and the
      *     notice before a lapsed subscription's grace period ends
+     * @param summary the summary after a gathering ended
+     * @param reminder the nudge when the room has not met for a while
      */
-    public record Notifications(boolean gathering, boolean newPhoto, boolean limit, boolean lockedExpiring) {}
+    public record Notifications(
+            boolean gathering,
+            boolean newPhoto,
+            boolean limit,
+            boolean lockedExpiring,
+            boolean summary,
+            boolean reminder) {}
 
     public static RoomDetailResponse of(
             RoomResponse room, List<Member> members, GatheringResponse openGathering, Notifications notifications) {

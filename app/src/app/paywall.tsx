@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
@@ -19,9 +19,8 @@ import {
 import { Alert } from '../ui/alert';
 import { Button, ErrorState, IconButton, Loading, Screen } from '../ui/components';
 import { formatDate, formatMonthlyPrice } from '../ui/format';
-import { Icon } from '../ui/Icon';
 import { LockTile, MoreTile, PhotoThumb } from '../ui/PhotoThumb';
-import { colors, font, radius, spacing, type } from '../ui/theme';
+import { colors, GUTTER, HAIRLINE, PHOTO_GAP, radius, spacing, type } from '../ui/theme';
 
 const BILLING_MESSAGES: Record<BillingError['reason'], string> = {
   not_configured: '아직 이 앱에서 결제를 쓸 수 없어요.',
@@ -152,13 +151,13 @@ export default function PaywallScreen() {
   ];
 
   return (
-    <Screen tone="surface">
-      <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, alignItems: 'flex-end' }}>
+    <Screen>
+      <View style={{ paddingHorizontal: spacing.sm, paddingTop: spacing.xs, alignItems: 'flex-end' }}>
         <IconButton name="close" label="닫기" onPress={() => router.back()} />
       </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.xxl, paddingBottom: spacing.lg, gap: spacing.xxl }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
         {lockedCount > 0 && (
-          <View aria-hidden style={{ flexDirection: 'row', gap: 6 }}>
+          <View aria-hidden style={{ flexDirection: 'row', gap: PHOTO_GAP, marginBottom: spacing.xxxl }}>
             {[0, 1].map((index) => {
               const photo = cover.data?.photos.filter((item) => item.thumbUrl)[index];
               return (
@@ -167,103 +166,90 @@ export default function PaywallScreen() {
                   index={index}
                   photoId={photo?.id ?? null}
                   thumbUrl={photo?.thumbUrl ?? null}
-                  style={{ flex: 1 }}
+                  style={styles.tile}
                 />
               );
             })}
-            <LockTile style={{ flex: 1 }} />
-            <LockTile style={{ flex: 1 }} />
+            <LockTile style={styles.tile} />
+            <LockTile style={styles.tile} />
             {lockedCount > 3 ? (
-              <MoreTile count={lockedCount - 2} label="" style={{ flex: 1 }} />
+              <MoreTile count={lockedCount - 2} label="" style={styles.tile} />
             ) : (
-              <LockTile style={{ flex: 1 }} />
+              <LockTile style={styles.tile} />
             )}
           </View>
         )}
 
-        {active ? (
-          <View style={{ gap: spacing.sm }}>
-            <Text accessibilityRole="header" style={type.display}>
-              구독 중이에요
-            </Text>
-            <Text style={[type.body, { color: colors.grey }]}>
-              내가 들어가 있는 모든 방이 멤버 모두에게 장수 제한 없이 계속 보관돼요.
-              {currentPeriodEnd ? `\n지금 결제 기간은 ${formatDate(currentPeriodEnd)}까지예요.` : ''}
-            </Text>
-          </View>
-        ) : (
-          <View style={{ gap: spacing.sm }}>
-            <Text accessibilityRole="header" style={type.display}>
-              {lockedCount > 0 ? `잠긴 ${lockedCount}장까지,` : '장수 걱정 없이,'}
-              {'\n'}전부 원본으로
-            </Text>
-            <Text style={[type.body, { color: colors.grey }]}>
-              한 번 구독하면 내가 들어가 있는 모든 방이{'\n'}멤버 모두에게 장수 제한 없이 열려요.
-            </Text>
-            {coveredByOther && roomCoverage && (
-              <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
-                {roomName ?? '이'} 방은 {coveredBy(roomCoverage, members, userId)}으로 이미 제한 없이 쓰고 있어요. 이 방
-                때문에 따로 구독하지 않아도 돼요.
+        <View style={styles.body}>
+          {active ? (
+            <View style={{ gap: spacing.md }}>
+              <Text accessibilityRole="header" style={styles.headline}>
+                구독 중이에요
               </Text>
-            )}
-            {status === 'expired' && (
-              <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
-                내 구독이 끝났어요.
-                {roomCoverage?.retentionUntil && !roomCoverage.subscribed
-                  ? ` ${roomName ?? '이'} 방에 지금까지 모은 사진은 ${formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.`
-                  : ''}
+              <Text style={[type.body, { color: colors.grey }]}>
+                내가 들어가 있는 모든 방이 멤버 모두에게 장수 제한 없이 계속 보관돼요.
+                {currentPeriodEnd ? `\n지금 결제 기간은 ${formatDate(currentPeriodEnd)}까지예요.` : ''}
               </Text>
-            )}
-            {status !== 'expired' && roomCoverage?.retentionUntil && !roomCoverage.subscribed && (
-              <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
-                {roomName ?? '이'} 방은 지금 구독 방이 아니에요. 지금까지 모은 사진은{' '}
-                {formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.
+            </View>
+          ) : (
+            <View style={{ gap: spacing.md }}>
+              <Text accessibilityRole="header" style={styles.headline}>
+                {lockedCount > 0 ? `잠긴 ${lockedCount}장까지,` : '장수 걱정 없이,'}
+                {'\n'}전부 원본으로
               </Text>
-            )}
-          </View>
-        )}
+              <Text style={[type.body, { color: colors.grey }]}>
+                한 번 구독하면 내가 들어가 있는 모든 방이{'\n'}멤버 모두에게 장수 제한 없이 열려요.
+              </Text>
+              {coveredByOther && roomCoverage && (
+                <Text style={styles.note}>
+                  {roomName ?? '이'} 방은 {coveredBy(roomCoverage, members, userId)}으로 이미 제한 없이 쓰고 있어요. 이 방
+                  때문에 따로 구독하지 않아도 돼요.
+                </Text>
+              )}
+              {status === 'expired' && (
+                <Text style={styles.note}>
+                  내 구독이 끝났어요.
+                  {roomCoverage?.retentionUntil && !roomCoverage.subscribed
+                    ? ` ${roomName ?? '이'} 방에 지금까지 모은 사진은 ${formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.`
+                    : ''}
+                </Text>
+              )}
+              {status !== 'expired' && roomCoverage?.retentionUntil && !roomCoverage.subscribed && (
+                <Text style={styles.note}>
+                  {roomName ?? '이'} 방은 지금 구독 방이 아니에요. 지금까지 모은 사진은{' '}
+                  {formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.
+                </Text>
+              )}
+            </View>
+          )}
 
-        <View style={{ gap: 14 }}>
-          {benefits.map((benefit) => (
-            <View key={benefit.title} style={{ flexDirection: 'row', gap: spacing.md }}>
-              <View style={{ marginTop: 1 }}>
-                <Icon name="check" size={22} color={colors.accent} strokeWidth={2.5} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: font.bold, fontSize: 16, color: colors.ink }}>{benefit.title}</Text>
+          <View>
+            {benefits.map((benefit) => (
+              <View key={benefit.title} style={styles.benefit}>
+                <Text style={type.bodyMedium}>{benefit.title}</Text>
                 <Text style={type.caption}>{benefit.detail}</Text>
               </View>
+            ))}
+            <View style={styles.price}>
+              <Text style={[type.caption, { flex: 1 }]}>
+                {room.data ? `한 명이 구독하면\n방 ${room.data.memberCount}명 모두 적용돼요` : '한 번 구독으로\n내 모든 방에 적용돼요'}
+              </Text>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[type.title, { fontSize: 22 }]}>{price}</Text>
+                <Text style={type.small}>언제든 해지</Text>
+              </View>
             </View>
-          ))}
-        </View>
-
-        <View
-          style={{
-            backgroundColor: colors.canvas,
-            borderRadius: radius.lg,
-            paddingVertical: 14,
-            paddingHorizontal: spacing.lg,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: spacing.md,
-          }}>
-          <Text style={[type.label, { flex: 1, fontFamily: font.regular }]}>
-            {room.data ? `한 명이 구독하면\n방 ${room.data.memberCount}명 모두 적용돼요` : '한 번 구독으로\n내 모든 방에 적용돼요'}
-          </Text>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={{ fontFamily: font.bold, fontSize: 22, color: colors.ink }}>{price}</Text>
-            <Text style={type.small}>언제든 해지</Text>
           </View>
-        </View>
 
-        <Text style={type.small}>
-          해지는 {storeName}의 구독 관리에서 할 수 있어요. 해지해도 결제 기간이 끝날 때까지는 그대로 쓸 수 있어요. 그
-          뒤에는 다른 구독자가 없는 방의 새 사진에 무료 한도가 적용되고, 그때까지 모은 사진은{' '}
-          {graceDays ? `${graceDays} 동안` : '정해진 기간 동안'} 그대로 내려받을 수 있어요.
-        </Text>
+          <Text style={type.small}>
+            해지는 {storeName}의 구독 관리에서 할 수 있어요. 해지해도 결제 기간이 끝날 때까지는 그대로 쓸 수 있어요. 그
+            뒤에는 다른 구독자가 없는 방의 새 사진에 무료 한도가 적용되고, 그때까지 모은 사진은{' '}
+            {graceDays ? `${graceDays} 동안` : '정해진 기간 동안'} 그대로 내려받을 수 있어요.
+          </Text>
+        </View>
       </ScrollView>
 
-      <View style={{ paddingHorizontal: spacing.xxl, paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.xs }}>
+      <View style={styles.footer}>
         {active ? (
           <>
             <Button title="구독 관리 · 해지" variant="outline" onPress={() => openSubscriptionManagement()} />
@@ -299,3 +285,38 @@ export default function PaywallScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  tile: { flex: 1, aspectRatio: 1 },
+  body: { paddingHorizontal: GUTTER, paddingTop: spacing.sm, gap: spacing.xxxl },
+  headline: { ...type.display, fontSize: 30, lineHeight: 43, letterSpacing: -0.9 },
+  // A small highlight: rose text on the lightest rose tint.
+  note: {
+    ...type.caption,
+    color: colors.accentInk,
+    backgroundColor: colors.accentTint,
+    borderRadius: radius.control,
+    paddingVertical: spacing.md,
+    paddingHorizontal: 14,
+    marginTop: spacing.xs,
+  },
+  benefit: { paddingVertical: 14, gap: 2, borderTopWidth: HAIRLINE, borderTopColor: colors.line },
+  price: {
+    paddingVertical: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderTopWidth: HAIRLINE,
+    borderBottomWidth: HAIRLINE,
+    borderTopColor: colors.ink,
+    borderBottomColor: colors.line,
+  },
+  footer: {
+    paddingHorizontal: GUTTER,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    gap: spacing.xs,
+    borderTopWidth: HAIRLINE,
+    borderTopColor: colors.line,
+  },
+});

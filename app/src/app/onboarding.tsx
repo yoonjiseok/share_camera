@@ -7,7 +7,7 @@ import { Alert } from '../ui/alert';
 import { Button, Screen } from '../ui/components';
 import { Icon } from '../ui/Icon';
 import { ProfileFields } from '../ui/ProfileFields';
-import { colors, spacing, TOUCH, type } from '../ui/theme';
+import { colors, GUTTER, spacing, TOUCH, type } from '../ui/theme';
 
 export default function OnboardingScreen() {
   const { state, updateProfile, signOut } = useAuth();
@@ -32,12 +32,12 @@ export default function OnboardingScreen() {
   }
 
   return (
-    <Screen tone="surface">
+    <Screen>
       <ScrollView
-        contentContainerStyle={{ padding: spacing.xxl, gap: spacing.xxl, flexGrow: 1 }}
+        contentContainerStyle={{ paddingHorizontal: GUTTER, paddingVertical: spacing.xxl, gap: spacing.xxxl, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled">
-        <View style={{ gap: spacing.sm, marginTop: spacing.xxl }}>
-          <Text accessibilityRole="header" style={type.title}>
+        <View style={{ gap: spacing.sm, marginTop: spacing.xxxl }}>
+          <Text accessibilityRole="header" style={type.display}>
             프로필 만들기
           </Text>
           <Text style={[type.body, { color: colors.grey }]}>친구들에게 보일 이름과 색을 골라 주세요.</Text>
@@ -55,18 +55,18 @@ export default function OnboardingScreen() {
           style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
           <View
             style={{
-              width: 24,
-              height: 24,
-              borderRadius: 7,
-              borderWidth: 2,
-              borderColor: ageConfirmed ? colors.accent : colors.lineStrong,
-              backgroundColor: ageConfirmed ? colors.accent : colors.surface,
+              width: 20,
+              height: 20,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: ageConfirmed ? colors.ink : colors.lineStrong,
+              backgroundColor: ageConfirmed ? colors.ink : colors.surface,
               alignItems: 'center',
               justifyContent: 'center',
             }}>
-            {ageConfirmed && <Icon name="check" size={16} color={colors.surface} strokeWidth={3} />}
+            {ageConfirmed && <Icon name="check" size={12} color={colors.surface} strokeWidth={2} />}
           </View>
-          <Text style={type.bodyMedium}>만 14세 이상이에요 (필수)</Text>
+          <Text style={type.body}>만 14세 이상이에요 (필수)</Text>
         </Pressable>
         <View style={{ flex: 1 }} />
         <View style={{ gap: spacing.xs }}>

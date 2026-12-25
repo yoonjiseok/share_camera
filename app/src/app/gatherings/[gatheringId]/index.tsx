@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { earliestLockExpiry, gridTiles, isViewable, limitSummary, tileKind, type GridTile } from '../../../album/limit';
 import { PhotoViewer } from '../../../album/PhotoViewer';
@@ -31,16 +31,17 @@ import {
 import { formatDate, formatDateTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
 import { LockTile, MoreTile, PhotoThumb } from '../../../ui/PhotoThumb';
-import { colors, font, radius, spacing, type } from '../../../ui/theme';
+import { colors, font, GUTTER, HAIRLINE, PHOTO_GAP, spacing, type } from '../../../ui/theme';
 import { useRefetchOnFocus } from '../../../ui/useRefetchOnFocus';
 import { UploadNotice } from '../../../upload/UploadNotice';
 
-const COLUMNS = 4;
-const GAP = 6;
+const COLUMNS = 3;
+const GAP = PHOTO_GAP;
 const PAGE_SIZE = 60;
 
 export default function AlbumScreen() {
-  const { gatheringId } = useLocalSearchParams<{ gatheringId: string }>();
+  // `sort` is set by the gathering summary notification, which opens the album by hearts.
+  const { gatheringId, sort: initialSort } = useLocalSearchParams<{ gatheringId: string; sort?: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const focused = useIsFocused();
@@ -49,7 +50,7 @@ export default function AlbumScreen() {
   const { confirmEnd } = useEndGathering();
 
   const [uploaderId, setUploaderId] = useState<string | undefined>();
-  const [sort, setSort] = useState<PhotoSort>('recent');
+  const [sort, setSort] = useState<PhotoSort>(initialSort === 'hearts' ? 'hearts' : 'recent');
   const [gridWidth, setGridWidth] = useState(0);
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
@@ -108,7 +109,8 @@ export default function AlbumScreen() {
   const covered = coverage.data?.subscribed ?? false;
   // Set when the room stopped being a subscribed room: existing photos are kept until then.
   const keptUntil = !covered ? (coverage.data?.retentionUntil ?? null) : null;
-  const tileSize = gridWidth > 0 ? Math.floor((gridWidth - GAP * (COLUMNS - 1)) / COLUMNS) : 0;
+  // Not rounded down: the grid runs edge to edge, so the three tiles must fill the width exactly.
+  const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
   const selectedPhotos = selected ? viewable.filter((photo) => selected.has(photo.id)) : [];
   const allMine = selectedPhotos.length > 0 && selectedPhotos.every((photo) => photo.mine);
 
@@ -192,61 +194,26 @@ export default function AlbumScreen() {
         onLongPress={() => toggle(photo)}>
         <PhotoThumb index={index} photoId={photo.id} thumbUrl={photo.thumbUrl} style={size}>
           {photo.heartCount > 0 && (
-            <View
-              style={{
-                position: 'absolute',
-                left: 6,
-                bottom: 6,
-                backgroundColor: colors.ink,
-                borderRadius: 10,
-                paddingHorizontal: 7,
-                paddingVertical: 1,
-              }}>
-              <Text style={{ fontFamily: font.bold, fontSize: 12, lineHeight: 17, color: colors.surface }}>
-                {photo.heartCount}
-              </Text>
+            <View style={styles.hearts}>
+              <Icon name="heart" size={11} color={colors.live} filled />
+              <Text style={styles.heartCount}>{photo.heartCount}</Text>
             </View>
           )}
-          {tileKind(photo) === 'mineLocked' && !isSelected && (
-            <View
-              style={{
-                position: 'absolute',
-                right: 6,
-                top: 6,
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                backgroundColor: colors.lockTile,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
-              <Icon name="lock" size={13} color={colors.surface} />
+          {tileKind(photo) === 'mineLocked' && !selected && (
+            <View style={[styles.mark, { backgroundColor: colors.nightVeil }]}>
+              <Icon name="lock" size={12} color={colors.nightText} />
             </View>
           )}
-          {isSelected && (
-            <View
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                borderRadius: radius.tile,
-                borderWidth: 3,
-                borderColor: colors.accent,
-                alignItems: 'flex-end',
-                padding: 3,
-              }}>
+          {selected && (
+            <View style={[StyleSheet.absoluteFill, isSelected && { backgroundColor: 'rgba(255, 255, 255, 0.35)' }]}>
               <View
-                style={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 11,
-                  backgroundColor: colors.accent,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}>
-                <Icon name="check" size={14} color={colors.surface} strokeWidth={3} />
+                style={[
+                  styles.mark,
+                  isSelected
+                    ? { backgroundColor: colors.ink }
+                    : { borderWidth: 1.5, borderColor: colors.nightText, backgroundColor: 'rgba(11, 11, 13, 0.18)' },
+                ]}>
+                {isSelected && <Icon name="check" size={13} color={colors.surface} strokeWidth={2} />}
               </View>
             </View>
           )}
@@ -265,14 +232,17 @@ export default function AlbumScreen() {
           selected ? (
             <Button title="취소" variant="text" size="sm" onPress={() => setSelected(null)} />
           ) : (
-            <IconButton name="more" label="더 보기" strokeWidth={3} onPress={() => setMenuOpen(true)} />
+            <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
           )
         }
       />
 
-      <View style={{ flex: 1, paddingHorizontal: spacing.lg, gap: spacing.md }}>
+      <View style={{ flex: 1 }}>
         <View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, paddingHorizontal: GUTTER, paddingBottom: spacing.xs }}>
             <Chip
               icon="sort"
               label={sort === 'recent' ? '최신순' : '하트순'}
@@ -318,20 +288,20 @@ export default function AlbumScreen() {
             onAction={() => router.push(paywall)}
           />
         ) : covered && coverage.data ? (
-          <Text style={type.small}>
+          <Text style={[type.small, styles.line]}>
             {coveredBy(coverage.data, members, myId)}으로 장수 제한 없이 계속 보관하는 방이에요.
           </Text>
         ) : null}
 
         <UploadNotice gatheringId={detail.id} />
         {working && (
-          <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <ActivityIndicator size="small" color={colors.ink} />
+          <View accessibilityLiveRegion="polite" style={[styles.line, styles.working]}>
+            <ActivityIndicator size="small" color={colors.grey} />
             <Text style={type.caption}>{working}</Text>
           </View>
         )}
 
-        <View style={{ flex: 1 }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
+        <View style={{ flex: 1, marginTop: spacing.sm }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
           {photos.isPending || tileSize === 0 ? (
             <Loading />
           ) : photos.isError ? (
@@ -343,7 +313,7 @@ export default function AlbumScreen() {
               numColumns={COLUMNS}
               keyExtractor={(item) => (item.type === 'photo' ? item.photo.id : item.key)}
               columnWrapperStyle={{ gap: GAP }}
-              contentContainerStyle={{ gap: GAP, paddingBottom: spacing.lg, flexGrow: 1 }}
+              contentContainerStyle={{ gap: GAP, paddingBottom: spacing.xxl, flexGrow: 1 }}
               renderItem={renderTile}
               refreshing={photos.isRefetching && !photos.isFetchingNextPage && !open}
               onRefresh={reload}
@@ -366,9 +336,9 @@ export default function AlbumScreen() {
                   {!uploaderId && importing === 'open' && (
                     <Button
                       title="모임 사진 가져오기"
-                      variant="dark"
+                      variant="outline"
                       size="md"
-                      style={{ marginTop: spacing.lg }}
+                      style={{ marginTop: spacing.xl }}
                       onPress={() => router.push(`/gatherings/${detail.id}/import`)}
                     />
                   )}
@@ -376,9 +346,9 @@ export default function AlbumScreen() {
               }
               ListFooterComponent={
                 photos.isFetchingNextPage ? (
-                  <ActivityIndicator color={colors.accent} style={{ margin: spacing.lg }} />
+                  <ActivityIndicator size="small" color={colors.grey} style={{ margin: spacing.lg }} />
                 ) : tiles.length > 0 ? (
-                  <Text style={[type.small, { marginTop: spacing.xs }]}>
+                  <Text style={[type.small, { paddingHorizontal: GUTTER, marginTop: spacing.md }]}>
                     사진 왼쪽 아래 숫자는 친구들이 누른 하트 수예요.
                   </Text>
                 ) : undefined
@@ -389,45 +359,40 @@ export default function AlbumScreen() {
       </View>
 
       {selected ? (
-        <View
-          style={{
-            marginHorizontal: spacing.lg,
-            marginBottom: spacing.lg,
-            backgroundColor: colors.surface,
-            borderRadius: radius.card,
-            padding: spacing.md,
-            paddingLeft: spacing.lg,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: spacing.sm,
-          }}>
+        <View style={styles.bar}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={type.bodyBold}>
+            <Text style={type.bodyMedium}>
               {allMine ? '내 사진 ' : ''}
               {selectedPhotos.length}장 선택
             </Text>
-            <Text style={type.small}>내가 찍은 사진만 뺄 수 있어요</Text>
+            <Text numberOfLines={1} style={type.small}>
+              내가 찍은 사진만 뺄 수 있어요
+            </Text>
           </View>
           <Button
             title="저장"
             variant="outline"
             size="md"
-            style={{ paddingHorizontal: 14 }}
+            style={{ paddingHorizontal: spacing.lg }}
             disabled={selectedPhotos.length === 0 || working !== null}
             onPress={() => void save(selectedPhotos)}
           />
           <Button
             title="앨범에서 빼기"
-            variant="dark"
             size="md"
-            style={{ paddingHorizontal: 14, borderRadius: radius.md }}
+            style={{ paddingHorizontal: spacing.lg }}
             disabled={!allMine || working !== null}
             onPress={confirmRemove}
           />
         </View>
       ) : open ? (
-        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, paddingTop: spacing.sm }}>
-          <Button title="카메라 열기" icon="camera" onPress={() => router.push(`/gatherings/${detail.id}/camera`)} />
+        <View style={styles.bar}>
+          <Button
+            title="카메라 열기"
+            icon="camera"
+            style={{ flex: 1 }}
+            onPress={() => router.push(`/gatherings/${detail.id}/camera`)}
+          />
         </View>
       ) : null}
 
@@ -486,3 +451,41 @@ export default function AlbumScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  hearts: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    height: 20,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    backgroundColor: colors.nightVeil,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  heartCount: { fontFamily: font.medium, fontSize: 11, lineHeight: 16, color: colors.nightText },
+  mark: {
+    position: 'absolute',
+    right: 6,
+    top: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  line: { paddingHorizontal: GUTTER, paddingVertical: spacing.xs },
+  working: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 36 },
+  bar: {
+    paddingHorizontal: GUTTER,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderTopWidth: HAIRLINE,
+    borderTopColor: colors.line,
+  },
+});

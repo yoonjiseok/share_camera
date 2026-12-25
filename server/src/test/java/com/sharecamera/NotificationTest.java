@@ -4,16 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.sharecamera.config.AppProperties;
 import com.sharecamera.photo.DailyPhotoJobs;
 import com.sharecamera.push.NewPhotoBatcher;
 import com.sharecamera.push.PushMessage;
+import com.sharecamera.push.QuietHours;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.support.CronExpression;
 
 /** The notification kinds and the per-room switches, one per kind. Pushes are recorded instead of sent to FCM. */
 class NotificationTest extends IntegrationTest {
@@ -25,6 +30,12 @@ class NotificationTest extends IntegrationTest {
 
     @Autowired
     DailyPhotoJobs dailyJobs;
+
+    @Autowired
+    AppProperties properties;
+
+    @Autowired
+    QuietHours quietHours;
 
     @Test
     void notificationSwitchesArePerMemberAndPerRoom() throws Exception {
@@ -40,6 +51,8 @@ class NotificationTest extends IntegrationTest {
         assertThat(detail.body().get("notifications").get("newPhoto").asBoolean()).isTrue();
         assertThat(detail.body().get("notifications").get("limit").asBoolean()).isTrue();
         assertThat(detail.body().get("notifications").get("lockedExpiring").asBoolean()).isTrue();
+        assertThat(detail.body().get("notifications").get("summary").asBoolean()).isTrue();
+        assertThat(detail.body().get("notifications").get("reminder").asBoolean()).isTrue();
 
         Response changed = patch("/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("newPhoto", false));
         assertThat(changed.status()).isEqualTo(200);
@@ -72,6 +85,21 @@ class NotificationTest extends IntegrationTest {
         JsonNode stored = get("/v1/rooms/" + roomId, friend.accessToken()).body().get("notifications");
         assertThat(stored.get("limit").asBoolean()).isTrue();
         assertThat(stored.get("lockedExpiring").asBoolean()).isFalse();
+
+        Response summaryOff = patch("/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("summary", false));
+        assertThat(summaryOff.status()).isEqualTo(200);
+        assertThat(summaryOff.body().get("summary").asBoolean()).isFalse();
+        assertThat(summaryOff.body().get("reminder").asBoolean()).isTrue();
+        assertThat(summaryOff.body().get("limit").asBoolean()).isTrue();
+        Response reminderOff = patch(
+                "/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("summary", true, "reminder", false));
+        assertThat(reminderOff.body().get("summary").asBoolean()).isTrue();
+        assertThat(reminderOff.body().get("reminder").asBoolean()).isFalse();
+        stored = get("/v1/rooms/" + roomId, friend.accessToken()).body().get("notifications");
+        assertThat(stored.get("summary").asBoolean()).isTrue();
+        assertThat(stored.get("reminder").asBoolean()).isFalse();
+        assertThat(get("/v1/rooms/" + roomId, owner.accessToken()).body().get("notifications").get("reminder").asBoolean())
+                .isTrue();
 
         assertError(patch("/v1/rooms/" + roomId + "/notifications", outsider.accessToken(), Map.of("gathering", false)), 403, "FORBIDDEN");
     }
@@ -358,6 +386,63 @@ class NotificationTest extends IntegrationTest {
     }
 
     @Test
+    void theNightlyCleanUpSendsNoPushAndTheDaytimeRunSendsTheDeletionNotices() throws Exception {
+        Session owner = newUser("방장");
+        Session subscriber = newUser("구독하던 친구");
+        Session friend = newUser("친구");
+        String friendToken = registerDevice(friend);
+        // A room with a locked photo that is removed within the notice period.
+        String lockedRoom = createRoom(owner, "잠긴 방");
+        join(friend, lockedRoom, owner);
+        String limited = startLimitedGathering(owner, lockedRoom);
+        seedReadyPhotos(limited, owner, 100);
+        String locked = uploadPhoto(owner, limited).get("id").asText();
+        assertThat(photoLocked(locked)).isTrue();
+        setLockExpiry(locked, Instant.now().plus(Duration.ofHours(60)));
+        // A room whose grace period after its coverage ended is almost over.
+        String graceRoom = createRoom(subscriber, "유예 방");
+        join(friend, graceRoom, subscriber);
+        uploadPhoto(subscriber, startGathering(subscriber, graceRoom));
+        String storeRef = subscribe(subscriber, graceRoom);
+        webhook(revenueCatEvent("EXPIRATION", "evt-" + UUID.randomUUID(), subscriber.userId(), storeRef, null));
+        setCoverageEndedAgo(graceRoom, "28 days");
+
+        // The 04:00 run: clean-up only.
+        dailyJobs.run();
+
+        assertThat(coverageNoticeSent(graceRoom)).isFalse();
+        // Pushes are sent on one thread in order: once this later one has arrived, an earlier one would have too.
+        String marker = startGathering(owner, createRoomWith(owner, friend));
+        await().atMost(WAIT).untilAsserted(() -> assertThat(pushes.to(friendToken))
+                .anyMatch(m -> marker.equals(m.data().get("gatheringId"))));
+        assertThat(pushes.kindsTo(friendToken)).doesNotContain("locked_expiring", "grace_expiring");
+        // The clean-up left both alone: nothing was due for removal.
+        assertThat(photoStatus(locked)).isEqualTo("ready");
+
+        // The daytime run sends both notices, each once.
+        dailyJobs.runDaytimeNotices();
+
+        await().atMost(WAIT).untilAsserted(() -> assertThat(pushes.kindsTo(friendToken))
+                .contains("locked_expiring", "grace_expiring"));
+        assertThat(coverageNoticeSent(graceRoom)).isTrue();
+        assertThat(pushes.kindsTo(friendToken).stream().filter("locked_expiring"::equals)).hasSize(1);
+        assertThat(pushes.kindsTo(friendToken).stream().filter("grace_expiring"::equals)).hasSize(1);
+    }
+
+    @Test
+    void theOnceADayPushesAreScheduledOutsideTheQuietHours() {
+        ZoneId zone = ZoneId.of(properties.jobs().dailyZone());
+        ZonedDateTime daytimeSlot =
+                CronExpression.parse(properties.jobs().daytimePushCron()).next(ZonedDateTime.now(zone));
+        ZonedDateTime nightlyCleanUp =
+                CronExpression.parse(properties.jobs().dailyCron()).next(ZonedDateTime.now(zone));
+
+        assertThat(quietHours.contains(daytimeSlot.toInstant())).isFalse();
+        // The clean-up does run at night, which is why it must not send anything.
+        assertThat(quietHours.contains(nightlyCleanUp.toInstant())).isTrue();
+    }
+
+    @Test
     void aLoggedOutOrUnregisteredDeviceGetsNoMorePushes() throws Exception {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
@@ -400,6 +485,13 @@ class NotificationTest extends IntegrationTest {
                 .filter(m -> m.data().get("kind").equals("new_photos"))
                 .map(PushMessage::body)
                 .toList();
+    }
+
+    private boolean coverageNoticeSent(String roomId) {
+        return jdbc.sql("SELECT coverage_notice_sent_at IS NOT NULL FROM rooms WHERE id = :id")
+                .param("id", UUID.fromString(roomId))
+                .query(Boolean.class)
+                .single();
     }
 
     private int deviceCount(String pushToken) {

@@ -119,20 +119,24 @@ public class RoomService {
     /** Switches the caller's notifications for this room. Null fields are left unchanged. */
     @Transactional
     public RoomDetailResponse.Notifications updateNotifications(
-            UUID userId, UUID roomId, Boolean gathering, Boolean newPhoto, Boolean limit, Boolean lockedExpiring) {
+            UUID userId, UUID roomId, RoomController.NotificationsRequest changes) {
         requireMember(roomId, userId);
         jdbc.sql("""
                         UPDATE room_members
                            SET notify_gathering = COALESCE(:gathering, notify_gathering),
                                notify_new_photo = COALESCE(:newPhoto, notify_new_photo),
                                notify_limit = COALESCE(:limit, notify_limit),
-                               notify_locked_expiring = COALESCE(:lockedExpiring, notify_locked_expiring)
+                               notify_locked_expiring = COALESCE(:lockedExpiring, notify_locked_expiring),
+                               notify_summary = COALESCE(:summary, notify_summary),
+                               notify_reminder = COALESCE(:reminder, notify_reminder)
                          WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
                         """)
-                .param("gathering", gathering, Types.BOOLEAN)
-                .param("newPhoto", newPhoto, Types.BOOLEAN)
-                .param("limit", limit, Types.BOOLEAN)
-                .param("lockedExpiring", lockedExpiring, Types.BOOLEAN)
+                .param("gathering", changes.gathering(), Types.BOOLEAN)
+                .param("newPhoto", changes.newPhoto(), Types.BOOLEAN)
+                .param("limit", changes.limit(), Types.BOOLEAN)
+                .param("lockedExpiring", changes.lockedExpiring(), Types.BOOLEAN)
+                .param("summary", changes.summary(), Types.BOOLEAN)
+                .param("reminder", changes.reminder(), Types.BOOLEAN)
                 .param("roomId", roomId)
                 .param("userId", userId)
                 .update();
@@ -141,7 +145,8 @@ public class RoomService {
 
     private RoomDetailResponse.Notifications notifications(UUID userId, UUID roomId) {
         return jdbc.sql("""
-                        SELECT notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring
+                        SELECT notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring,
+                               notify_summary, notify_reminder
                           FROM room_members
                          WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
                         """)
@@ -151,7 +156,9 @@ public class RoomService {
                         rs.getBoolean("notify_gathering"),
                         rs.getBoolean("notify_new_photo"),
                         rs.getBoolean("notify_limit"),
-                        rs.getBoolean("notify_locked_expiring")))
+                        rs.getBoolean("notify_locked_expiring"),
+                        rs.getBoolean("notify_summary"),
+                        rs.getBoolean("notify_reminder")))
                 .single();
     }
 

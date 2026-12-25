@@ -175,6 +175,9 @@ any server API change, run `npm run gen:api` and fix what `npm run typecheck` re
 - `src/upload/` — upload queue, device file work, status text.
 - `src/importing/` — "모임 사진 가져오기": candidates, location removal.
 - `src/album/` — limit / lock display logic, viewer, saving originals.
-- `src/billing/` — RevenueCat purchase and restore, coverage text. `src/push/` — FCM, where a tap leads.
+- `src/billing/` — RevenueCat purchase and restore, coverage text. `src/push/` — FCM, where a tap leads
+  (a gathering summary opens the album by hearts, a reminder the room), the per-room switches.
 - `src/settings/` — device-local settings (cellular upload, save to library).
-- `src/ui/` — theme (`theme.ts`), icons, shared components. Font: Noto Sans KR.
+- `src/ui/` — theme (`theme.ts`), icons, shared components. White ground, ink text and buttons, one
+  rose accent (hearts, "모임 중", small highlights); photo grids run edge to edge. Font: Noto Sans KR,
+  regular and medium only.

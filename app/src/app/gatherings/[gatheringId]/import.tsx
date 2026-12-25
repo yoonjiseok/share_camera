@@ -13,11 +13,11 @@ import { Alert } from '../../../ui/alert';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../../ui/components';
 import { formatDateTime, formatTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
-import { colors, font, radius, spacing, tints, type } from '../../../ui/theme';
+import { colors, font, GUTTER, HAIRLINE, PHOTO_GAP, spacing, tints, type } from '../../../ui/theme';
 import { uploadQueue } from '../../../upload';
 
 const COLUMNS = 3;
-const GAP = 6;
+const GAP = PHOTO_GAP;
 
 type Step =
   | { name: 'intro' }
@@ -59,7 +59,7 @@ export default function ImportScreen() {
               ? `이 모임의 사진은 ${formatDateTime(detail.importDeadline)}까지 가져올 수 있었어요.`
               : undefined
           }>
-          <Button title="앨범으로" variant="dark" size="md" style={{ marginTop: spacing.lg }} onPress={toAlbum} />
+          <Button title="앨범으로" variant="outline" size="md" style={{ marginTop: spacing.xl }} onPress={toAlbum} />
         </EmptyState>
       </Screen>
     );
@@ -118,7 +118,7 @@ export default function ImportScreen() {
       return next;
     });
 
-  const tileSize = gridWidth > 0 ? Math.floor((gridWidth - GAP * (COLUMNS - 1)) / COLUMNS) : 0;
+  const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
 
   return (
     <Screen>
@@ -126,29 +126,31 @@ export default function ImportScreen() {
 
       {step.name === 'intro' && (
         <>
-          <EmptyState
-            title={'기본 카메라로 찍은 사진도\n함께 모아요'}
-            message={
-              importMode === 'scan'
-                ? '모임 시간에 찍은 사진을 찾아서 보여 드려요.\n뺄 사진만 빼고 한 번에 올릴 수 있어요.'
-                : '모임에서 찍은 사진을 골라 주세요.\n올리기 전에 한 번 더 확인할 수 있어요.'
-            }>
-            <View style={{ gap: spacing.sm, marginTop: spacing.xl, alignSelf: 'stretch' }}>
+          <View style={styles.intro}>
+            <View style={{ gap: spacing.sm }}>
+              <Text accessibilityRole="header" style={type.display}>
+                기본 카메라로 찍은 사진도{'\n'}함께 모아요
+              </Text>
+              <Text style={[type.body, { color: colors.grey }]}>
+                {importMode === 'scan'
+                  ? '모임 시간에 찍은 사진을 찾아서 보여 드려요.\n뺄 사진만 빼고 한 번에 올릴 수 있어요.'
+                  : '모임에서 찍은 사진을 골라 주세요.\n올리기 전에 한 번 더 확인할 수 있어요.'}
+              </Text>
+            </View>
+            <View>
               {[
                 '이미 올린 사진은 다시 올라가지 않아요',
                 '위치 정보는 올리기 전에 지워요',
                 '확인한 사진만 올라가요',
                 ...(detail.importDeadline ? [`${formatDateTime(detail.importDeadline)}까지 가져올 수 있어요`] : []),
-              ].map(
-                (line) => (
-                  <View key={line} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                    <Icon name="check" size={18} color={colors.accent} strokeWidth={2.5} />
-                    <Text style={[type.caption, { fontSize: 14, color: colors.ink }]}>{line}</Text>
-                  </View>
-                ),
-              )}
+              ].map((line) => (
+                <View key={line} style={styles.point}>
+                  <Icon name="check" size={16} color={colors.grey} />
+                  <Text style={[type.body, { fontSize: 14, flex: 1 }]}>{line}</Text>
+                </View>
+              ))}
             </View>
-          </EmptyState>
+          </View>
           <View style={styles.footer}>
             <Button title={importMode === 'scan' ? '모임 사진 찾기' : '사진 고르기'} onPress={() => void find()} />
             <Button title="나중에 할게요" variant="text" size="sm" onPress={toAlbum} />
@@ -164,9 +166,9 @@ export default function ImportScreen() {
           message={'모임 사진을 찾으려면 사진 접근을 허용해 주세요.\n고른 사진만 볼 수 있게 허용해도 돼요.'}>
           <Button
             title="설정에서 허용하기"
-            variant="dark"
+            variant="outline"
             size="md"
-            style={{ marginTop: spacing.lg }}
+            style={{ marginTop: spacing.xl }}
             onPress={() => void Linking.openSettings()}
           />
           <Button title="다시 시도" variant="text" size="sm" onPress={() => void find()} />
@@ -175,8 +177,8 @@ export default function ImportScreen() {
 
       {step.name === 'sending' && (
         <View accessibilityLiveRegion="polite" style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={type.bodyMedium}>
+          <ActivityIndicator size="small" color={colors.grey} />
+          <Text style={type.body}>
             올릴 준비를 하고 있어요 {step.done} / {step.total}
           </Text>
         </View>
@@ -185,19 +187,17 @@ export default function ImportScreen() {
       {step.name === 'confirm' &&
         (step.candidates.length === 0 ? (
           <EmptyState title="모임 시간에 찍은 사진이 없어요" message="기본 카메라로 찍은 사진을 찾지 못했어요.">
-            <Button title="앨범으로" variant="dark" size="md" style={{ marginTop: spacing.lg }} onPress={toAlbum} />
+            <Button title="앨범으로" variant="outline" size="md" style={{ marginTop: spacing.xl }} onPress={toAlbum} />
           </EmptyState>
         ) : (
           <>
-            <View style={{ paddingHorizontal: spacing.xl, paddingBottom: spacing.md, gap: 2 }}>
+            <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.sm, paddingBottom: spacing.lg, gap: 2 }}>
               <Text accessibilityRole="header" style={type.title}>
                 {selected.size}장을 올릴까요?
               </Text>
-              <Text style={[type.caption, { fontSize: 14 }]}>올리지 않을 사진은 눌러서 빼 주세요.</Text>
+              <Text style={type.caption}>올리지 않을 사진은 눌러서 빼 주세요.</Text>
             </View>
-            <View
-              style={{ flex: 1, paddingHorizontal: spacing.lg }}
-              onLayout={(event) => setGridWidth(event.nativeEvent.layout.width - spacing.lg * 2)}>
+            <View style={{ flex: 1 }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
               {tileSize > 0 && (
                 <FlatList
                   data={step.candidates}
@@ -216,7 +216,6 @@ export default function ImportScreen() {
                         style={{
                           width: tileSize,
                           height: tileSize,
-                          borderRadius: radius.tile,
                           overflow: 'hidden',
                           backgroundColor: tints[index % tints.length],
                         }}>
@@ -227,11 +226,11 @@ export default function ImportScreen() {
                         />
                         {!item.inWindow && (
                           <View style={styles.outside}>
-                            <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.surface }}>모임 시간 밖</Text>
+                            <Text style={{ fontFamily: font.medium, fontSize: 11, lineHeight: 16, color: colors.nightText }}>모임 시간 밖</Text>
                           </View>
                         )}
-                        <View style={[styles.check, on && { backgroundColor: colors.accent, borderColor: colors.accent }]}>
-                          {on && <Icon name="check" size={14} color={colors.surface} strokeWidth={3} />}
+                        <View style={[styles.check, on && { backgroundColor: colors.ink, borderColor: colors.ink }]}>
+                          {on && <Icon name="check" size={13} color={colors.surface} strokeWidth={2} />}
                         </View>
                       </Pressable>
                     );
@@ -253,18 +252,27 @@ export default function ImportScreen() {
 }
 
 const styles = StyleSheet.create({
-  footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.xs },
+  intro: { flex: 1, paddingHorizontal: GUTTER, paddingTop: spacing.xxxl, gap: spacing.xxxl },
+  point: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderBottomWidth: HAIRLINE,
+    borderBottomColor: colors.line,
+  },
+  footer: { paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.xs },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   check: {
     position: 'absolute',
     top: 6,
     right: 6,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: colors.surface,
-    backgroundColor: 'rgba(23, 23, 28, 0.35)',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: colors.nightText,
+    backgroundColor: 'rgba(11, 11, 13, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -272,9 +280,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 6,
     bottom: 6,
-    backgroundColor: colors.ink,
+    height: 20,
+    justifyContent: 'center',
+    backgroundColor: colors.nightVeil,
     borderRadius: 10,
     paddingHorizontal: 7,
-    paddingVertical: 2,
   },
 });

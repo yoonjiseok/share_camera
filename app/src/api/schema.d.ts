@@ -663,12 +663,18 @@ export interface components {
             limit: boolean;
             /** @description Deletion notices: locked photos about to be deleted (`locked_expiring`) and old photos about to be deleted because the room is no longer a subscribed room (`grace_expiring`). */
             lockedExpiring: boolean;
+            /** @description The summary after a gathering ended (`gathering_summary`): how many photos it collected. */
+            summary: boolean;
+            /** @description The nudge to meet again (`gathering_reminder`), sent once when the room's last gathering ended a while ago. */
+            reminder: boolean;
         };
         UpdateNotificationsRequest: {
             gathering?: boolean;
             newPhoto?: boolean;
             limit?: boolean;
             lockedExpiring?: boolean;
+            summary?: boolean;
+            reminder?: boolean;
         };
         Invite: {
             code: string;

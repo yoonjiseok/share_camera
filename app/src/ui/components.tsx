@@ -16,19 +16,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './Icon';
-import { colors, font, radius, spacing, TOUCH, type } from './theme';
+import { colors, font, GUTTER, HAIRLINE, radius, spacing, TOUCH, type } from './theme';
 
 export function Screen({
   children,
-  tone = 'canvas',
+  tone = 'surface',
   style,
 }: {
   children: ReactNode;
-  tone?: 'canvas' | 'surface' | 'night';
+  tone?: 'surface' | 'night';
   style?: StyleProp<ViewStyle>;
 }) {
-  const backgroundColor =
-    tone === 'night' ? colors.night : tone === 'surface' ? colors.surface : colors.canvas;
+  const backgroundColor = tone === 'night' ? colors.night : colors.surface;
   return <SafeAreaView style={[styles.screen, { backgroundColor }, style]}>{children}</SafeAreaView>;
 }
 
@@ -60,7 +59,7 @@ export function Header({ title, subtitle, onBack, backIcon = 'back', right, dark
           </Text>
         )}
         {subtitle !== undefined && (
-          <Text numberOfLines={1} style={[type.caption, dark && { color: colors.nightMuted }]}>
+          <Text numberOfLines={1} style={[type.small, dark && { color: colors.nightMuted }]}>
             {subtitle}
           </Text>
         )}
@@ -75,19 +74,18 @@ type IconButtonProps = {
   label: string;
   onPress: () => void;
   color?: string;
-  background?: string;
   size?: number;
   disabled?: boolean;
   filled?: boolean;
   strokeWidth?: number;
 };
 
+// A bare icon with a 44pt touch target. No background: the icon is the control.
 export function IconButton({
   name,
   label,
   onPress,
   color = colors.ink,
-  background,
   size = TOUCH,
   disabled,
   filled,
@@ -101,10 +99,10 @@ export function IconButton({
       onPress={onPress}
       style={({ pressed }) => [
         styles.iconButton,
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: background },
-        (pressed || disabled) && { opacity: 0.5 },
+        { width: size, height: size },
+        (pressed || disabled) && { opacity: 0.45 },
       ]}>
-      <Icon name={name} color={color} size={Math.min(24, size * 0.55)} filled={filled} strokeWidth={strokeWidth} />
+      <Icon name={name} color={color} size={22} filled={filled} strokeWidth={strokeWidth} />
     </Pressable>
   );
 }
@@ -112,8 +110,9 @@ export function IconButton({
 type ButtonProps = {
   title: string;
   onPress: () => void;
-  // accent: the one main action of a screen. dark / outline / surface: secondary. text: quiet.
-  variant?: 'accent' | 'dark' | 'outline' | 'surface' | 'text' | 'danger';
+  // primary: ink, the one main action of a screen. outline / text: secondary.
+  // light / outlineLight: the same on dark (camera, viewer) surfaces.
+  variant?: 'primary' | 'outline' | 'text' | 'danger' | 'light' | 'outlineLight';
   size?: 'lg' | 'md' | 'sm';
   icon?: IconName;
   disabled?: boolean;
@@ -124,7 +123,7 @@ type ButtonProps = {
 export function Button({
   title,
   onPress,
-  variant = 'accent',
+  variant = 'primary',
   size = 'lg',
   icon,
   disabled,
@@ -132,43 +131,50 @@ export function Button({
   style,
 }: ButtonProps) {
   const inactive = disabled || loading;
-  const filled = variant === 'accent' || variant === 'dark';
-  const textColor = filled
-    ? colors.surface
-    : variant === 'danger'
-      ? colors.danger
-      : variant === 'text'
-        ? colors.grey
-        : colors.ink;
+  const quiet = variant === 'text' || variant === 'danger';
+  const textColor =
+    variant === 'primary'
+      ? colors.surface
+      : variant === 'danger'
+        ? colors.danger
+        : variant === 'text'
+          ? colors.grey
+          : variant === 'outlineLight'
+            ? colors.nightText
+            : colors.ink;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: inactive, busy: loading }}
       disabled={inactive}
+      // Small buttons are drawn slimmer than a touch target; the slop makes up the difference.
+      hitSlop={size === 'sm' && !quiet ? 4 : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        size === 'lg' && { minHeight: 56 },
-        size === 'md' && { minHeight: 48 },
-        size === 'sm' && { minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill },
-        variant === 'accent' && { backgroundColor: pressed ? colors.accentPressed : colors.accent },
-        variant === 'dark' && { backgroundColor: colors.ink },
-        variant === 'surface' && { backgroundColor: colors.surface },
-        (variant === 'outline' || variant === 'danger') && styles.buttonOutline,
-        pressed && variant !== 'accent' && { opacity: 0.7 },
-        inactive && { opacity: 0.45 },
+        size === 'lg' && { minHeight: 52 },
+        size === 'md' && { minHeight: 46 },
+        size === 'sm' && (quiet ? styles.buttonSmallQuiet : styles.buttonSmall),
+        variant === 'primary' && { backgroundColor: colors.ink },
+        variant === 'light' && { backgroundColor: colors.surface },
+        variant === 'outline' && styles.buttonOutline,
+        variant === 'outlineLight' && [styles.buttonOutline, { borderColor: colors.nightLine }],
+        quiet && { paddingHorizontal: spacing.md },
+        pressed && { opacity: quiet ? 0.5 : 0.8 },
+        inactive && { opacity: 0.35 },
         style,
       ]}>
       {loading ? (
-        <ActivityIndicator color={textColor} />
+        <ActivityIndicator size="small" color={textColor} />
       ) : (
         <>
-          {icon && <Icon name={icon} color={textColor} size={20} />}
+          {icon && <Icon name={icon} color={textColor} size={18} />}
           <Text
             numberOfLines={1}
             style={{
-              fontFamily: size === 'lg' || filled ? font.bold : font.medium,
-              fontSize: size === 'lg' ? 17 : size === 'md' ? 15 : 14,
+              fontFamily: quiet ? font.regular : font.medium,
+              fontSize: size === 'lg' ? 15 : size === 'md' ? 14 : 13,
+              letterSpacing: -0.2,
               color: textColor,
             }}>
             {title}
@@ -179,13 +185,18 @@ export function Button({
   );
 }
 
-export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+// Text and controls sit inside the page gutter; photos do not.
+export function Section({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.section, style]}>{children}</View>;
+}
+
+export function Divider({ inset = true }: { inset?: boolean }) {
+  return <View style={[styles.divider, inset && { marginHorizontal: GUTTER }]} />;
 }
 
 export function SectionTitle({ children }: { children: string }) {
   return (
-    <Text accessibilityRole="header" style={[type.label, { marginTop: spacing.sm, marginLeft: spacing.xs }]}>
+    <Text accessibilityRole="header" style={[type.label, styles.sectionTitle]}>
       {children}
     </Text>
   );
@@ -207,13 +218,14 @@ export function Avatar({
         styles.avatar,
         { width: size, height: size, borderRadius: size / 2, backgroundColor: color ?? colors.line },
       ]}>
-      <Text style={{ fontFamily: font.bold, fontSize: Math.round(size * 0.4), color: colors.ink }}>
+      <Text style={{ fontFamily: font.medium, fontSize: Math.round(size * 0.4), color: colors.ink }}>
         {nickname?.slice(0, 1) ?? ''}
       </Text>
     </View>
   );
 }
 
+// A slim pill inside a full-height touch target.
 export function Chip({
   label,
   selected,
@@ -230,21 +242,24 @@ export function Chip({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.chip, selected && { backgroundColor: colors.ink }]}>
-      {icon && <Icon name={icon} size={16} color={selected ? colors.surface : colors.ink} />}
-      <Text
-        style={{
-          fontFamily: selected ? font.bold : font.medium,
-          fontSize: 13,
-          color: selected ? colors.surface : colors.ink,
-        }}>
-        {label}
-      </Text>
+      style={({ pressed }) => [styles.chipTarget, pressed && { opacity: 0.55 }]}>
+      <View style={[styles.chip, selected && { backgroundColor: colors.ink, borderColor: colors.ink }]}>
+        {icon && <Icon name={icon} size={14} color={selected ? colors.surface : colors.ink} />}
+        <Text
+          style={{
+            fontFamily: selected ? font.medium : font.regular,
+            fontSize: 13,
+            letterSpacing: -0.1,
+            color: selected ? colors.surface : colors.ink,
+          }}>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
-// A list row: at least 52pt tall, with an optional hairline under it.
+// A list row: at least 56pt tall, with an optional hairline under it.
 export function Row({
   children,
   onPress,
@@ -263,10 +278,25 @@ export function Row({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [style, pressed && { opacity: 0.6 }]}>
+      style={({ pressed }) => [style, pressed && { opacity: 0.5 }]}>
       {children}
     </Pressable>
   );
+}
+
+// "모임 중": the one place, besides hearts, where the rose accent appears.
+export function LiveMark({ dark }: { dark?: boolean }) {
+  const color = dark ? colors.live : colors.accent;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+      <Text style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 18, color }}>모임 중</Text>
+    </View>
+  );
+}
+
+export function Chevron({ color = colors.faint }: { color?: string }) {
+  return <Icon name="chevron" size={16} color={color} />;
 }
 
 export function SwitchRow({
@@ -286,8 +316,8 @@ export function SwitchRow({
 }) {
   return (
     <Row last={last}>
-      <View style={{ flex: 1, paddingVertical: spacing.sm }}>
-        <Text style={type.bodyMedium}>{title}</Text>
+      <View style={{ flex: 1, paddingVertical: spacing.md }}>
+        <Text style={type.body}>{title}</Text>
         {description && <Text style={type.caption}>{description}</Text>}
       </View>
       <Switch
@@ -295,8 +325,9 @@ export function SwitchRow({
         value={value}
         onValueChange={onChange}
         disabled={disabled}
-        trackColor={{ true: colors.accent, false: colors.lineStrong }}
+        trackColor={{ true: colors.ink, false: colors.lineStrong }}
         thumbColor={colors.surface}
+        ios_backgroundColor={colors.lineStrong}
         {...(Platform.OS === 'web' ? { activeThumbColor: colors.surface } : null)}
       />
     </Row>
@@ -305,7 +336,7 @@ export function SwitchRow({
 
 export function Centered({ children, dark }: { children: ReactNode; dark?: boolean }) {
   return (
-    <View style={[styles.centered, { backgroundColor: dark ? colors.night : colors.canvas }]}>
+    <View style={[styles.centered, { backgroundColor: dark ? colors.night : colors.surface }]}>
       {children}
     </View>
   );
@@ -314,7 +345,11 @@ export function Centered({ children, dark }: { children: ReactNode; dark?: boole
 export function Loading({ dark }: { dark?: boolean }) {
   return (
     <Centered dark={dark}>
-      <ActivityIndicator accessibilityLabel="불러오는 중" color={dark ? colors.nightText : colors.accent} />
+      <ActivityIndicator
+        accessibilityLabel="불러오는 중"
+        size="small"
+        color={dark ? colors.nightMuted : colors.grey}
+      />
     </Centered>
   );
 }
@@ -330,15 +365,15 @@ export function ErrorState({
 }) {
   return (
     <Centered dark={dark}>
-      <Icon name="alert" size={28} color={dark ? colors.nightMuted : colors.grey} />
       <Text style={[type.body, styles.centerText, { color: dark ? colors.nightMuted : colors.grey }]}>
         {message}
       </Text>
-      <Button title="다시 시도" variant={dark ? 'surface' : 'outline'} size="md" onPress={onRetry} />
+      <Button title="다시 시도" variant={dark ? 'outlineLight' : 'outline'} size="md" onPress={onRetry} />
     </Centered>
   );
 }
 
+// One short line, an optional second one, and at most one action. Lots of air.
 export function EmptyState({
   title,
   message,
@@ -351,13 +386,14 @@ export function EmptyState({
   return (
     <View style={styles.empty}>
       <Text style={[type.heading, styles.centerText]}>{title}</Text>
-      {message && <Text style={[type.caption, styles.centerText, { fontSize: 14 }]}>{message}</Text>}
+      {message && <Text style={[type.caption, styles.centerText, { fontSize: 14, lineHeight: 22 }]}>{message}</Text>}
       {children}
     </View>
   );
 }
 
-// Tinted notice with an optional action on the right (limit and lock notices).
+// A text-led notice with an optional action (limit, lock and subscription notices).
+// accent: a very light rose strip, edge to edge. neutral: plain text between hairlines.
 export function Banner({
   title,
   message,
@@ -371,16 +407,27 @@ export function Banner({
   onAction?: () => void;
   tone?: 'accent' | 'neutral';
 }) {
-  const ink = tone === 'accent' ? colors.accentInk : colors.ink;
+  const accent = tone === 'accent';
+  const ink = accent ? colors.accentInk : colors.ink;
   return (
-    <View style={[styles.banner, { backgroundColor: tone === 'accent' ? colors.accentTint : colors.surface }]}>
-      <View style={{ flex: 1 }}>
-        <Text style={[type.label, { color: ink }]}>{title}</Text>
-        {message && <Text style={[type.caption, { color: tone === 'accent' ? ink : colors.grey }]}>{message}</Text>}
+    <View style={accent ? styles.bannerAccent : styles.bannerNeutral}>
+      <View style={styles.bannerTop}>
+        <Text style={[type.bodyMedium, { flex: 1, fontSize: 14, lineHeight: 21, color: ink }]}>{title}</Text>
+        {action && onAction && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onAction}
+            // The link is drawn as one line of text; the slop makes it a full touch target.
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={({ pressed }) => [styles.bannerAction, pressed && { opacity: 0.5 }]}>
+            <Text style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 21, letterSpacing: -0.1, color: ink }}>
+              {action}
+            </Text>
+            <Icon name="chevron" size={13} color={ink} />
+          </Pressable>
+        )}
       </View>
-      {action && onAction && (
-        <Button title={action} size="sm" variant={tone === 'accent' ? 'accent' : 'dark'} onPress={onAction} />
-      )}
+      {message && <Text style={[type.caption, accent && { color: colors.accentInk }]}>{message}</Text>}
     </View>
   );
 }
@@ -401,6 +448,7 @@ export function Sheet({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable accessibilityLabel="닫기" style={styles.sheetBackdrop} onPress={onClose} />
       <SafeAreaView edges={['bottom']} style={styles.sheet}>
+        <View aria-hidden style={styles.sheetGrip} />
         {title && <Text style={[type.heading, { marginBottom: spacing.sm }]}>{title}</Text>}
         {children}
       </SafeAreaView>
@@ -424,9 +472,9 @@ export function SheetItem({
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [styles.sheetItem, pressed && { opacity: 0.6 }]}>
-      {icon && <Icon name={icon} size={22} color={color} />}
-      <Text style={[type.bodyMedium, { fontSize: 16, color }]}>{title}</Text>
+      style={({ pressed }) => [styles.sheetItem, pressed && { opacity: 0.5 }]}>
+      {icon && <Icon name={icon} size={20} color={color} />}
+      <Text style={[type.body, { color }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -471,25 +519,26 @@ function TextPromptBody({
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.backdrop}>
       <View style={styles.prompt}>
-        <Text style={type.heading}>{title}</Text>
-        {message && <Text style={type.caption}>{message}</Text>}
+        <View style={{ gap: spacing.xs }}>
+          <Text style={type.heading}>{title}</Text>
+          {message && <Text style={type.caption}>{message}</Text>}
+        </View>
         <TextInput
           autoFocus
           accessibilityLabel={placeholder}
           value={value}
           onChangeText={setValue}
           placeholder={placeholder}
-          placeholderTextColor={colors.grey}
+          placeholderTextColor={colors.placeholder}
           maxLength={maxLength}
           returnKeyType="done"
           onSubmitEditing={() => trimmed && onSubmit(trimmed)}
           style={styles.input}
         />
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
           <Button title="취소" variant="outline" size="md" onPress={onClose} style={{ flex: 1 }} />
           <Button
             title={submitLabel}
-            variant="dark"
             size="md"
             onPress={() => onSubmit(trimmed)}
             disabled={!trimmed}
@@ -502,74 +551,93 @@ function TextPromptBody({
   );
 }
 
+// Browser preview only: a modal moves focus to its first control, and the browser then draws
+// its own focus ring around it. A phone has no such ring. React Native's types do not list 'none'.
+export const noFocusRing: ViewStyle = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : {};
+
 export const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: {
-    minHeight: 56,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.sm,
+    minHeight: 52,
+    paddingHorizontal: spacing.sm,
+    paddingTop: spacing.xs,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
   },
   headerText: { flex: 1, minWidth: 0, paddingHorizontal: spacing.xs },
-  iconButton: { alignItems: 'center', justifyContent: 'center' },
+  iconButton: { alignItems: 'center', justifyContent: 'center', ...noFocusRing },
   button: {
     paddingHorizontal: spacing.xl,
-    borderRadius: radius.lg,
+    borderRadius: radius.control,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
   },
-  buttonOutline: { borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: 'transparent' },
-  card: { backgroundColor: colors.surface, borderRadius: radius.card, padding: spacing.lg, gap: spacing.md },
-  list: { backgroundColor: colors.surface, borderRadius: radius.card, paddingHorizontal: spacing.lg },
+  buttonSmall: { minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill },
+  buttonSmallQuiet: { minHeight: TOUCH },
+  buttonOutline: { borderWidth: HAIRLINE, borderColor: colors.lineStrong, backgroundColor: 'transparent' },
+  section: { paddingHorizontal: GUTTER },
+  sectionTitle: { paddingHorizontal: GUTTER, marginTop: spacing.xxxl, marginBottom: spacing.xs },
+  divider: { height: HAIRLINE, backgroundColor: colors.line },
   avatar: { alignItems: 'center', justifyContent: 'center' },
+  chipTarget: { minHeight: TOUCH, justifyContent: 'center' },
   chip: {
-    minHeight: TOUCH,
-    paddingHorizontal: 14,
+    height: 32,
+    paddingHorizontal: 13,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  rowLine: { borderBottomWidth: 1, borderBottomColor: colors.line },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: spacing.lg },
-  centerText: { textAlign: 'center' },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: spacing.sm },
-  banner: {
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  content: { padding: spacing.lg, gap: spacing.md },
-  input: {
-    minHeight: 52,
-    borderWidth: 1,
+    borderWidth: HAIRLINE,
     borderColor: colors.lineStrong,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  row: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  rowLine: { borderBottomWidth: HAIRLINE, borderBottomColor: colors.line },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.huge, gap: spacing.xl },
+  centerText: { textAlign: 'center' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.huge, gap: spacing.sm },
+  bannerAccent: { backgroundColor: colors.accentTint, paddingVertical: 14, paddingHorizontal: GUTTER, gap: 2 },
+  bannerNeutral: {
+    marginHorizontal: GUTTER,
+    paddingVertical: 14,
+    borderTopWidth: HAIRLINE,
+    borderBottomWidth: HAIRLINE,
+    borderColor: colors.line,
+    gap: 2,
+  },
+  bannerTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  bannerAction: { flexDirection: 'row', alignItems: 'center', gap: 1 },
+  // Underlined field: no box.
+  input: {
+    minHeight: 48,
+    borderBottomWidth: HAIRLINE,
+    borderBottomColor: colors.ink,
+    paddingHorizontal: 0,
+    ...noFocusRing,
     fontFamily: font.regular,
     fontSize: 16,
+    letterSpacing: -0.2,
     color: colors.ink,
-    backgroundColor: colors.surface,
   },
   backdrop: { flex: 1, justifyContent: 'center', padding: spacing.xxl, backgroundColor: colors.scrim },
-  prompt: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.xxl, gap: spacing.lg },
-  sheetBackdrop: { flex: 1, backgroundColor: colors.scrim },
+  prompt: { backgroundColor: colors.surface, borderRadius: radius.sheet, padding: spacing.xxl, gap: spacing.lg },
+  sheetBackdrop: { flex: 1, backgroundColor: colors.scrim, ...noFocusRing },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xl,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
     paddingBottom: spacing.lg,
   },
-  sheetItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  sheetGrip: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.line,
+    marginBottom: spacing.md,
+  },
+  sheetItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
 });

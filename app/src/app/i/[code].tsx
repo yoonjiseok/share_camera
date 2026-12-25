@@ -7,8 +7,8 @@ import { errorMessage } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { isInviteCode, savePendingInvite } from '../../invite/pendingInvite';
 import { Alert } from '../../ui/alert';
-import { Button, Card, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
-import { colors, spacing, type } from '../../ui/theme';
+import { Button, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
+import { GUTTER, spacing, type } from '../../ui/theme';
 
 // Opened from https://<INVITE_HOST>/i/{code} or sharecamera://i/{code}.
 export default function InviteScreen() {
@@ -65,19 +65,17 @@ export default function InviteScreen() {
   }
 
   return (
-    <Screen style={{ padding: spacing.xl }}>
-      <View style={{ flex: 1, justifyContent: 'center' }}>
-        <Card style={{ alignItems: 'center', paddingVertical: 40, gap: spacing.sm }}>
-          <Text style={type.caption}>초대받은 모임방</Text>
-          <Text accessibilityRole="header" style={[type.title, { textAlign: 'center' }]}>
-            {preview.data.roomName}
-          </Text>
-          <Text style={type.caption}>친구 {preview.data.memberCount}명이 함께하고 있어요</Text>
-        </Card>
+    <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.sm }}>
+        <Text style={type.label}>초대받은 모임방</Text>
+        <Text accessibilityRole="header" style={[type.display, { textAlign: 'center' }]}>
+          {preview.data.roomName}
+        </Text>
+        <Text style={type.caption}>친구 {preview.data.memberCount}명이 함께하고 있어요</Text>
       </View>
       <View style={{ gap: spacing.xs }}>
         {!signedIn && (
-          <Text style={[type.caption, { textAlign: 'center', color: colors.grey, marginBottom: spacing.sm }]}>
+          <Text style={[type.caption, { textAlign: 'center', marginBottom: spacing.sm }]}>
             로그인한 뒤 바로 이 방으로 이어져요.
           </Text>
         )}

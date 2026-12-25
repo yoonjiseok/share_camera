@@ -1,18 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { FlatList, Pressable, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import type { Room } from '../api/types';
 import { ROOM_NAME_MAX_LENGTH } from '../constants';
 import { Alert } from '../ui/alert';
-import { Button, EmptyState, ErrorState, IconButton, Loading, Screen, TextPrompt } from '../ui/components';
+import { Button, EmptyState, ErrorState, IconButton, LiveMark, Loading, Screen, TextPrompt } from '../ui/components';
 import { formatShortDate } from '../ui/format';
-import { Icon } from '../ui/Icon';
-import { COVER_PHOTO_COUNT, CoverRow } from '../ui/PhotoThumb';
-import { colors, font, radius, spacing, type } from '../ui/theme';
+import { COVER_PHOTO_COUNT, CoverMosaic } from '../ui/PhotoThumb';
+import { colors, GUTTER, HAIRLINE, spacing, type } from '../ui/theme';
 import { useRefetchOnFocus } from '../ui/useRefetchOnFocus';
 
 export default function RoomListScreen() {
@@ -42,18 +41,18 @@ export default function RoomListScreen() {
     <Screen>
       <View
         style={{
-          paddingHorizontal: spacing.xl,
-          paddingTop: spacing.xxl,
+          paddingLeft: GUTTER,
+          paddingRight: spacing.sm,
+          paddingTop: spacing.lg,
           paddingBottom: spacing.md,
           flexDirection: 'row',
           alignItems: 'center',
-          gap: spacing.sm,
         }}>
         <Text accessibilityRole="header" style={[type.title, { flex: 1 }]}>
           모임방
         </Text>
-        <IconButton name="settings" label="설정" background={colors.surface} onPress={() => router.push('/settings')} />
-        <IconButton name="plus" label="새 방 만들기" background={colors.surface} onPress={() => setCreating(true)} />
+        <IconButton name="settings" label="설정" onPress={() => router.push('/settings')} />
+        <IconButton name="plus" label="새 방 만들기" onPress={() => setCreating(true)} />
       </View>
 
       {rooms.isPending ? (
@@ -64,7 +63,7 @@ export default function RoomListScreen() {
         <FlatList
           data={rooms.data.rooms}
           keyExtractor={(room) => room.id}
-          contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.md, flexGrow: 1 }}
+          contentContainerStyle={{ gap: spacing.xxxl, paddingBottom: spacing.xxl, flexGrow: 1 }}
           refreshing={rooms.isRefetching}
           onRefresh={() => void rooms.refetch()}
           ListEmptyComponent={
@@ -75,18 +74,18 @@ export default function RoomListScreen() {
           }
           ListFooterComponent={
             rooms.data.rooms.length > 0 ? (
-              <Text style={[type.caption, { margin: spacing.xs }]}>
+              <Text style={[type.small, { paddingHorizontal: GUTTER, maxWidth: 290 }]}>
                 방에 들어가 있으면 모임에서 찍은 사진이 원본 그대로 자동으로 모여요.
               </Text>
             ) : undefined
           }
-          renderItem={({ item }) => <RoomCard room={item} onPress={() => router.push(`/rooms/${item.id}`)} />}
+          renderItem={({ item }) => <RoomEntry room={item} onPress={() => router.push(`/rooms/${item.id}`)} />}
         />
       )}
 
-      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.sm }}>
-        <Button title="QR 찍고 들어가기" icon="scan" onPress={() => router.push('/scan')} />
-        <Button title="새 방 만들기" variant="surface" size="md" onPress={() => setCreating(true)} />
+      <View style={styles.footer}>
+        <Button title="새 방 만들기" variant="outline" size="md" style={{ flex: 1 }} onPress={() => setCreating(true)} />
+        <Button title="QR 찍고 들어가기" icon="scan" size="md" style={{ flex: 1.3 }} onPress={() => router.push('/scan')} />
       </View>
 
       <TextPrompt
@@ -104,7 +103,7 @@ export default function RoomListScreen() {
   );
 }
 
-function RoomCard({ room, onPress }: { room: Room; onPress: () => void }) {
+function RoomEntry({ room, onPress }: { room: Room; onPress: () => void }) {
   const gatherings = useQuery({
     queryKey: ['gatherings', room.id],
     queryFn: () => api.listGatherings(room.id),
@@ -132,42 +131,33 @@ function RoomCard({ room, onPress }: { room: Room; onPress: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={`${room.name}, ${details.join(', ')}${live ? ', 모임 중' : ''}`}
       onPress={onPress}
-      style={({ pressed }) => ({
-        backgroundColor: colors.surface,
-        borderRadius: radius.card,
-        padding: 14,
-        gap: spacing.md,
-        opacity: pressed ? 0.7 : 1,
-      })}>
-      <CoverRow photos={photos} total={total} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <Text numberOfLines={1} style={[type.cardTitle, { flexShrink: 1 }]}>
-              {room.name}
-            </Text>
-            {live && (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                  backgroundColor: colors.accentTint,
-                  borderRadius: 10,
-                  paddingHorizontal: 8,
-                  paddingVertical: 2,
-                }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
-                <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.accentInk }}>모임 중</Text>
-              </View>
-            )}
-          </View>
-          <Text numberOfLines={1} style={type.caption}>
-            {details.join(' · ')}
+      style={({ pressed }) => ({ gap: spacing.md, opacity: pressed ? 0.7 : 1 })}>
+      {/* The room's latest photos lead; a room without photos is its name alone, under a hairline. */}
+      {total > 0 ? <CoverMosaic photos={photos} total={total} /> : <View style={styles.rule} />}
+      <View style={{ paddingHorizontal: GUTTER, gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Text numberOfLines={1} style={[type.heading, { flexShrink: 1 }]}>
+            {room.name}
           </Text>
+          {live && <LiveMark />}
         </View>
-        <Icon name="chevron" size={20} color={colors.grey} />
+        <Text numberOfLines={1} style={type.caption}>
+          {details.join(' · ')}
+        </Text>
       </View>
     </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  footer: {
+    paddingHorizontal: GUTTER,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    borderTopWidth: HAIRLINE,
+    borderTopColor: colors.line,
+  },
+  rule: { height: HAIRLINE, backgroundColor: colors.line, marginHorizontal: GUTTER, marginBottom: spacing.xs },
+});

@@ -5,7 +5,7 @@ import { Text, View } from 'react-native';
 import { QrScanner } from '../camera/QrScanner';
 import { inviteCodeFromLink } from '../camera/types';
 import { Header, Screen } from '../ui/components';
-import { colors, radius, spacing, type } from '../ui/theme';
+import { colors, spacing, type } from '../ui/theme';
 
 // "QR 찍고 들어가기": scan a friend's invite QR and continue to the invite screen.
 export default function ScanScreen() {
@@ -27,19 +27,12 @@ export default function ScanScreen() {
   return (
     <Screen tone="night">
       <Header dark title="QR 찍고 들어가기" onBack={() => router.back()} />
-      <View
-        style={{
-          flex: 1,
-          margin: spacing.md,
-          borderRadius: radius.xl,
-          overflow: 'hidden',
-          backgroundColor: colors.nightPanel,
-        }}>
+      <View style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.nightPanel }}>
         <QrScanner onScan={onScan} />
       </View>
       <Text
         accessibilityLiveRegion="polite"
-        style={[type.caption, { color: colors.nightMuted, textAlign: 'center', padding: spacing.xl }]}>
+        style={[type.caption, { color: colors.nightMuted, textAlign: 'center', paddingHorizontal: spacing.xxl, paddingVertical: spacing.xxl }]}>
         {unknown ? '이 앱의 초대 QR이 아니에요. 친구의 초대 QR을 비춰 주세요.' : '친구가 보여 주는 초대 QR을 비춰 주세요.'}
       </Text>
     </Screen>

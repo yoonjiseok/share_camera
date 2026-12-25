@@ -9,11 +9,21 @@ import { useAuth } from '../auth/AuthContext';
 import { config } from '../config';
 import { updateAppSettings, useAppSettings } from '../settings/appSettings';
 import { Alert } from '../ui/alert';
-import { Avatar, Button, Card, Header, Row, Screen, SectionTitle, styles, SwitchRow } from '../ui/components';
+import {
+  Avatar,
+  Button,
+  Chevron,
+  Divider,
+  Header,
+  Row,
+  Screen,
+  Section,
+  SectionTitle,
+  SwitchRow,
+} from '../ui/components';
 import { formatDate } from '../ui/format';
-import { Icon } from '../ui/Icon';
 import { ProfileFields } from '../ui/ProfileFields';
-import { colors, spacing, type } from '../ui/theme';
+import { GUTTER, spacing, type } from '../ui/theme';
 import { uploadQueue, useUploadQueue } from '../upload';
 
 export default function SettingsScreen() {
@@ -101,8 +111,8 @@ export default function SettingsScreen() {
   return (
     <Screen>
       <Header title="설정" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }} keyboardShouldPersistTaps="handled">
-        <Card style={{ gap: spacing.xl }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: spacing.huge }} keyboardShouldPersistTaps="handled">
+        <Section style={{ gap: spacing.xxl, paddingTop: spacing.lg }}>
           <ProfileFields
             nickname={nickname}
             profileColor={profileColor}
@@ -111,20 +121,20 @@ export default function SettingsScreen() {
           />
           <Button
             title="프로필 저장"
-            variant="dark"
+            variant="outline"
             size="md"
             onPress={save}
             disabled={!changed || !trimmed || !profileColor}
             loading={saving}
           />
-        </Card>
+        </Section>
 
         <SectionTitle>구독</SectionTitle>
-        <View style={styles.list}>
+        <Section>
           {/* Status here; the subscription screen has subscribe, restore and how to cancel. */}
           <Row last label="내 구독" onPress={() => router.push('/paywall')}>
-            <View style={{ flex: 1, paddingVertical: spacing.sm }}>
-              <Text style={type.bodyMedium}>내 구독</Text>
+            <View style={{ flex: 1, paddingVertical: spacing.md }}>
+              <Text style={type.body}>내 구독</Text>
               <Text style={type.caption}>
                 {mine?.status === 'active'
                   ? '내가 들어가 있는 모든 방이 장수 제한 없이 보관돼요'
@@ -132,12 +142,12 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Text style={type.caption}>{subscriptionLabel}</Text>
-            <Icon name="chevron" size={20} color={colors.grey} />
+            <Chevron />
           </Row>
-        </View>
+        </Section>
 
         <SectionTitle>사진</SectionTitle>
-        <View style={styles.list}>
+        <Section>
           <SwitchRow
             title="셀룰러 데이터로 올리기"
             description={settings.allowCellular ? '어디서든 바로 올려요' : 'Wi-Fi에 연결됐을 때만 올려요'}
@@ -153,10 +163,10 @@ export default function SettingsScreen() {
             value={settings.saveToLibrary}
             onChange={(saveToLibrary) => void updateAppSettings({ saveToLibrary })}
           />
-        </View>
+        </Section>
 
         <SectionTitle>차단한 친구</SectionTitle>
-        <View style={styles.list}>
+        <Section>
           {blocks.isPending ? (
             <Row last>
               <Text style={type.caption}>불러오는 중이에요…</Text>
@@ -173,8 +183,8 @@ export default function SettingsScreen() {
           ) : (
             blocked.map((person, index) => (
               <Row key={person.userId} last={index === blocked.length - 1}>
-                <Avatar nickname={person.nickname} color={person.profileColor} />
-                <Text numberOfLines={1} style={[type.bodyMedium, { flex: 1 }]}>
+                <Avatar nickname={person.nickname} color={person.profileColor} size={28} />
+                <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>
                   {person.nickname ?? '이름 없는 친구'}
                 </Text>
                 <Button
@@ -187,36 +197,39 @@ export default function SettingsScreen() {
               </Row>
             ))
           )}
-        </View>
+        </Section>
 
         <SectionTitle>문의와 신고</SectionTitle>
-        <Card style={{ gap: spacing.xs }}>
-          <Text style={type.body}>
+        <Section style={{ gap: spacing.xs, paddingTop: spacing.sm }}>
+          <Text style={[type.body, { fontSize: 14, lineHeight: 22 }]}>
             문제가 되는 사진은 사진을 크게 연 뒤 더 보기에서 신고하거나 올린 친구를 차단할 수 있어요.
           </Text>
           <Text style={type.caption}>
             {config.supportContact ? `운영자 연락처: ${config.supportContact}` : '운영자 연락처는 출시 전에 이곳에 표시돼요.'}
           </Text>
-        </Card>
+        </Section>
 
         {legalLinks.length > 0 && (
-          <View style={styles.list}>
+          <Section style={{ marginTop: spacing.xl }}>
             {legalLinks.map((item, index) => (
               <Row
                 key={item.title}
                 last={index === legalLinks.length - 1}
                 label={item.title}
                 onPress={() => void Linking.openURL(item.url)}>
-                <Text style={[type.bodyMedium, { flex: 1 }]}>{item.title}</Text>
-                <Icon name="chevron" size={20} color={colors.grey} />
+                <Text style={[type.body, { flex: 1 }]}>{item.title}</Text>
+                <Chevron />
               </Row>
             ))}
-          </View>
+          </Section>
         )}
 
-        <View style={{ gap: spacing.sm, marginTop: spacing.xl }}>
-          <Button title="로그아웃" variant="outline" size="md" onPress={confirmLogout} />
-          <Button title="탈퇴하기" variant="danger" size="md" onPress={confirmDelete} loading={leaving} />
+        <View style={{ marginTop: spacing.xxxl }}>
+          <Divider />
+          <View style={{ alignItems: 'flex-start', paddingHorizontal: GUTTER - spacing.md, paddingTop: spacing.sm }}>
+            <Button title="로그아웃" variant="text" size="md" onPress={confirmLogout} />
+            <Button title="탈퇴하기" variant="danger" size="md" onPress={confirmDelete} loading={leaving} />
+          </View>
         </View>
       </ScrollView>
     </Screen>

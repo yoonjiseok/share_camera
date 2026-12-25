@@ -62,9 +62,14 @@ The server never logs login identifiers, push tokens or presigned URLs.
 - **Cloudflare R2**: keep the bucket private. The native app needs no CORS rule; a browser client would.
 - **FCM**: iOS delivery additionally needs the APNs key uploaded in the Firebase console.
   Every push carries `data.kind` (`gathering_started`, `new_photos`, `limit_approaching`, `locked_expiring`,
-  `grace_expiring`), `data.roomId` and, except for `locked_expiring` and `grace_expiring`, `data.gatheringId`.
-  Each member has four switches per room: `gathering`, `newPhoto`, `limit`, and `lockedExpiring` (which covers
-  both `locked_expiring` and `grace_expiring`).
+  `grace_expiring`, `gathering_summary`, `gathering_reminder`), `data.roomId` and, except for `locked_expiring`,
+  `grace_expiring` and `gathering_reminder`, `data.gatheringId`.
+  Each member has six switches per room: `gathering`, `newPhoto`, `limit`, `lockedExpiring` (which covers
+  both `locked_expiring` and `grace_expiring`), `summary` and `reminder`.
+  Pushes that can wait are not sent at night: the gathering summary is held back during the quiet hours
+  (22:00–09:00 KST) and sent when they end, and the once-a-day pushes (deletion notices, the nudge to meet
+  again) go out at 12:00 KST. Pushes tied to something a person just did (gathering started, new photos,
+  limit approaching) are sent at once.
 - **RevenueCat**: a subscription belongs to a person. Webhook URL `https://<API_HOST>/v1/webhooks/revenuecat`,
   with the Authorization header value set to `REVENUECAT_WEBHOOK_AUTH`. Before a purchase the app must log in to
   RevenueCat with our user id as the app user id; nothing else is needed (no subscriber attribute).
@@ -123,6 +128,10 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.backup.cron` / `prefix` / `keep` / `pg-dump-path` (not in `CLAUDE.md`) | `0 30 3 * * *` (KST) / `db-exports/` / `14` / `pg_dump` | `APP_BACKUP_CRON` / `APP_BACKUP_PREFIX` / `APP_BACKUP_KEEP` / `APP_BACKUP_PGDUMPPATH` |
 | `app.links.app-scheme` / `ios-bundle-id` / `android-package` | `sharecamera` / `com.sharecamera.app` / `com.sharecamera.app` | `APP_LINKS_APPSCHEME` / `APP_LINKS_IOSBUNDLEID` / `APP_LINKS_ANDROIDPACKAGE` |
 | `app.push.new-photo-quiet-period` / `new-photo-max-delay` (not in `CLAUDE.md`) | `1m` / `5m` | `APP_PUSH_NEWPHOTOQUIETPERIOD` / `APP_PUSH_NEWPHOTOMAXDELAY` |
+| `app.push.quiet-start` / `quiet-end` / `quiet-zone` (not in `CLAUDE.md`; push quiet hours, same start and end = none) | `22:00` / `09:00` / `Asia/Seoul` | `APP_PUSH_QUIETSTART` / `APP_PUSH_QUIETEND` / `APP_PUSH_QUIETZONE` |
+| `app.push.summary-max-delay` (not in `CLAUDE.md`; a gathering summary not sent within this long after the end is dropped) | `24h` | `APP_PUSH_SUMMARYMAXDELAY` |
+| `app.push.reminder-after` (not in `CLAUDE.md`; nudge a room this long after its last gathering ended) | `21d` | `APP_PUSH_REMINDERAFTER` |
+| `app.jobs.daily-cron` / `daytime-push-cron` / `daily-zone` (nightly clean-up / once-a-day pushes; the push slot must lie outside the quiet hours) | `0 0 4 * * *` / `0 0 12 * * *` / `Asia/Seoul` | `APP_JOBS_DAILYCRON` / `APP_JOBS_DAYTIMEPUSHCRON` / `APP_JOBS_DAILYZONE` |
 | `app.storage.upload-url-ttl` / `view-url-ttl` / `original-url-ttl` | `1h` / `15m` / `5m` | `APP_STORAGE_UPLOADURLTTL` / `APP_STORAGE_VIEWURLTTL` / `APP_STORAGE_ORIGINALURLTTL` |
 
 ## Scheduled jobs
@@ -132,6 +141,7 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 | When | Job | Class |
 | --- | --- | --- |
 | every 5 min | close gatherings 3 hours after their last photo | `GatheringAutoCloseJob` |
+| every 5 min, and right after a gathering is ended by hand | push `gathering_summary` for ended gatherings that have photos, once per gathering (`gatherings.summary_sent_at`). Nothing is sent 22:00–09:00 KST; those go out at the first run after 09:00 | `GatheringAutoCloseJob`, `GatheringNotifier` |
 | every 15 s | send the batched "new photos" pushes that are due | `NewPhotoBatcher` |
 | every hour | delete the files queued in `storage_deletions` from the storage | `StorageDeletionJob` |
 | every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; rooms left without a subscriber get `coverage_ended_at` | `SubscriptionTransitionJob` |
@@ -139,9 +149,10 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 | every hour | retry Kakao unlinks / Apple revocations that failed at withdrawal | `ProviderUnlinkJob` |
 | daily 04:00 KST | remove locked photos whose `lock_expires_at` has passed | `DailyPhotoJobs` |
 | daily 04:00 KST | rooms without a subscriber: remove photos of gatherings that ended more than 30 days ago. Skipped for 30 days after the room stopped being a subscribed room | `DailyPhotoJobs` |
-| daily 04:00 KST | push "locked photos will be deleted in 3 days" | `DailyPhotoJobs` |
-| daily 04:00 KST | push `grace_expiring` 3 days before those 30 days are over, once per coverage end, to rooms that have photos | `DailyPhotoJobs` |
 | daily 04:00 KST | delete rows pending for more than 7 days | `DailyPhotoJobs` |
+| daily 12:00 KST | push "locked photos will be deleted in 3 days" | `DailyPhotoJobs` |
+| daily 12:00 KST | push `grace_expiring` 3 days before those 30 days are over, once per coverage end, to rooms that have photos | `DailyPhotoJobs` |
+| daily 12:00 KST | push `gathering_reminder` to rooms whose last gathering ended 21 days ago or earlier: not deleted, 2 or more members, nothing open, that gathering had a photo. Once per gap (`rooms.reminder_sent_at`): again only after a later gathering ended | `GatheringReminderJob` |
 
 | daily 03:30 KST | beta only (`DB_EXPORT_ENABLED=true`): `pg_dump` the database, upload it to the storage bucket under `db-exports/`, queue all but the 14 newest dumps for deletion | `DbExportJob` |
 

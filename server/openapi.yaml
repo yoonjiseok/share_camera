@@ -1185,7 +1185,7 @@ components:
     RoomNotifications:
       type: object
       description: The caller's notification switches for one room, one per notification kind.
-      required: [gathering, newPhoto, limit, lockedExpiring]
+      required: [gathering, newPhoto, limit, lockedExpiring, summary, reminder]
       properties:
         gathering:
           type: boolean
@@ -1202,6 +1202,16 @@ components:
             Deletion notices: locked photos about to be deleted (`locked_expiring`) and
             old photos about to be deleted because the room is no longer a subscribed
             room (`grace_expiring`).
+        summary:
+          type: boolean
+          description: >
+            The summary after a gathering ended (`gathering_summary`): how many photos it
+            collected.
+        reminder:
+          type: boolean
+          description: >
+            The nudge to meet again (`gathering_reminder`), sent once when the room's last
+            gathering ended a while ago.
 
     UpdateNotificationsRequest:
       type: object
@@ -1213,6 +1223,10 @@ components:
         limit:
           type: boolean
         lockedExpiring:
+          type: boolean
+        summary:
+          type: boolean
+        reminder:
           type: boolean
 
     Invite:

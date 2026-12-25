@@ -8,10 +8,10 @@ import { api } from '../../../api';
 import { ApiError, errorMessage } from '../../../api/errors';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { Alert } from '../../../ui/alert';
-import { Avatar, Button, ErrorState, Header, Loading, Row, Screen, styles } from '../../../ui/components';
+import { Avatar, Button, ErrorState, Header, Loading, Row, Screen, Section } from '../../../ui/components';
 import { formatDate } from '../../../ui/format';
 import { copyLink, shareLink } from '../../../ui/share';
-import { colors, radius, spacing, type } from '../../../ui/theme';
+import { colors, GUTTER, spacing, type } from '../../../ui/theme';
 
 const JUST_JOINED_MS = 5 * 60_000;
 
@@ -73,31 +73,24 @@ export default function RoomInviteScreen() {
   return (
     <Screen>
       <Header onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingBottom: spacing.lg, gap: spacing.lg }}>
-        <View style={{ gap: spacing.xs }}>
-          <Text accessibilityRole="header" style={type.title}>
+      <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+        <Section style={{ gap: spacing.xs, alignItems: 'center', paddingTop: spacing.sm }}>
+          <Text accessibilityRole="header" style={[type.title, { textAlign: 'center' }]}>
             {name}
           </Text>
-          <Text style={[type.caption, { fontSize: 14 }]}>친구가 이 QR을 찍으면 바로 방에 들어와요</Text>
-        </View>
+          <Text style={[type.caption, { textAlign: 'center' }]}>친구가 이 QR을 찍으면 바로 방에 들어와요</Text>
+        </Section>
 
-        <View
-          style={{
-            backgroundColor: colors.surface,
-            borderRadius: radius.xl,
-            padding: spacing.xl,
-            alignItems: 'center',
-            gap: 10,
-            minHeight: 240,
-            justifyContent: 'center',
-          }}>
+        <View style={{ alignItems: 'center', justifyContent: 'center', gap: spacing.md, minHeight: 268, paddingVertical: spacing.xxl }}>
           {invite.data ? (
             <>
               <View accessibilityRole="image" accessibilityLabel="초대 QR 코드">
-                <QRCode value={invite.data.url} size={176} color={colors.ink} backgroundColor={colors.surface} />
+                <QRCode value={invite.data.url} size={168} color={colors.ink} backgroundColor={colors.surface} />
               </View>
-              <Text style={type.caption}>기본 카메라로 찍어도 열려요</Text>
-              <Text style={type.small}>{formatDate(invite.data.expiresAt)}까지 쓸 수 있어요</Text>
+              <View style={{ alignItems: 'center', marginTop: spacing.xs }}>
+                <Text style={type.small}>기본 카메라로 찍어도 열려요</Text>
+                <Text style={type.small}>{formatDate(invite.data.expiresAt)}까지 쓸 수 있어요</Text>
+              </View>
             </>
           ) : invite.isError ? (
             <>
@@ -105,25 +98,28 @@ export default function RoomInviteScreen() {
               <Button title="다시 시도" variant="outline" size="md" onPress={() => void invite.refetch()} />
             </>
           ) : (
-            <ActivityIndicator accessibilityLabel="불러오는 중" color={colors.accent} />
+            <ActivityIndicator accessibilityLabel="불러오는 중" size="small" color={colors.grey} />
           )}
         </View>
 
         {invite.data && (
-          <View style={{ gap: spacing.sm }}>
-            <Button
-              title="친구에게 링크 보내기"
-              variant="dark"
-              size="md"
-              style={{ minHeight: 52 }}
-              onPress={() => shareLink(invite.data.url)}
-            />
-            <Button
-              title={copied ? '복사했어요' : '링크 복사'}
-              variant="outline"
-              size="md"
-              onPress={() => void copy(invite.data.url)}
-            />
+          <Section>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <Button
+                title="친구에게 링크 보내기"
+                variant="outline"
+                size="md"
+                style={{ flex: 1.4 }}
+                onPress={() => shareLink(invite.data.url)}
+              />
+              <Button
+                title={copied ? '복사했어요' : '링크 복사'}
+                variant="outline"
+                size="md"
+                style={{ flex: 1 }}
+                onPress={() => void copy(invite.data.url)}
+              />
+            </View>
             <Button
               title="새 링크 만들기"
               variant="text"
@@ -131,29 +127,27 @@ export default function RoomInviteScreen() {
               loading={createInvite.isPending}
               onPress={confirmNewInvite}
             />
-          </View>
+          </Section>
         )}
 
-        <View style={{ gap: spacing.xs }}>
-          <Text accessibilityRole="header" style={type.label}>
-            들어온 친구 {memberCount}명 <Text style={type.caption}>/ 최대 {maxMembers}명</Text>
-          </Text>
-          <View style={styles.list}>
-            {members.map((member, index) => (
-              <Row key={member.userId} last={index === members.length - 1}>
-                <Avatar nickname={member.nickname} color={member.profileColor} />
-                <Text numberOfLines={1} style={[type.bodyMedium, { flex: 1 }]}>
-                  {member.nickname ?? '새 친구'}
-                </Text>
-                <Text style={type.caption}>
-                  {room.dataUpdatedAt - new Date(member.joinedAt).getTime() < JUST_JOINED_MS ? '방금 들어옴' : '들어옴'}
-                </Text>
-              </Row>
-            ))}
-          </View>
-        </View>
+        <Text accessibilityRole="header" style={[type.label, { paddingHorizontal: GUTTER, marginTop: spacing.xl }]}>
+          들어온 친구 {memberCount}명 <Text style={type.caption}>/ 최대 {maxMembers}명</Text>
+        </Text>
+        <Section>
+          {members.map((member, index) => (
+            <Row key={member.userId} last={index === members.length - 1}>
+              <Avatar nickname={member.nickname} color={member.profileColor} size={28} />
+              <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>
+                {member.nickname ?? '새 친구'}
+              </Text>
+              <Text style={type.small}>
+                {room.dataUpdatedAt - new Date(member.joinedAt).getTime() < JUST_JOINED_MS ? '방금 들어옴' : '들어옴'}
+              </Text>
+            </Row>
+          ))}
+        </Section>
       </ScrollView>
-      <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg }}>
+      <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: spacing.lg }}>
         {openGathering ? (
           <Button
             title="카메라 열기"

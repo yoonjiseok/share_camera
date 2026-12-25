@@ -2,13 +2,13 @@ import Svg, { Path, Rect } from 'react-native-svg';
 
 import { colors } from './theme';
 
-// Stroke icons drawn with react-native-svg, so they look the same on iOS, Android and the web.
+// Thin stroke icons drawn with react-native-svg, so they look the same on iOS, Android and the web.
 const PATHS = {
-  back: ['M15 6l-6 6 6 6'],
-  chevron: ['M9 6l6 6-6 6'],
+  back: ['M15 5l-7 7 7 7'],
+  chevron: ['M9 5l7 7-7 7'],
   plus: ['M12 5v14M5 12h14'],
   close: ['M6 6l12 12M18 6L6 18'],
-  check: ['M5 12l5 5 9-10'],
+  check: ['M5 12.5l4.5 4.5L19 7'],
   flip: ['M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5'],
   scan: [
     'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3',
@@ -18,10 +18,7 @@ const PATHS = {
   download: ['M12 4v11M7 11l5 5 5-5M5 20h14'],
   trash: ['M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12'],
   more: ['M5 12h.01M12 12h.01M19 12h.01'],
-  settings: [
-    'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
-    'M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z',
-  ],
+  settings: ['M4 7h9M17 7h3M4 17h3M11 17h9', 'M15 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', 'M9 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z'],
   camera: [
     'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z',
     'M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
@@ -42,7 +39,7 @@ export type IconName = keyof typeof PATHS;
 
 type Props = { name: IconName; size?: number; color?: string; strokeWidth?: number; filled?: boolean };
 
-export function Icon({ name, size = 24, color = colors.ink, strokeWidth = 2, filled }: Props) {
+export function Icon({ name, size = 24, color = colors.ink, strokeWidth = 1.5, filled }: Props) {
   return (
     <Svg
       width={size}

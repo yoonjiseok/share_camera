@@ -19,10 +19,10 @@ export function QrScanner({ onScan }: { onScan: (value: string) => void }) {
   if (!permission.hasPermission) {
     return (
       <View style={styles.notice}>
-        <Text style={[type.bodyBold, styles.text]}>QR을 찍으려면 카메라 허용이 필요해요</Text>
+        <Text style={[type.bodyMedium, styles.text]}>QR을 찍으려면 카메라 허용이 필요해요</Text>
         <Button
           title={permission.canRequestPermission ? '카메라 허용하기' : '설정에서 허용하기'}
-          variant="surface"
+          variant="light"
           size="md"
           onPress={() =>
             permission.canRequestPermission ? void permission.requestPermission() : void Linking.openSettings()

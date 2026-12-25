@@ -9,18 +9,18 @@ export function QrScanner({ onScan }: { onScan: (value: string) => void }) {
   const [link, setLink] = useState('');
   return (
     <View style={styles.box}>
-      <Text style={[type.bodyBold, styles.text]}>미리보기: 초대 링크를 붙여 넣어 주세요</Text>
+      <Text style={[type.bodyMedium, styles.text]}>미리보기: 초대 링크를 붙여 넣어 주세요</Text>
       <TextInput
         accessibilityLabel="초대 링크"
         value={link}
         onChangeText={setLink}
         placeholder="https://…/i/…"
-        placeholderTextColor={colors.grey}
+        placeholderTextColor={colors.nightMuted}
         autoCapitalize="none"
         onSubmitEditing={() => onScan(link)}
-        style={[shared.input, { alignSelf: 'stretch' }]}
+        style={[shared.input, { alignSelf: 'stretch', color: colors.nightText, borderBottomColor: colors.nightLine }]}
       />
-      <Button title="들어가기" variant="surface" size="md" disabled={!link.trim()} onPress={() => onScan(link)} />
+      <Button title="들어가기" variant="light" size="md" disabled={!link.trim()} onPress={() => onScan(link)} />
     </View>
   );
 }
