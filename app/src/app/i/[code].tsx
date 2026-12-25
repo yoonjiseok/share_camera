@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Alert, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { api } from '../../api';
 import { errorMessage } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { isInviteCode, savePendingInvite } from '../../invite/pendingInvite';
+import { Alert } from '../../ui/alert';
 import { Button, Card, Centered, ErrorState, Loading, styles } from '../../ui/components';
 import { spacing } from '../../ui/theme';
 

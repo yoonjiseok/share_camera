@@ -1,12 +1,13 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { errorMessage } from '../api/errors';
 import type { AuthProvider } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { getAppleToken, getKakaoToken } from '../auth/providers';
+import { Alert } from '../ui/alert';
 import { styles } from '../ui/components';
 import { colors, radius, spacing } from '../ui/theme';
 

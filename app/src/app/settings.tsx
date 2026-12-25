@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { Alert } from '../ui/alert';
 import { Button, Card, SectionTitle, styles } from '../ui/components';
 import { ProfileFields } from '../ui/ProfileFields';
 import { spacing } from '../ui/theme';

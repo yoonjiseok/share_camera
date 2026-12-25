@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { FlatList, Pressable, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import { ROOM_NAME_MAX_LENGTH } from '../constants';
+import { Alert } from '../ui/alert';
 import { Button, Card, ErrorState, Loading, styles, TextPrompt } from '../ui/components';
 import { colors, spacing } from '../ui/theme';
 import { useRefetchOnFocus } from '../ui/useRefetchOnFocus';

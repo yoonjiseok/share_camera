@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, Share, Text, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { api } from '../../api';
@@ -18,6 +18,8 @@ import {
   styles,
   TextPrompt,
 } from '../../ui/components';
+import { Alert } from '../../ui/alert';
+import { shareLink } from '../../ui/share';
 import { colors, spacing } from '../../ui/theme';
 import { useRefetchOnFocus } from '../../ui/useRefetchOnFocus';
 
@@ -166,7 +168,7 @@ export default function RoomScreen() {
             <Text style={styles.muted}>{formatDate(invite.data.expiresAt)}까지 쓸 수 있어요</Text>
             <Button
               title="링크 공유하기"
-              onPress={() => void Share.share({ message: invite.data?.url ?? '' })}
+              onPress={() => shareLink(invite.data.url)}
               style={{ alignSelf: 'stretch' }}
             />
             <Button

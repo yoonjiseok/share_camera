@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
+import org.springframework.web.cors.CorsUtils;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /** Requires "Authorization: Bearer <accessToken>" and exposes the user id as a request attribute. */
@@ -27,6 +28,10 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // Browsers send CORS preflight requests without credentials; they carry no user data.
+        if (CorsUtils.isPreFlightRequest(request)) {
+            return true;
+        }
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.startsWith(BEARER)) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인이 필요해요.");
