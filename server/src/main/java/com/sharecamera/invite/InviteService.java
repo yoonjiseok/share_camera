@@ -1,0 +1,189 @@
+package com.sharecamera.invite;
+
+import com.sharecamera.common.ApiException;
+import com.sharecamera.common.Db;
+import com.sharecamera.common.ErrorCode;
+import com.sharecamera.common.UuidV7;
+import com.sharecamera.config.AppProperties;
+import com.sharecamera.room.RoomResponse;
+import com.sharecamera.room.RoomService;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class InviteService {
+
+    public record InviteResponse(String code, String url, Instant expiresAt) {}
+
+    public record InvitePreviewResponse(String roomName, int memberCount, boolean valid) {}
+
+    private record InviteRow(UUID roomId, Instant expiresAt, boolean revoked) {
+        boolean usableAt(Instant now) {
+            return !revoked && expiresAt.isAfter(now);
+        }
+    }
+
+    // No look-alike characters (0/O, 1/l/I) since codes may be read off a screen.
+    private static final String CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    private static final int CODE_LENGTH = 12;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final JdbcClient jdbc;
+    private final RoomService roomService;
+    private final AppProperties.Invite config;
+
+    public InviteService(JdbcClient jdbc, RoomService roomService, AppProperties properties) {
+        this.jdbc = jdbc;
+        this.roomService = roomService;
+        this.config = properties.invite();
+    }
+
+    /** Returns the room's usable invite, creating one if there is none. Never revokes. */
+    @Transactional
+    public InviteResponse current(UUID userId, UUID roomId) {
+        roomService.requireMember(roomId, userId);
+        // Row lock so two members opening the invite screen together do not create two invites.
+        roomService.lockRoom(roomId);
+
+        Optional<InviteResponse> existing = jdbc.sql("""
+                        SELECT code, expires_at FROM invites
+                         WHERE room_id = :roomId AND revoked_at IS NULL AND expires_at > :now
+                         ORDER BY created_at DESC LIMIT 1
+                        """)
+                .param("roomId", roomId)
+                .param("now", Db.ts(Db.now()))
+                .query((rs, n) -> {
+                    String code = rs.getString("code");
+                    return new InviteResponse(code, inviteUrl(code), Db.instant(rs, "expires_at"));
+                })
+                .optional();
+        return existing.orElseGet(() -> create(userId, roomId));
+    }
+
+    /** Revokes the room's previous active invite and creates a new one. */
+    @Transactional
+    public InviteResponse create(UUID userId, UUID roomId) {
+        roomService.requireMember(roomId, userId);
+
+        Instant now = Db.now();
+        jdbc.sql("UPDATE invites SET revoked_at = :now WHERE room_id = :roomId AND revoked_at IS NULL")
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .update();
+
+        String code = newCode();
+        Instant expiresAt = now.plus(config.expiry());
+        jdbc.sql("""
+                        INSERT INTO invites (id, room_id, code, expires_at, created_at)
+                        VALUES (:id, :roomId, :code, :expiresAt, :now)
+                        """)
+                .param("id", UuidV7.generate())
+                .param("roomId", roomId)
+                .param("code", code)
+                .param("expiresAt", Db.ts(expiresAt))
+                .param("now", Db.ts(now))
+                .update();
+        return new InviteResponse(code, inviteUrl(code), expiresAt);
+    }
+
+    /** Public (no login): what the invite landing screen shows before joining. */
+    @Transactional(readOnly = true)
+    public InvitePreviewResponse preview(String code) {
+        InviteRow invite = findInvite(code);
+        RoomResponse room;
+        try {
+            room = roomService.getRoom(invite.roomId());
+        } catch (ApiException e) {
+            throw inviteNotFound();
+        }
+        return new InvitePreviewResponse(room.name(), room.memberCount(), invite.usableAt(Db.now()));
+    }
+
+    /**
+     * Joins the invite's room. Already a member: returns the room unchanged.
+     * Left before: clears left_at. Enforces the room's max members.
+     */
+    @Transactional
+    public RoomResponse accept(UUID userId, String code) {
+        InviteRow invite = findInvite(code);
+        UUID roomId = invite.roomId();
+
+        // Row lock so two people cannot take the last seat at the same time.
+        if (!roomService.lockRoom(roomId)) {
+            throw inviteInvalid();
+        }
+
+        Optional<Boolean> membership = jdbc.sql("""
+                        SELECT left_at IS NULL AS active FROM room_members
+                         WHERE room_id = :roomId AND user_id = :userId
+                        """)
+                .param("roomId", roomId)
+                .param("userId", userId)
+                .query((rs, n) -> rs.getBoolean("active"))
+                .optional();
+        if (membership.isPresent() && membership.get()) {
+            return roomService.getRoom(roomId);
+        }
+
+        Instant now = Db.now();
+        if (!invite.usableAt(now)) {
+            throw inviteInvalid();
+        }
+        RoomResponse room = roomService.getRoom(roomId);
+        if (room.memberCount() >= room.maxMembers()) {
+            throw new ApiException(ErrorCode.ROOM_FULL, "방 인원이 가득 찼어요.");
+        }
+
+        if (membership.isPresent()) {
+            jdbc.sql("UPDATE room_members SET left_at = NULL WHERE room_id = :roomId AND user_id = :userId")
+                    .param("roomId", roomId)
+                    .param("userId", userId)
+                    .update();
+        } else {
+            jdbc.sql("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (:roomId, :userId, :now)")
+                    .param("roomId", roomId)
+                    .param("userId", userId)
+                    .param("now", Db.ts(now))
+                    .update();
+        }
+        return roomService.getRoom(roomId);
+    }
+
+    private InviteRow findInvite(String code) {
+        return jdbc.sql("SELECT room_id, expires_at, revoked_at IS NOT NULL AS revoked FROM invites WHERE code = :code")
+                .param("code", code)
+                .query((rs, n) -> new InviteRow(
+                        Db.uuid(rs, "room_id"), Db.instant(rs, "expires_at"), rs.getBoolean("revoked")))
+                .optional()
+                .orElseThrow(InviteService::inviteNotFound);
+    }
+
+    private String inviteUrl(String code) {
+        String base = config.baseUrl();
+        if (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/i/" + code;
+    }
+
+    private static String newCode() {
+        StringBuilder code = new StringBuilder(CODE_LENGTH);
+        for (int i = 0; i < CODE_LENGTH; i++) {
+            code.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
+        }
+        return code.toString();
+    }
+
+    private static ApiException inviteNotFound() {
+        return new ApiException(ErrorCode.NOT_FOUND, "초대 링크를 찾을 수 없어요.");
+    }
+
+    private static ApiException inviteInvalid() {
+        return new ApiException(ErrorCode.INVITE_INVALID, "초대 링크가 만료됐어요. 새 링크를 받아 주세요.");
+    }
+}

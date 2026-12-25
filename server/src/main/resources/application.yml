@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: sharecamera
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+app:
+  auth:
+    jwt-secret: ${JWT_SECRET}
+    access-token-ttl: 30m
+    refresh-token-ttl: 30d
+    kakao:
+      app-id: ${KAKAO_APP_ID}
+      token-info-url: https://kapi.kakao.com/v1/user/access_token_info
+    apple:
+      client-id: ${APPLE_CLIENT_ID}
+      issuer: https://appleid.apple.com
+      jwks-url: https://appleid.apple.com/auth/keys
+  room:
+    # Hypothesis value (CLAUDE.md "가설 값"): room max members.
+    max-members: 10
+  invite:
+    # Hypothesis value: invite link expiry.
+    expiry: 7d
+    # https base of the invite link; the link is {base-url}/i/{code}.
+    base-url: ${INVITE_BASE_URL}
+  gathering:
+    # Hypothesis value: auto close after this long since the last photo.
+    auto-close-after: 3h
+    auto-close-check-interval: PT5M
+  scheduling:
+    enabled: true

@@ -1,0 +1,142 @@
+package com.sharecamera.gathering;
+
+import com.sharecamera.common.ApiException;
+import com.sharecamera.common.Db;
+import com.sharecamera.common.ErrorCode;
+import com.sharecamera.common.Texts;
+import com.sharecamera.common.UuidV7;
+import com.sharecamera.config.AppProperties;
+import com.sharecamera.room.RoomService;
+import com.sharecamera.user.UserService;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class GatheringService {
+
+    private static final int NAME_MAX_LENGTH = 30;
+    // Default gathering name uses the Korean calendar date (the product targets Korea).
+    private static final ZoneId DEFAULT_NAME_ZONE = ZoneId.of("Asia/Seoul");
+    private static final DateTimeFormatter DEFAULT_NAME_FORMAT = DateTimeFormatter.ofPattern("M월 d일 모임");
+
+    private final JdbcClient jdbc;
+    private final RoomService roomService;
+    private final UserService userService;
+    private final Duration autoCloseAfter;
+
+    public GatheringService(
+            JdbcClient jdbc, RoomService roomService, UserService userService, AppProperties properties) {
+        this.jdbc = jdbc;
+        this.roomService = roomService;
+        this.userService = userService;
+        this.autoCloseAfter = properties.gathering().autoCloseAfter();
+    }
+
+    @Transactional
+    public GatheringResponse start(UUID userId, UUID roomId, String name) {
+        roomService.requireMember(roomId, userId);
+        userService.requireAgeConfirmed(userId);
+
+        Instant now = Db.now();
+        String gatheringName = (name == null || name.isBlank())
+                ? DEFAULT_NAME_FORMAT.format(now.atZone(DEFAULT_NAME_ZONE))
+                : Texts.requireName(name, NAME_MAX_LENGTH, "모임 이름은 1~" + NAME_MAX_LENGTH + "자로 입력해 주세요.");
+
+        // Serialize starts within a room so "is one open?" and "is this the first?" are judged consistently.
+        roomService.lockRoom(roomId);
+
+        boolean hasOpen = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId AND status = 'open'")
+                        .param("roomId", roomId)
+                        .query(Integer.class)
+                        .single()
+                > 0;
+        if (hasOpen) {
+            throw alreadyOpen();
+        }
+        // The room's first gathering has no photo limit.
+        boolean isFirst = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId")
+                        .param("roomId", roomId)
+                        .query(Integer.class)
+                        .single()
+                == 0;
+
+        UUID id = UuidV7.generate();
+        try {
+            jdbc.sql("""
+                            INSERT INTO gatherings (id, room_id, name, status, limit_exempt, started_at, photo_count)
+                            VALUES (:id, :roomId, :name, 'open', :limitExempt, :now, 0)
+                            """)
+                    .param("id", id)
+                    .param("roomId", roomId)
+                    .param("name", gatheringName)
+                    .param("limitExempt", isFirst)
+                    .param("now", Db.ts(now))
+                    .update();
+        } catch (DuplicateKeyException e) {
+            // Backstop: the partial unique index (one open gathering per room).
+            throw alreadyOpen();
+        }
+        return find(id);
+    }
+
+    /** Any room member may end the gathering. Ending an already closed gathering returns it unchanged. */
+    @Transactional
+    public GatheringResponse end(UUID userId, UUID gatheringId) {
+        GatheringResponse gathering = find(gatheringId);
+        roomService.requireMember(gathering.roomId(), userId);
+        jdbc.sql("UPDATE gatherings SET status = 'closed', ended_at = :now WHERE id = :id AND status = 'open'")
+                .param("now", Db.ts(Db.now()))
+                .param("id", gatheringId)
+                .update();
+        return find(gatheringId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<GatheringResponse> list(UUID userId, UUID roomId) {
+        roomService.requireMember(roomId, userId);
+        return jdbc.sql("SELECT " + GatheringResponse.COLUMNS
+                        + " FROM gatherings WHERE room_id = :roomId ORDER BY started_at DESC, id DESC")
+                .param("roomId", roomId)
+                .query(GatheringResponse::fromRow)
+                .list();
+    }
+
+    /**
+     * Closes open gatherings with no activity for the configured duration.
+     * Activity is the last photo, or the start when no photo was taken.
+     *
+     * @return number of gatherings closed
+     */
+    @Transactional
+    public int closeInactive(Instant now) {
+        return jdbc.sql("""
+                        UPDATE gatherings
+                           SET status = 'closed', ended_at = :now
+                         WHERE status = 'open'
+                           AND COALESCE(last_photo_at, started_at) < :cutoff
+                        """)
+                .param("now", Db.ts(now))
+                .param("cutoff", Db.ts(now.minus(autoCloseAfter)))
+                .update();
+    }
+
+    private GatheringResponse find(UUID gatheringId) {
+        return jdbc.sql("SELECT " + GatheringResponse.COLUMNS + " FROM gatherings WHERE id = :id")
+                .param("id", gatheringId)
+                .query(GatheringResponse::fromRow)
+                .optional()
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "모임을 찾을 수 없어요."));
+    }
+
+    private static ApiException alreadyOpen() {
+        return new ApiException(ErrorCode.GATHERING_ALREADY_OPEN, "이미 진행 중인 모임이 있어요.");
+    }
+}

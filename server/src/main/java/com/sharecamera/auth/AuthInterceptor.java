@@ -1,0 +1,42 @@
+package com.sharecamera.auth;
+
+import com.sharecamera.common.ApiException;
+import com.sharecamera.common.ErrorCode;
+import com.sharecamera.user.UserService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.UUID;
+import org.springframework.http.HttpHeaders;
+import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.HandlerInterceptor;
+
+/** Requires "Authorization: Bearer <accessToken>" and exposes the user id as a request attribute. */
+@Component
+public class AuthInterceptor implements HandlerInterceptor {
+
+    public static final String USER_ID = "userId";
+    private static final String BEARER = "Bearer ";
+
+    private final TokenService tokenService;
+    private final UserService userService;
+
+    public AuthInterceptor(TokenService tokenService, UserService userService) {
+        this.tokenService = tokenService;
+        this.userService = userService;
+    }
+
+    @Override
+    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (header == null || !header.startsWith(BEARER)) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인이 필요해요.");
+        }
+        UUID userId = tokenService.parseAccessToken(header.substring(BEARER.length()).trim());
+        // A withdrawn user's access token stops working immediately, not at expiry.
+        if (!userService.isActive(userId)) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
+        }
+        request.setAttribute(USER_ID, userId);
+        return true;
+    }
+}

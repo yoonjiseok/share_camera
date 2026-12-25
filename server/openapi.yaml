@@ -1,0 +1,694 @@
+openapi: 3.1.0
+info:
+  title: sharecamera API
+  version: 0.1.0
+  description: >
+    Skeleton phase: login, rooms, invite links, gatherings.
+    All bodies are JSON with camelCase names. Timestamps are ISO-8601 UTC strings.
+    Every endpoint except login, refresh and the invite preview requires
+    `Authorization: Bearer <accessToken>`.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/auth/login:
+    post:
+      operationId: login
+      summary: Log in with a Kakao access token or an Apple identity token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Logged in. The user is created on first login.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          description: The provider did not accept the token (`UNAUTHORIZED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/auth/refresh:
+    post:
+      operationId: refreshTokens
+      summary: Exchange a refresh token for a new token pair (the old refresh token stops working)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: New token pair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          description: Refresh token is unknown, already used, or expired (`UNAUTHORIZED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/me:
+    get:
+      operationId: getMe
+      responses:
+        '200':
+          description: The logged-in user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      operationId: updateMe
+      summary: Update nickname / profile color, or confirm age. Omitted fields are unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeRequest'
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      operationId: withdraw
+      summary: Withdraw. Access and refresh tokens stop working immediately.
+      responses:
+        '204':
+          description: Withdrawn.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/devices:
+    post:
+      operationId: registerDevice
+      summary: Register (or re-assign) this device's push token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterDeviceRequest'
+      responses:
+        '204':
+          description: Registered.
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/rooms:
+    post:
+      operationId: createRoom
+      summary: Create a room. Requires age confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomNameRequest'
+      responses:
+        '200':
+          description: The new room; the creator is its first member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Age not confirmed (`AGE_NOT_CONFIRMED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      operationId: listRooms
+      summary: Rooms the user is currently a member of, newest first
+      responses:
+        '200':
+          description: Rooms.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/rooms/{roomId}:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      operationId: getRoom
+      responses:
+        '200':
+          description: Room with members and the open gathering.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: renameRoom
+      summary: Rename the room (any member)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomNameRequest'
+      responses:
+        '200':
+          description: The renamed room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/rooms/{roomId}/leave:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: leaveRoom
+      responses:
+        '204':
+          description: Left the room.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/rooms/{roomId}/invite:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      operationId: getCurrentInvite
+      summary: The room's usable invite; one is created if none exists or the last one expired
+      responses:
+        '200':
+          description: The current invite.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/rooms/{roomId}/invites:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: createInvite
+      summary: Create a new invite; the room's previous invite stops working
+      responses:
+        '200':
+          description: The new invite.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/invites/{code}:
+    parameters:
+      - $ref: '#/components/parameters/InviteCode'
+    get:
+      operationId: previewInvite
+      summary: What the invite landing screen shows. No login required.
+      security: []
+      responses:
+        '200':
+          description: >
+            Preview. `valid` is false when the invite has expired or was replaced by a newer one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitePreview'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/invites/{code}/accept:
+    parameters:
+      - $ref: '#/components/parameters/InviteCode'
+    post:
+      operationId: acceptInvite
+      summary: >
+        Join the invite's room. Returns the room unchanged if already a member.
+        Rejoining after leaving is allowed.
+      responses:
+        '200':
+          description: The joined room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No invite has this code (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The room is at its member limit (`ROOM_FULL`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: The invite has expired or was replaced (`INVITE_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/rooms/{roomId}/gatherings:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: startGathering
+      summary: Start a gathering (any member). Requires age confirmation.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartGatheringRequest'
+      responses:
+        '200':
+          description: The open gathering.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gathering'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not a member (`FORBIDDEN`) or age not confirmed (`AGE_NOT_CONFIRMED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The room already has an open gathering (`GATHERING_ALREADY_OPEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      operationId: listGatherings
+      summary: The room's gatherings, newest first
+      responses:
+        '200':
+          description: Gatherings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatheringList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/gatherings/{gatheringId}/end:
+    parameters:
+      - name: gatheringId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: endGathering
+      summary: End a gathering (any member). Ending a closed gathering returns it unchanged.
+      responses:
+        '200':
+          description: The closed gathering.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gathering'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    RoomId:
+      name: roomId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InviteCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+
+  responses:
+    Validation:
+      description: Malformed or invalid input (`VALIDATION`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing, invalid or expired access token (`UNAUTHORIZED`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Not a current member of the room (`FORBIDDEN`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such resource (`NOT_FOUND`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Internal:
+      description: Unexpected server error, or the login provider could not be reached (`INTERNAL`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - NOT_FOUND
+            - VALIDATION
+            - ROOM_FULL
+            - INVITE_INVALID
+            - GATHERING_ALREADY_OPEN
+            - AGE_NOT_CONFIRMED
+            - INTERNAL
+        message:
+          type: string
+          description: Korean message that can be shown to the user.
+
+    LoginRequest:
+      type: object
+      required: [provider, token]
+      properties:
+        provider:
+          type: string
+          enum: [kakao, apple]
+        token:
+          type: string
+          description: Kakao access token, or Apple identity token (JWT).
+
+    LoginResponse:
+      type: object
+      required: [accessToken, refreshToken, user, isNewUser]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+        isNewUser:
+          type: boolean
+          description: True when this login created the user.
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+
+    User:
+      type: object
+      required: [id, nickname, profileColor, ageConfirmed]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nickname:
+          type: [string, 'null']
+        profileColor:
+          type: [string, 'null']
+          description: '`#RRGGBB`'
+        ageConfirmed:
+          type: boolean
+
+    UpdateMeRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 20
+          description: Trimmed by the server; must not be blank.
+        profileColor:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        ageConfirmed:
+          type: boolean
+          const: true
+          description: Only `true` is accepted; confirmation cannot be taken back.
+
+    RegisterDeviceRequest:
+      type: object
+      required: [platform, pushToken]
+      properties:
+        platform:
+          type: string
+          enum: [ios, android]
+        pushToken:
+          type: string
+
+    RoomNameRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          description: Trimmed by the server; must not be blank.
+
+    Room:
+      type: object
+      required: [id, name, memberCount, maxMembers, openGatheringId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        memberCount:
+          type: integer
+        maxMembers:
+          type: integer
+        openGatheringId:
+          type: [string, 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    RoomList:
+      type: object
+      required: [rooms]
+      properties:
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/Room'
+
+    Member:
+      type: object
+      required: [userId, nickname, profileColor, joinedAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        nickname:
+          type: [string, 'null']
+          description: Null until the member has set a nickname.
+        profileColor:
+          type: [string, 'null']
+        joinedAt:
+          type: string
+          format: date-time
+
+    RoomDetail:
+      allOf:
+        - $ref: '#/components/schemas/Room'
+        - type: object
+          required: [members, openGathering]
+          properties:
+            members:
+              type: array
+              description: Current members, in the order they joined.
+              items:
+                $ref: '#/components/schemas/Member'
+            openGathering:
+              oneOf:
+                - $ref: '#/components/schemas/Gathering'
+                - type: 'null'
+
+    Invite:
+      type: object
+      required: [code, url, expiresAt]
+      properties:
+        code:
+          type: string
+        url:
+          type: string
+          format: uri
+          description: 'Configured https base + `/i/{code}`.'
+        expiresAt:
+          type: string
+          format: date-time
+
+    InvitePreview:
+      type: object
+      required: [roomName, memberCount, valid]
+      properties:
+        roomName:
+          type: string
+        memberCount:
+          type: integer
+        valid:
+          type: boolean
+
+    StartGatheringRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 30
+          description: Optional. When omitted or blank the server names it by date, e.g. "12월 25일 모임".
+
+    Gathering:
+      type: object
+      required: [id, roomId, name, status, startedAt, endedAt, photoCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          type: string
+          enum: [open, closed]
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: [string, 'null']
+          format: date-time
+        photoCount:
+          type: integer
+
+    GatheringList:
+      type: object
+      required: [gatherings]
+      properties:
+        gatherings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Gathering'
