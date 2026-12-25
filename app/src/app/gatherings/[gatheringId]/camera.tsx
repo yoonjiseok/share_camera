@@ -13,6 +13,7 @@ import { CameraPreview } from '../../../camera/CameraPreview';
 import { createShutter } from '../../../camera/shutter';
 import type { CameraCapabilities, CameraHandle, Captured, Facing, Flash } from '../../../camera/types';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
+import { gatheringLabel } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { importAvailability } from '../../../importing/deadline';
 import { updateAppSettings, useAppSettings } from '../../../settings/appSettings';
@@ -144,7 +145,7 @@ export default function CameraScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live }} />
             <Text numberOfLines={1} style={[type.small, { color: colors.nightMuted, flexShrink: 1 }]}>
-              모임 중 · {detail.name}
+              모임 중 · {gatheringLabel(detail)}
             </Text>
           </View>
         </View>

@@ -7,9 +7,9 @@ import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import type { Room } from '../api/types';
 import { ROOM_NAME_MAX_LENGTH } from '../constants';
+import { gatheringCaption } from '../gathering/label';
 import { Alert } from '../ui/alert';
 import { Button, EmptyState, ErrorState, IconButton, LiveMark, Loading, Screen, TextPrompt } from '../ui/components';
-import { formatShortDate } from '../ui/format';
 import { COVER_PHOTO_COUNT, CoverMosaic } from '../ui/PhotoThumb';
 import { colors, GUTTER, HAIRLINE, spacing, type } from '../ui/theme';
 import { useRefetchOnFocus } from '../ui/useRefetchOnFocus';
@@ -123,13 +123,14 @@ function RoomEntry({ room, onPress }: { room: Room; onPress: () => void }) {
   const live = room.openGatheringId !== null;
 
   const details = [`${room.memberCount}명`];
-  if (list.length > 0) details.push(`모임 ${list.length}번`);
-  if (latest) details.push(`최근 ${formatShortDate(latest.startedAt)} ${latest.name}`);
+  if (latest) details.push(`최근 ${latest.name}`);
+  // Which gathering of the room the latest one is, and when: "3번째 모임 · 12월 1일 (화)".
+  const latestLabel = latest ? gatheringCaption(latest) : null;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${room.name}, ${details.join(', ')}${live ? ', 모임 중' : ''}`}
+      accessibilityLabel={`${room.name}, ${details.join(', ')}${latestLabel ? `, ${latestLabel}` : ''}${live ? ', 모임 중' : ''}`}
       onPress={onPress}
       style={({ pressed }) => ({ gap: spacing.md, opacity: pressed ? 0.7 : 1 })}>
       {/* The room's latest photos lead; a room without photos is its name alone, under a hairline. */}
@@ -144,6 +145,11 @@ function RoomEntry({ room, onPress }: { room: Room; onPress: () => void }) {
         <Text numberOfLines={1} style={type.caption}>
           {details.join(' · ')}
         </Text>
+        {latestLabel && (
+          <Text numberOfLines={1} style={type.caption}>
+            {latestLabel}
+          </Text>
+        )}
       </View>
     </Pressable>
   );

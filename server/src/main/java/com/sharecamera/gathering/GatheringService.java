@@ -11,8 +11,6 @@ import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
@@ -24,10 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class GatheringService {
 
     private static final int NAME_MAX_LENGTH = 30;
-    // Default gathering name uses the Korean calendar date (the product targets Korea).
-    private static final ZoneId DEFAULT_NAME_ZONE = ZoneId.of("Asia/Seoul");
-    private static final DateTimeFormatter DEFAULT_NAME_FORMAT = DateTimeFormatter.ofPattern("M월 d일 모임");
-
     private final JdbcClient jdbc;
     private final RoomService roomService;
     private final UserService userService;
@@ -57,12 +51,14 @@ public class GatheringService {
         userService.requireAgeConfirmed(userId);
 
         Instant now = Db.now();
-        String gatheringName = (name == null || name.isBlank())
-                ? DEFAULT_NAME_FORMAT.format(now.atZone(DEFAULT_NAME_ZONE))
+        String givenName = (name == null || name.isBlank())
+                ? null
                 : Texts.requireName(name, NAME_MAX_LENGTH, "모임 이름은 1~" + NAME_MAX_LENGTH + "자로 입력해 주세요.");
 
-        // Serialize starts within a room so "is one open?" and "is this the first?" are judged consistently.
+        // Serialize starts within a room so "is one open?", "is this the first?" and the
+        // default name are judged consistently.
         roomService.lockRoom(roomId);
+        String gatheringName = givenName != null ? givenName : defaultName(roomId);
 
         boolean hasOpen = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId AND status = 'open'")
                         .param("roomId", roomId)
@@ -149,6 +145,7 @@ public class GatheringService {
         return new GatheringDetailResponse(
                 gathering.id(),
                 gathering.roomId(),
+                gathering.number(),
                 gathering.name(),
                 gathering.status(),
                 gathering.startedAt(),
@@ -165,8 +162,7 @@ public class GatheringService {
     @Transactional(readOnly = true)
     public List<GatheringResponse> list(UUID userId, UUID roomId) {
         roomService.requireMember(roomId, userId);
-        return jdbc.sql("SELECT " + GatheringResponse.COLUMNS
-                        + " FROM gatherings WHERE room_id = :roomId ORDER BY started_at DESC, id DESC")
+        return jdbc.sql(GatheringResponse.SELECT + " WHERE g.room_id = :roomId ORDER BY g.started_at DESC, g.id DESC")
                 .param("roomId", roomId)
                 .query(GatheringResponse::fromRow)
                 .list();
@@ -192,11 +188,23 @@ public class GatheringService {
     }
 
     private GatheringResponse find(UUID gatheringId) {
-        return jdbc.sql("SELECT " + GatheringResponse.COLUMNS + " FROM gatherings WHERE id = :id")
+        return jdbc.sql(GatheringResponse.SELECT + " WHERE g.id = :id")
                 .param("id", gatheringId)
                 .query(GatheringResponse::fromRow)
                 .optional()
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "모임을 찾을 수 없어요."));
+    }
+
+    /**
+     * "3번째 모임": the gathering's place among the room's gatherings, the same value as the
+     * number field. The app shows the date beside it, so the name does not repeat the date.
+     */
+    private String defaultName(UUID roomId) {
+        int earlier = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId")
+                .param("roomId", roomId)
+                .query(Integer.class)
+                .single();
+        return (earlier + 1) + "번째 모임";
     }
 
     private static ApiException alreadyOpen() {

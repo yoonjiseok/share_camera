@@ -5,13 +5,14 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, V
 
 import { earliestLockExpiry, gridTiles, isViewable, limitSummary, tileKind, type GridTile } from '../../../album/limit';
 import { PhotoViewer } from '../../../album/PhotoViewer';
-import { loadAllPhotos, savePhotos } from '../../../album/savePhotos';
+import { saveAndTell } from '../../../album/savePhotos';
 import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import type { Photo, PhotoSort } from '../../../api/types';
 import { useAuth } from '../../../auth/AuthContext';
 import { coveredBy } from '../../../billing/coverage';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
+import { gatheringCaption } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { importAvailability } from '../../../importing/deadline';
 import { Alert } from '../../../ui/alert';
@@ -124,21 +125,9 @@ export default function AlbumScreen() {
 
   async function save(targets: Photo[] | 'all') {
     setMenuOpen(false);
-    setWorking('저장할 사진을 준비하고 있어요');
-    try {
-      const list = targets === 'all' ? await loadAllPhotos(detail.id) : targets;
-      const result = await savePhotos(list, (done, total) => setWorking(`원본 저장 중 ${done} / ${total}`));
-      if (result.denied) Alert.alert('저장할 수 없어요', '설정에서 사진 추가를 허용해 주세요.');
-      else if (result.saved === 0 && result.failed === 0) Alert.alert('저장할 사진이 없어요');
-      else if (result.failed > 0) {
-        Alert.alert(`${result.saved}장을 저장했어요`, `${result.failed}장은 저장하지 못했어요. 다시 시도해 주세요.`);
-      } else Alert.alert(`${result.saved}장을 원본으로 저장했어요`);
-      setSelected(null);
-    } catch (error) {
-      Alert.alert('저장하지 못했어요', errorMessage(error));
-    } finally {
-      setWorking(null);
-    }
+    const done = await saveAndTell(targets === 'all' ? { gatheringId: detail.id } : targets, setWorking);
+    if (done) setSelected(null);
+    setWorking(null);
   }
 
   function confirmRemove() {
@@ -226,7 +215,7 @@ export default function AlbumScreen() {
     <Screen>
       <Header
         title={detail.name}
-        subtitle={`${room.data?.name ?? formatDate(detail.startedAt)} · ${summary.used}장 · 전부 원본`}
+        subtitle={`${gatheringCaption(detail)} · ${summary.used}장`}
         onBack={() => router.back()}
         right={
           selected ? (
@@ -392,6 +381,25 @@ export default function AlbumScreen() {
             icon="camera"
             style={{ flex: 1 }}
             onPress={() => router.push(`/gatherings/${detail.id}/camera`)}
+          />
+        </View>
+      ) : summary.used > 0 ? (
+        // A finished gathering: receiving its photos is the one thing left to do.
+        <View style={styles.bar}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={type.bodyMedium}>
+              사진 {summary.used}장 · 전부 원본
+            </Text>
+            <Text numberOfLines={1} style={type.small}>
+              {summary.lockedCount > 0 ? '잠긴 친구 사진은 빼고 저장해요' : '내 휴대폰에 원본 그대로 저장해요'}
+            </Text>
+          </View>
+          <Button
+            title="전체 저장"
+            icon="download"
+            size="md"
+            loading={working !== null}
+            onPress={() => void save('all')}
           />
         </View>
       ) : null}

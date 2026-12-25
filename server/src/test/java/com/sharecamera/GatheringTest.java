@@ -51,6 +51,90 @@ class GatheringTest extends IntegrationTest {
     }
 
     @Test
+    void gatheringsAreNumberedInStartOrderWithinTheirRoom() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String otherRoomId = createRoom(owner, "다른 방");
+
+        Response first = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "첫 모임"));
+        String firstId = first.body().get("id").asText();
+        assertThat(first.body().get("number").asInt()).isEqualTo(1);
+        Response ended = post("/v1/gatherings/" + firstId + "/end", owner.accessToken(), null);
+        assertThat(ended.body().get("number").asInt()).isEqualTo(1);
+
+        // Another room counts on its own.
+        Response elsewhere = post("/v1/rooms/" + otherRoomId + "/gatherings", owner.accessToken(), Map.of());
+        assertThat(elsewhere.body().get("number").asInt()).isEqualTo(1);
+
+        Response second = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "둘째 모임"));
+        String secondId = second.body().get("id").asText();
+        assertThat(second.body().get("number").asInt()).isEqualTo(2);
+        post("/v1/gatherings/" + secondId + "/end", owner.accessToken(), null);
+        Response third = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "셋째 모임"));
+        assertThat(third.body().get("number").asInt()).isEqualTo(3);
+
+        // Every place a gathering is returned carries the same number.
+        Response list = get("/v1/rooms/" + roomId + "/gatherings", owner.accessToken());
+        assertThat(list.body().get("gatherings")).hasSize(3);
+        assertThat(list.body().get("gatherings").get(0).get("number").asInt()).isEqualTo(3);
+        assertThat(list.body().get("gatherings").get(1).get("number").asInt()).isEqualTo(2);
+        assertThat(list.body().get("gatherings").get(2).get("number").asInt()).isEqualTo(1);
+        assertThat(get("/v1/gatherings/" + secondId, owner.accessToken()).body().get("number").asInt())
+                .isEqualTo(2);
+        assertThat(get("/v1/rooms/" + roomId, owner.accessToken())
+                        .body()
+                        .get("openGathering")
+                        .get("number")
+                        .asInt())
+                .isEqualTo(3);
+        assertThat(get("/v1/rooms/" + otherRoomId + "/gatherings", owner.accessToken())
+                        .body()
+                        .get("gatherings")
+                        .get(0)
+                        .get("number")
+                        .asInt())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void numberFollowsStartTimeNotInsertOrder() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String firstId = startAndEnd(owner, roomId, Map.of());
+        String secondId = startAndEnd(owner, roomId, Map.of());
+        // The gathering created second now started before the other one.
+        setTimes(secondId, "2 days", null);
+
+        assertThat(get("/v1/gatherings/" + secondId, owner.accessToken()).body().get("number").asInt())
+                .isEqualTo(1);
+        assertThat(get("/v1/gatherings/" + firstId, owner.accessToken()).body().get("number").asInt())
+                .isEqualTo(2);
+    }
+
+    @Test
+    void defaultNameIsThePlaceInTheRoom() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String otherRoomId = createRoom(owner, "다른 방");
+        startAndEnd(owner, otherRoomId, Map.of());
+
+        Response first = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of());
+        post("/v1/gatherings/" + first.body().get("id").asText() + "/end", owner.accessToken(), null);
+        Response second = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", " "));
+        post("/v1/gatherings/" + second.body().get("id").asText() + "/end", owner.accessToken(), null);
+        // A name the user gave is used as is, and still counts as one of the room's gatherings.
+        Response named = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "성수 브런치"));
+        post("/v1/gatherings/" + named.body().get("id").asText() + "/end", owner.accessToken(), null);
+        Response fourth = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), null);
+
+        assertThat(first.body().get("name").asText()).isEqualTo("1번째 모임");
+        assertThat(second.body().get("name").asText()).isEqualTo("2번째 모임");
+        assertThat(named.body().get("name").asText()).isEqualTo("성수 브런치");
+        assertThat(fourth.body().get("name").asText()).isEqualTo("4번째 모임");
+        assertThat(fourth.body().get("number").asInt()).isEqualTo(4);
+    }
+
+    @Test
     void onlyOneGatheringCanBeOpenPerRoom() throws Exception {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
@@ -216,6 +300,15 @@ class GatheringTest extends IntegrationTest {
                 .query(Integer.class)
                 .single();
         assertThat(closedWithEndTime).isEqualTo(1);
+    }
+
+    private String startAndEnd(Session user, String roomId, Map<String, Object> body) throws Exception {
+        Response started = post("/v1/rooms/" + roomId + "/gatherings", user.accessToken(), body);
+        assertThat(started.status()).isEqualTo(200);
+        String id = started.body().get("id").asText();
+        assertThat(post("/v1/gatherings/" + id + "/end", user.accessToken(), null).status())
+                .isEqualTo(200);
+        return id;
     }
 
     private String startGatheringInNewRoom(Session owner) throws Exception {

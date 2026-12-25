@@ -19,6 +19,7 @@ import java.util.UUID;
 public record GatheringDetailResponse(
         UUID id,
         UUID roomId,
+        int number,
         String name,
         String status,
         Instant startedAt,

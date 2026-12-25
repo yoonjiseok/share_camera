@@ -4,12 +4,6 @@ export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 }
 
-// "12.20"
-export function formatShortDate(iso: string): string {
-  const date = new Date(iso);
-  return `${date.getMonth() + 1}.${String(date.getDate()).padStart(2, '0')}`;
-}
-
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString('ko-KR', {
     month: 'long',

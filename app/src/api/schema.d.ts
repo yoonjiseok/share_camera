@@ -692,7 +692,7 @@ export interface components {
             valid: boolean;
         };
         StartGatheringRequest: {
-            /** @description Optional. When omitted or blank the server names it by date, e.g. "12월 25일 모임". */
+            /** @description Optional; used as given. When omitted or blank the server names it by its place among the room's gatherings, e.g. "3번째 모임" (the same value as number). */
             name?: string;
         };
         Gathering: {
@@ -700,6 +700,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             roomId: string;
+            /** @description 1-based position among the room's gatherings, ordered by `startedAt` (then `id`). Each room counts on its own. */
+            number: number;
             name: string;
             /** @enum {string} */
             status: "open" | "closed";

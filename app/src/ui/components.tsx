@@ -115,6 +115,8 @@ type ButtonProps = {
   variant?: 'primary' | 'outline' | 'text' | 'danger' | 'light' | 'outlineLight';
   size?: 'lg' | 'md' | 'sm';
   icon?: IconName;
+  // Read out instead of the title, for buttons that repeat in a list.
+  label?: string;
   disabled?: boolean;
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -126,6 +128,7 @@ export function Button({
   variant = 'primary',
   size = 'lg',
   icon,
+  label,
   disabled,
   loading,
   style,
@@ -145,6 +148,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: loading }}
       disabled={inactive}
       // Small buttons are drawn slimmer than a touch target; the slop makes up the difference.

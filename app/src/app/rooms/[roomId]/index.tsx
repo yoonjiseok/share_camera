@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { limitSummary } from '../../../album/limit';
+import { saveAndTell } from '../../../album/savePhotos';
 import { api } from '../../../api';
 import { ApiError, errorMessage } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
 import { useAuth } from '../../../auth/AuthContext';
 import { coveredBy, daysText } from '../../../billing/coverage';
+import { gatheringCaption } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { Alert } from '../../../ui/alert';
 import {
@@ -26,7 +29,7 @@ import {
   Section,
   SectionTitle,
 } from '../../../ui/components';
-import { formatDate, formatDateTime } from '../../../ui/format';
+import { formatDate, formatTime } from '../../../ui/format';
 import { COVER_PHOTO_COUNT, CoverStrip } from '../../../ui/PhotoThumb';
 import { colors, GUTTER, spacing, type } from '../../../ui/theme';
 import { useRefetchOnFocus } from '../../../ui/useRefetchOnFocus';
@@ -90,7 +93,8 @@ export default function RoomScreen() {
   const { name, members, memberCount, openGathering, subscribed } = room.data;
   const past = (gatherings.data?.gatherings ?? [])
     .filter((gathering) => gathering.status === 'closed')
-    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+    // Newest first.
+    .sort((a, b) => b.number - a.number);
   const summary = openDetail.data ? limitSummary(openDetail.data) : null;
   const paywall = `/paywall?roomId=${roomId}` as const;
   const lockDays = daysText(coverage.data?.lockRetentionDays);
@@ -113,8 +117,9 @@ export default function RoomScreen() {
             <View style={{ gap: spacing.xs }}>
               <LiveMark />
               <Text style={type.display}>{openGathering.name}</Text>
+              <Text style={type.caption}>{gatheringCaption(openGathering)}</Text>
               <Text style={type.caption}>
-                {formatDateTime(openGathering.startedAt)} 시작 ·{' '}
+                {formatTime(openGathering.startedAt)} 시작 ·{' '}
                 {summary ? summary.countLabel : `${openGathering.photoCount}장`}
                 {summary?.state === 'near' ? ' · 한도 임박' : ''}
               </Text>
@@ -254,27 +259,57 @@ function GatheringEntry({ gathering, onPress }: { gathering: Gathering; onPress:
     enabled: total > 0,
   });
   const photos = cover.data?.photos ?? [];
+  // Progress text while this gathering's photos are being saved.
+  const [saving, setSaving] = useState<string | null>(null);
+  const label = gatheringCaption(gathering);
 
+  async function saveAll() {
+    await saveAndTell({ gatheringId: gathering.id }, setSaving);
+    setSaving(null);
+  }
+
+  // Each gathering is its own album: its photos, its name, then which gathering of the room
+  // it was and when. The save button sits beside the text, outside the pressable album.
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${gathering.name}, ${formatDate(gathering.startedAt)}, 사진 ${total}장`}
-      onPress={onPress}
-      style={({ pressed }) => ({ gap: spacing.sm, opacity: pressed ? 0.7 : 1 })}>
-      <CoverStrip photos={photos} total={total} />
-      <View style={{ paddingHorizontal: GUTTER, flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm }}>
-        <Text numberOfLines={1} style={[type.bodyMedium, { flexShrink: 1 }]}>
-          {gathering.name}
-        </Text>
-        <Text style={type.caption}>
-          {formatDate(gathering.startedAt)} · {total > 0 ? `${total}장` : '사진 없음'}
-        </Text>
-      </View>
-    </Pressable>
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${gathering.name}, ${label}, 사진 ${total}장`}
+        onPress={onPress}
+        style={({ pressed }) => ({ gap: spacing.sm, opacity: pressed ? 0.7 : 1 })}>
+        <CoverStrip photos={photos} total={total} />
+        <View style={[styles.entryText, total > 0 && { paddingRight: GUTTER + SAVE_WIDTH + spacing.md }]}>
+          <Text numberOfLines={1} style={type.bodyMedium}>
+            {gathering.name}
+          </Text>
+          <Text numberOfLines={1} accessibilityLiveRegion="polite" style={type.caption}>
+            {saving ?? `${label} · ${total > 0 ? `${total}장` : '사진 없음'}`}
+          </Text>
+        </View>
+      </Pressable>
+      {total > 0 && (
+        <Button
+          title="전체 저장"
+          label={`${gathering.name} ${label} 전체 저장`}
+          icon="download"
+          variant="outline"
+          size="sm"
+          loading={saving !== null}
+          style={styles.entrySave}
+          onPress={() => void saveAll()}
+        />
+      )}
+    </View>
   );
 }
+
+// Width kept free beside an entry's text for its save button.
+const SAVE_WIDTH = 118;
 
 const styles = StyleSheet.create({
   hero: { paddingTop: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.xxl },
   note: { paddingVertical: spacing.sm },
+  entryText: { paddingHorizontal: GUTTER, minHeight: 44, justifyContent: 'center' },
+  // Centred on the two text lines under the photo strip.
+  entrySave: { position: 'absolute', right: GUTTER, bottom: 4, width: SAVE_WIDTH },
 });

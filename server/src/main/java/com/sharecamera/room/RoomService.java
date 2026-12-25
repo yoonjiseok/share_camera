@@ -106,8 +106,8 @@ public class RoomService {
                         Db.instant(rs, "joined_at")))
                 .list();
 
-        GatheringResponse openGathering = jdbc.sql("SELECT " + GatheringResponse.COLUMNS
-                        + " FROM gatherings WHERE room_id = :roomId AND status = 'open'")
+        GatheringResponse openGathering = jdbc.sql(
+                        GatheringResponse.SELECT + " WHERE g.room_id = :roomId AND g.status = 'open'")
                 .param("roomId", roomId)
                 .query(GatheringResponse::fromRow)
                 .optional()

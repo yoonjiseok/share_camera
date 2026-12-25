@@ -1260,11 +1260,13 @@ components:
         name:
           type: string
           maxLength: 30
-          description: Optional. When omitted or blank the server names it by date, e.g. "12월 25일 모임".
+          description: >
+            Optional; used as given. When omitted or blank the server names it by its place
+            among the room's gatherings, e.g. "3번째 모임" (the same value as number).
 
     Gathering:
       type: object
-      required: [id, roomId, name, status, startedAt, endedAt, photoCount]
+      required: [id, roomId, number, name, status, startedAt, endedAt, photoCount]
       properties:
         id:
           type: string
@@ -1272,6 +1274,12 @@ components:
         roomId:
           type: string
           format: uuid
+        number:
+          type: integer
+          minimum: 1
+          description: >
+            1-based position among the room's gatherings, ordered by `startedAt` (then `id`).
+            Each room counts on its own.
         name:
           type: string
         status:
