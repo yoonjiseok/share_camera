@@ -14,10 +14,10 @@
 ## 사용자 흐름
 
 1. 방 만들기: 이름을 정하면 초대 QR과 링크가 생긴다.
-2. 초대: 친구가 QR을 찍거나 카카오톡 링크를 누른다. 앱이 있으면 바로 방에 들어오고, 없으면 설치 뒤 그 방으로 이어진다.
+2. 초대: 친구가 QR을 찍거나 카카오톡 링크를 누른다. 앱이 있으면 바로 방에 들어온다. 없으면 안내 페이지에서 스토어로 가고, 설치 뒤 그 방으로 이어진다(안드로이드만 구현됨. 아이폰 방식은 미정).
 3. 모임 시작: 방의 누구든 "모임 시작"을 누르면 방 전원에게 알림이 간다.
 4. 촬영: 앱 카메라로 찍으면 원본이 방에 올라간다. 통신이 끊기면 기다렸다가 이어서 올린다.
-5. 모임 끝: 누군가 "모임 끝내기"를 누르거나 마지막 사진 뒤 3시간이 지나면 끝난다. 끝나면 그 시간대에 기본 카메라로 찍은 사진을 찾아 보여주고, 뺄 것만 빼고 한 번에 올린다.
+5. 모임 끝: 누군가 "모임 끝내기"를 누르거나 마지막 사진 뒤 3시간이 지나면 끝난다. 끝나면 그 시간대에 기본 카메라로 찍은 사진을 찾아 보여주고, 뺄 것만 빼고 한 번에 올린다. 가져오기는 모임이 끝난 뒤 24시간까지 받는다.
 6. 앨범: 사진이 모임별로 모인다. 친구별, 하트순으로 보고 원본으로 저장한다. 내가 올린 사진은 뺄 수 있다.
 7. 한도: 두 번째 모임부터 100장을 넘은 사진은 잠긴다. 방 멤버 중 누구든 구독하면 풀린다.
 
@@ -38,7 +38,7 @@
 | 하트 | 사진마다 한 사람이 한 번 |
 | 내 사진 빼기 | 내가 올린 사진만 뺀다. 모두의 앨범에서 사라지고 서버 파일도 지운다 |
 | 저장 | 한 장, 여러 장, 모임 전체를 원본으로 휴대폰에 저장 |
-| 알림 | 모임 시작, 새 사진(묶어서), 한도 임박, 잠긴 사진 삭제 예정. 종류별로 끌 수 있다 |
+| 알림 | 모임 시작, 새 사진(묶어서), 한도 임박, 사진 삭제 예정(잠긴 사진, 구독 방 해제 뒤 정리). 방마다 종류별로 끌 수 있다 |
 | 구독 | 사람 단위 월 구독 결제, 복원, 해지 안내 |
 | 신고·차단 | 사진 신고, 사용자 차단 |
 
@@ -50,6 +50,11 @@
 - 기본 카메라 사진의 백그라운드 자동 업로드(확인 단계 없는 방식)
 - 얼굴 인식, 댓글, 위젯, 필름 색감
 - 다른 사람이 올린 사진을 지우는 기능
+
+"웹에서 보기"에 해당하지 않는 것 두 가지가 있다. 둘 다 사진을 보여주는 웹 서비스로 키우지 않는다.
+
+- 초대 안내 페이지(`GET /i/{code}`): 앱이 없는 사람에게 방 이름과 스토어 버튼만 보여준다.
+- 브라우저 미리보기: 개발 중 화면 확인용이다. 출시하지 않는다("개발과 확인" 참고).
 
 ## 요금제 규칙
 
@@ -78,17 +83,18 @@
 | 영역 | 선택 |
 | --- | --- |
 | 저장소 | 한 저장소. `app/`(앱)과 `server/`(서버) |
-| 앱 | React Native, TypeScript. 한 코드로 두 기기. Expo 개발 빌드 방식(Expo Go는 쓰지 않는다) |
+| 앱 | React Native, TypeScript. 한 코드로 두 기기. Expo SDK 58 개발 빌드 방식(Expo Go는 쓰지 않는다), Expo Router, TanStack Query |
 | 임시 이름 | `sharecamera`, 패키지 ID `com.sharecamera.app`. 스토어 등록 전에 확정 이름으로 바꾼다 |
 | 카메라 | react-native-vision-camera. 화질이 모자라면 카메라 화면만 기기별 코드로 바꾼다 |
-| 서버 | Java 21, Spring Boot, Gradle(Kotlin DSL) |
+| 서버 | Java 21, Spring Boot 3.5, Gradle(Kotlin DSL). SQL은 `JdbcClient`로 직접 쓴다. JPA와 Spring Security는 쓰지 않는다 |
 | DB | PostgreSQL. 스키마 변경은 Flyway |
-| 서버 위치 | Amazon Lightsail 서울 리전. 베타는 서버와 DB를 한 기기에, 출시부터 관리형 DB로 분리 |
+| 서버 위치 | Amazon Lightsail 서울 리전. 베타는 서버와 DB를 한 기기에(`server/Dockerfile`, `server/deploy/compose.yaml`), 출시부터 관리형 DB로 분리 |
 | 사진 저장 | Cloudflare R2. S3 호환 API와 임시 주소(presigned URL)를 쓴다 |
-| 알림 | Firebase Cloud Messaging |
-| 구독 | 스토어 인앱 구독 + RevenueCat. 웹훅으로 서버에 알린다. RevenueCat 사용자 ID는 우리 사용자 ID |
+| 알림 | Firebase Cloud Messaging. 앱은 `@react-native-firebase/messaging`, 서버는 Firebase Admin SDK |
+| 구독 | 스토어 인앱 구독 + RevenueCat(`react-native-purchases`). 웹훅으로 서버에 알리고, 놓친 알림은 RevenueCat API로 다시 맞춘다. RevenueCat 사용자 ID는 우리 사용자 ID |
 | 로그인 | 카카오(@react-native-seoul/kakao-login, 막히면 웹 방식), Apple |
-| 초대 링크 | 앱으로 바로 열리는 https 링크 하나를 QR과 카카오톡에 같이 쓴다 |
+| 초대 링크 | 앱으로 바로 열리는 https 링크 하나를 QR과 카카오톡에 같이 쓴다. 안내 페이지와 앱 연결 파일(`/.well-known/…`)은 서버가 내준다 |
+| API 명세 | `server/openapi.yaml`. 앱 타입은 `npm run gen:api`로 여기서 만든다 |
 
 ## 아키텍처
 
@@ -111,6 +117,7 @@
 5. 서버가 방 멤버에게 알림을 보낸다.
 6. 친구의 앱은 서버에서 임시 보기 주소를 받아 축소본을 저장소에서 직접 내려받는다. 원본은 저장할 때만 받는다.
 
+- 앱 카메라 사진은 모임이 열려 있을 때 받는다. 모임이 끝난 뒤에도 가져오기 기간 안이고 촬영 시각이 모임 시간대면 받는다(통신이 끊겨 늦게 올라온 사진).
 - 축소본은 기기에서 만든다. 서버에서 이미지 변환을 하지 않는다.
 - 화면 반영은 알림을 받거나 앨범을 열 때 새로 불러온다. 모임 중에는 앨범이 열려 있는 동안 주기적으로 다시 불러온다. 웹소켓은 쓰지 않는다.
 
@@ -121,22 +128,24 @@
 - 모든 `id`는 uuid. 서버가 시간순으로 정렬되는 값을 만든다.
 - 시각은 `timestamptz`, UTC 기준.
 - 상태값은 `text` + CHECK 제약.
-- 행은 바로 지우지 않고 지운 시각을 남긴다. 파일은 `storage_deletions` 대기열을 거쳐 지운다.
+- 행은 바로 지우지 않고 지운 시각을 남긴다. 파일은 `storage_deletions` 대기열을 거쳐 지운다. 예외: 탈퇴한 사람의 로그인 식별값과 기기 정보, 7일 넘은 pending 사진 행은 행 자체를 지운다.
 - 위치 정보는 어떤 테이블에도 두지 않는다.
 - 이메일, 전화번호, 실명은 받지 않는다.
 
-### 테이블 14개
+### 테이블 16개
 
 | 테이블 | 담는 것 | 핵심 컬럼과 제약 |
 | --- | --- | --- |
 | `users` | 사용자 | nickname, profile_color, status(active/deleted), age_confirmed_at, deleted_at |
-| `auth_identities` | 로그인 식별값 | user_id, provider(kakao/apple), provider_user_id. (provider, provider_user_id) 유일 |
+| `auth_identities` | 로그인 식별값 | user_id, provider(kakao/apple), provider_user_id, apple_refresh_token_enc(탈퇴 때 Apple 토큰 폐기용, 암호화 저장). (provider, provider_user_id) 유일 |
+| `refresh_tokens` | 로그인 유지 토큰 | user_id, token_hash 유일(원문은 저장하지 않는다), expires_at, revoked_at |
+| `provider_unlinks` | 탈퇴 때 실패한 카카오·Apple 연결 해제 재시도 | user_id, provider, payload, attempts, next_attempt_at, done_at, gave_up_at |
 | `devices` | 알림 받을 기기 | user_id, platform(ios/android), push_token 유일 |
-| `rooms` | 방 | name, created_by, max_members, coverage_ended_at(구독 방이 아니게 된 시각), deleted_at |
+| `rooms` | 방 | name, created_by, max_members, coverage_ended_at(구독 방이 아니게 된 시각), coverage_notice_sent_at(삭제 예정 알림을 보낸 시각), deleted_at |
 | `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring |
 | `invites` | 초대 코드 | room_id, code 유일, expires_at, revoked_at |
 | `gatherings` | 모임 | room_id, name, status(open/closed), limit_exempt, started_at, last_photo_at, ended_at, photo_count. 방마다 open은 하나 |
-| `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/import), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at. (gathering_id, uploader_id, content_hash) 유일 |
+| `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/import), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at. 빼지 않은 행에 (gathering_id, uploader_id, content_hash) 유일 |
 | `hearts` | 하트 | PK (photo_id, user_id) |
 | `storage_deletions` | 지울 파일 대기열 | object_key, reason, due_at, done_at |
 | `subscriptions` | 사람 구독 | user_id, store(app_store/play_store), product_id, store_ref, status(active/expired), current_period_end. 유효한 행에 user_id 유일 |
@@ -150,17 +159,18 @@
 
 | 상황 | 처리 |
 | --- | --- |
-| 업로드 시작 | 같은 모임에 같은 사람이 올린 같은 `content_hash`가 있으면 그 행을 돌려준다. 없으면 pending 행을 만든다 |
+| 업로드 시작 | 같은 모임에 같은 사람이 올린 같은 `content_hash`가 있으면 그 행을 돌려준다(뺀 사진은 제외, 다시 올릴 수 있다). 없으면 pending 행을 만든다 |
 | 업로드 완료 | 모임 행을 잠그고(SELECT … FOR UPDATE) 빼지 않은 사진 수를 센다. 구독 방(유효한 구독자 멤버가 있는 방)이 아니고 `limit_exempt`가 아니며 이미 100장이면 잠그고 `lock_expires_at`을 30일 뒤로 잡는다 |
-| 사진 빼기 | status를 removed로 바꾸고 파일 경로 3개를 `storage_deletions`에 넣는다. 같은 모임에서 가장 먼저 잠긴 사진 한 장을 푼다 |
+| 사진 빼기 | status를 removed로 바꾸고 파일 경로 3개를 `storage_deletions`에 넣는다. 그 결과 보이는 사진이 100장보다 적어지면 같은 모임에서 가장 먼저 잠긴 사진 한 장을 푼다(잠긴 사진을 뺀 경우에는 풀지 않는다) |
 | 구독 시작 | 그 사람이 멤버인 모든 방의 잠긴 사진을 푼다 |
 | 구독자가 방에 들어옴 | 그 방의 잠긴 사진을 모두 푼다 |
 | 구독 종료 | 결제 기간이 끝나면 expired. 그 사람의 방 중 다른 구독자가 없는 방은 `coverage_ended_at`을 남기고 무료 규칙 적용 |
 | 구독자가 방을 나감 | 다른 구독자가 없으면 그 방에 `coverage_ended_at`을 남긴다 |
 | 방 나가기 | `left_at`을 남긴다. 올린 사진은 그대로 둔다 |
-| 탈퇴 | 올린 사진을 모두 빼고, 로그인 식별값과 기기 정보를 지우고, 닉네임을 비운다 |
-| 차단 | 차단한 사람의 화면에서 상대의 사진을 숨긴다 |
-| 결제 알림 | `subscription_events`에 먼저 쌓고, 같은 `provider_event_id`는 두 번 처리하지 않는다 |
+| 탈퇴 | 올린 사진을 모두 빼고, 방에서 나가고, 로그인 식별값과 기기 정보와 로그인 유지 토큰을 지우고, 닉네임을 비운다. 카카오 연결을 끊고 Apple 토큰을 폐기한다. 실패하면 `provider_unlinks`에 남겨 1시간마다 다시 시도하고, 7일 뒤 포기하면서 운영자에게 알린다. 스토어 구독은 사용자가 스토어에서 직접 해지한다 |
+| 차단 | 차단한 사람의 앨범 목록과 새 사진 알림 장수에서 상대의 사진을 뺀다 |
+| 결제 알림 | `subscription_events`에 먼저 쌓고, 같은 `provider_event_id`는 두 번 처리하지 않는다. 한 사람에게 스토어 구독이 둘이면 나중에 알려진 것을 쓴다 |
+| 신고 | 저장한 뒤 같은 요청 안에서 운영자 웹훅을 부른다 |
 
 모임 행을 잠그는 이유: 99장일 때 두 사람이 동시에 올리면 둘 다 100번째로 판정될 수 있다.
 
@@ -175,9 +185,12 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 | 매일 | `lock_expires_at`이 지난 잠긴 사진을 뺀다 |
 | 매일 | 무료 방에서 끝난 지 30일이 지난 모임의 사진을 뺀다. `coverage_ended_at`에서 30일이 안 지난 방은 건너뛴다 |
 | 매일 | 삭제가 3일 남은 잠긴 사진을 알린다. 구독 방이 아니게 된 방의 사진 삭제도 3일 전에 알린다 |
-| 1시간 | 결제 기간이 지난 구독을 expired로 바꾼다 |
+| 1시간 | 결제 기간이 1시간 넘게 지난 구독을 expired로 바꾼다(늦게 오는 갱신 알림을 기다린다) |
+| 1시간 | 결제 기간이 끝났거나 끝나가는 구독을 RevenueCat과 다시 맞춘다 |
+| 1시간 | 실패한 카카오·Apple 연결 해제를 다시 시도한다 |
+| 15초 | 모아 둔 새 사진 알림 중 보낼 때가 된 것을 보낸다 |
 | 매일 | 7일 넘게 pending인 행을 지운다 |
-| 매일 | 베타 기간에는 DB 전체를 내보내 저장소에 둔다 |
+| 매일 | 베타 기간에는 DB 전체를 내보내 저장소에 둔다. 최근 14개만 남긴다 |
 
 ## 카메라와 사진 가져오기
 
@@ -196,7 +209,7 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
   - 아이폰 가져오기: 올리기 전에 기기에서 지운다. 화질 손실 없이 지워야 한다.
 - 사진은 방 멤버만 본다. 파일 주소는 잠깐만 유효한 임시 주소로 내준다. 저장소를 공개로 열지 않는다.
 - 올린 사람이 빼면 원본과 축소본을 모두 지운다.
-- 받는 정보는 닉네임, 로그인 식별값, 알림용 기기 값뿐이다. 주소록에 접근하지 않는다.
+- 받는 정보는 닉네임, 로그인 식별값, 알림용 기기 값, Apple 토큰 폐기용 값(암호화 저장)뿐이다. 주소록에 접근하지 않는다.
 - 만 14세 이상만 가입한다.
 - 얼굴 인식을 넣지 않는다.
 - 신고가 오면 운영자에게 바로 알린다. 24시간 안에 확인하는 것이 목표다.
@@ -204,6 +217,8 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 사진 저장소가 해외일 수 있어 처리방침에 국외 이전 내용을 공개한다.
 - 비밀번호, API 키, 토큰, DB 접속 문자열은 코드와 저장소에 넣지 않는다. 환경 변수나 비밀 저장소에서 읽는다. 예시에는 `<API_KEY>` 같은 자리표시만 쓴다.
 - 로그에 로그인 식별값, 알림 토큰, 임시 주소를 남기지 않는다.
+- DB 내보내기 파일에는 로그인 식별값이 들어 있다. 사진과 같은 비공개 저장소에만 둔다.
+- 서버의 `local` 프로필은 아무 이름으로나 로그인하게 해 준다. 배포 서버에서 켜지 않는다.
 
 ## 작업 원칙
 
@@ -231,28 +246,67 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 | 구독 방 해제 뒤 유예 | 30일 |
 | 삭제 예정 알림 | 3일 전 |
 | pending 행 정리 | 7일 |
+| 사진 가져오기 기간 | 모임이 끝난 뒤 24시간 |
+| 한도 임박 알림 | 80장 |
+| 새 사진 알림 묶음 | 마지막 사진 뒤 1분, 길어도 5분 |
+| 구독 만료 판정 여유 | 결제 기간 뒤 1시간 |
+| 로그인 유지 | 접근 토큰 30분, 갱신 토큰 30일 |
+| 임시 주소 유효 시간 | 올리기 1시간, 보기 15분, 원본 5분 |
+| 연결 해제 재시도 | 1시간마다, 7일 뒤 포기 |
+| DB 내보내기 보관 | 최근 14개 |
 
 ## 아직 정하지 않은 것
 
 코드에서 이 부분을 만나면 임의로 정하지 말고 물어본다.
 
-- 앱 이름
+- 앱 이름과 패키지 ID. 스토어에 등록하면 패키지 ID는 못 바꾼다
 - 연 구독을 둘지
+- 구독 가격. 사람 단위로 바꾼 뒤에도 3,900원을 유지할지
+- 환불되면 바로 구독을 끊을지. 지금은 결제 기간이 끝날 때까지 유지한다
+- 아이폰에서 설치 뒤 그 방으로 이어가는 방식. 안드로이드는 스토어 설치 참조값으로 구현했다
+- 방장 권한을 둘지. 지금은 멤버 누구나 방 이름 바꾸기, 초대 링크 새로 만들기, 모임 끝내기를 할 수 있다
+- Spring Boot 3.5를 유지할지 4.x로 올릴지
+- 글꼴. Noto Sans KR 세 굵기가 앱 용량을 15~17MB 늘린다
 - 아이폰 원본 형식(HEIC)에서 화질 손실 없이 위치 기록이 지워지는지. 사전 확인 주간에 시험한다
 - VisionCamera로 찍은 사진이 기본 카메라와 같은 화질인지. 두 기기에서 비교한다
-- 처리방침, 이용약관, 국외 이전 고지 문구
+- 처리방침, 이용약관, 국외 이전 고지 문구. 앱에는 링크 자리만 있고(`EXPO_PUBLIC_PRIVACY_URL`, `EXPO_PUBLIC_TERMS_URL`) 동의 단계는 없다
 
 ## 일정
 
 혼자 개발하는 기준 약 14주.
 
-1. 사전 확인(1주): 친구 모임 반응 확인, 카메라 화질 비교, 아이폰 위치 기록 삭제 시험
-2. 뼈대(2주): 로그인, 방, 초대 링크와 QR, 모임 시작과 끝
-3. 사진(3주): 카메라, 업로드 대기열, 앨범, 축소본
-4. 다듬기(2주): 빼기, 하트, 친구별 보기, 저장, 알림, 신고와 차단
-5. 결제(2주): 한도, 잠금, 구독
-6. 베타(3주): 지인 모임 5곳. 3곳 이상이 두 번째 모임에서도 쓰면 성공
-7. 출시(1주): 스토어 심사
+1. 사전 확인(1주): 친구 모임 반응 확인, 카메라 화질 비교, 아이폰 위치 기록 삭제 시험 — 아직 안 함
+2. 뼈대(2주): 로그인, 방, 초대 링크와 QR, 모임 시작과 끝 — 코드 작성됨
+3. 사진(3주): 카메라, 업로드 대기열, 앨범, 축소본 — 코드 작성됨
+4. 다듬기(2주): 빼기, 하트, 친구별 보기, 저장, 알림, 신고와 차단 — 코드 작성됨
+5. 결제(2주): 한도, 잠금, 구독 — 코드 작성됨
+6. 베타(3주): 지인 모임 5곳. 3곳 이상이 두 번째 모임에서도 쓰면 성공 — 아직 안 함
+7. 출시(1주): 스토어 심사 — 아직 안 함
+
+## 현재 상태
+
+2026-12-25 기준. 첫 출시 범위의 코드는 `app/`과 `server/`에 모두 있다. "코드 작성됨"은 자동 테스트와 브라우저 미리보기까지 확인했다는 뜻이고, 아래는 한 번도 확인되지 않았다. 확인되기 전에는 된다고 가정하지 않는다.
+
+- 네이티브 빌드와 기기 동작 전부: 카메라 화질, 앱을 닫은 뒤 업로드, 사진첩 저장, 결제, 푸시, 초대 링크로 앱 열기, 설치 뒤 이어가기
+- 외부 서비스 실제 호출: 카카오, Apple, Firebase, Cloudflare R2, RevenueCat. 테스트는 대역과 S3 호환 저장소(MinIO)로 돌린다
+- 아이폰 HEIC 위치 삭제: 다시 인코딩하지 않고 위치 정보만 지우는 코드가 있고(`app/src/importing/stripLocation.ts`), 지우지 못하면 올리지 않는다. 실제 아이폰 사진으로는 시험하지 못했다
+- 실제 배포와 DB 내보내기 실행
+
+아직 없는 것: 아이폰의 설치 뒤 이어가기, 약관 동의 단계, 출시용 관리형 DB 구성, 다음 결제일 표시(서버가 갱신 여부를 주지 않는다).
+
+## 개발과 확인
+
+이 기기에는 Java, Xcode, Android SDK가 없다. 서버는 Docker 안에서 빌드하고, 화면은 브라우저 미리보기로 본다. 자세한 명령은 `server/README.md`와 `app/README.md`에 있다.
+
+- 서버 테스트(`server/`에서, 실제 PostgreSQL과 MinIO를 띄워 돌린다):
+  `docker run --rm -v "$PWD":/work -w /work -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal gradle:8.14.3-jdk21 gradle test --console=plain`
+- 앱 검사(`app/`에서): `npx tsc --noEmit`, `npx expo lint`, `npx jest`
+- 서버 API를 바꾼 뒤: `server/openapi.yaml`을 고치고 `app/`에서 `npm run gen:api`, 그다음 타입 검사
+- 브라우저 미리보기: `server/README.md`의 "Local preview"대로 DB, 저장소, 서버(`local` 프로필)를 띄우고 `app/`에서 `npx expo start --web --port 8081`
+  - 로그인은 "카카오로 시작하기"를 누르고 아무 이름이나 넣는다. 탭마다 다른 사용자로 로그인할 수 있다
+  - 브라우저에서 안 되는 기능은 `*.web.ts(x)` 대체 파일이 맡는다(카메라는 웹캠이나 파일 선택, 결제는 `POST /v1/dev/me/subscription`, 푸시는 없음). 기기용 코드는 원래 파일이다
+  - Expo 웹 서버가 `app/tsconfig.json`을 다시 쓰면 `git checkout app/tsconfig.json`으로 되돌린다
+- 새 화면은 브라우저 미리보기에서도 동작해야 한다.
 
 ## 참고 문서
 
@@ -260,3 +314,5 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 화면 시안: https://claude.ai/artifact/Xd5SRbBBL6YDiUPLqvd43p
 
 이 링크는 로그인한 본인만 열 수 있다. 개발에 필요한 내용은 이 파일에 옮겨 두었다.
+
+화면 시안과 다르게 만든 곳: 구독 안내의 "동영상도 원본으로", "베스트 컷 자동 모음"은 만들지 않는 기능이라 뺐고, 구독 문구는 사람 단위로 바꿨다. 시안은 방 단위 구독 기준으로 그려져 있다.
