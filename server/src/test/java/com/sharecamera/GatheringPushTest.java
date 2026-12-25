@@ -74,7 +74,7 @@ class GatheringPushTest extends IntegrationTest {
 
         await().atMost(WAIT).untilAsserted(() -> assertThat(summaries(friendToken)).hasSize(1));
         PushMessage message = summaries(friendToken).get(0);
-        assertThat(message.title()).isEqualTo("성수 브런치");
+        assertThat(message.title()).isEqualTo("우리 방 · 성수 브런치");
         // The removed photo is not counted; nobody gave a heart.
         assertThat(message.body()).isEqualTo("사진 3장이 모였어요. 앨범에서 확인해 보세요.");
         assertThat(message.data())
@@ -205,7 +205,7 @@ class GatheringPushTest extends IntegrationTest {
         clock.set(TestClock.todayAt(9, 0));
         autoCloseJob.run();
         await().atMost(WAIT).untilAsserted(() -> assertThat(summaries(friendToken)).hasSize(2));
-        assertThat(summaries(friendToken)).extracting(PushMessage::title).containsExactlyInAnyOrder("새벽에 닫힌 모임", "밤에 끝낸 모임");
+        assertThat(summaries(friendToken)).extracting(PushMessage::title).containsExactlyInAnyOrder("우리 방 · 새벽에 닫힌 모임", "우리 방 · 밤에 끝낸 모임");
         assertThat(summarySent(autoClosed)).isTrue();
         assertThat(summarySent(byHand)).isTrue();
         clock.set(TestClock.todayAt(9, 5));

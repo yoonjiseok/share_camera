@@ -163,7 +163,7 @@ public class PushNotifier {
     public void gatheringSummary(UUID gatheringId) {
         inBackground(() -> {
             Optional<EndedGathering> gathering = jdbc.sql("""
-                            SELECT g.room_id, g.name FROM gatherings g JOIN rooms r ON r.id = g.room_id
+                            SELECT g.room_id, r.name || ' · ' || g.name AS name FROM gatherings g JOIN rooms r ON r.id = g.room_id
                              WHERE g.id = :id AND r.deleted_at IS NULL
                             """)
                     .param("id", gatheringId)
