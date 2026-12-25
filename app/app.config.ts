@@ -13,6 +13,9 @@ const kakaoNativeAppKey = process.env.EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY ?? '<KAKA
 const revenueCatIosKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY ?? '<REVENUECAT_IOS_KEY>';
 const revenueCatAndroidKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ?? '<REVENUECAT_ANDROID_KEY>';
 const supportContact = process.env.EXPO_PUBLIC_SUPPORT_CONTACT ?? '<SUPPORT_CONTACT>';
+// Links to the privacy policy and terms. The documents live outside the app; unset: no link is shown.
+const privacyUrl = process.env.EXPO_PUBLIC_PRIVACY_URL;
+const termsUrl = process.env.EXPO_PUBLIC_TERMS_URL;
 
 // Firebase (push notifications). The two config files come from the Firebase console and are
 // not in the repo. Until both exist the Firebase plugins are left out, so `expo config` and
@@ -119,5 +122,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     revenueCatIosKey,
     revenueCatAndroidKey,
     supportContact,
+    privacyUrl,
+    termsUrl,
   },
 });

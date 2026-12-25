@@ -9,7 +9,7 @@ import com.sharecamera.push.NewPhotoBatcher;
 import com.sharecamera.push.PushNotifier;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
-import com.sharecamera.subscription.SubscriptionService;
+import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
@@ -107,7 +107,8 @@ public class PhotoService {
         }
     }
 
-    private record GatheringRow(UUID id, UUID roomId, String status, boolean limitExempt, Instant endedAt) {}
+    private record GatheringRow(
+            UUID id, UUID roomId, String status, boolean limitExempt, Instant startedAt, Instant endedAt) {}
 
     /** What upload completion decided, for the notifications sent after the commit. */
     private record Completion(boolean changed, boolean locked, boolean limitApplies, int photoCount) {}
@@ -130,7 +131,7 @@ public class PhotoService {
     private final TransactionTemplate tx;
     private final RoomService roomService;
     private final UserService userService;
-    private final SubscriptionService subscriptionService;
+    private final RoomCoverage coverage;
     private final PhotoStorage storage;
     private final PhotoRemover remover;
     private final NewPhotoBatcher newPhotoBatcher;
@@ -144,7 +145,7 @@ public class PhotoService {
             TransactionTemplate tx,
             RoomService roomService,
             UserService userService,
-            SubscriptionService subscriptionService,
+            RoomCoverage coverage,
             PhotoStorage storage,
             PhotoRemover remover,
             NewPhotoBatcher newPhotoBatcher,
@@ -154,7 +155,7 @@ public class PhotoService {
         this.tx = tx;
         this.roomService = roomService;
         this.userService = userService;
-        this.subscriptionService = subscriptionService;
+        this.coverage = coverage;
         this.storage = storage;
         this.remover = remover;
         this.newPhotoBatcher = newPhotoBatcher;
@@ -181,7 +182,7 @@ public class PhotoService {
         }
 
         Instant now = Db.now();
-        requireAcceptingUploads(gathering, request.source(), now);
+        requireAcceptingUploads(gathering, request, now);
 
         UUID photoId = UuidV7.generate();
         String prefix = "photos/" + gathering.roomId() + "/" + gatheringId + "/" + photoId + "/";
@@ -256,7 +257,7 @@ public class PhotoService {
     private Completion finish(PhotoRow photo, Instant now) {
         // Without this lock two uploads finishing together at 99 photos could both be judged the 100th.
         GatheringRow gathering = jdbc.sql("""
-                        SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings
+                        SELECT id, room_id, status, limit_exempt, started_at, ended_at FROM gatherings
                          WHERE id = :id FOR UPDATE
                         """)
                 .param("id", photo.gatheringId())
@@ -280,7 +281,7 @@ public class PhotoService {
                 .param("gatheringId", gathering.id())
                 .query(Integer.class)
                 .single();
-        boolean limitApplies = !gathering.limitExempt() && !subscriptionService.isRoomSubscribed(gathering.roomId());
+        boolean limitApplies = !gathering.limitExempt() && !coverage.isSubscribed(gathering.roomId());
         boolean locked = limitApplies && count >= limits.freePhotosPerGathering();
 
         jdbc.sql("""
@@ -431,16 +432,22 @@ public class PhotoService {
         return photo;
     }
 
-    private void requireAcceptingUploads(GatheringRow gathering, String source, Instant now) {
+    private void requireAcceptingUploads(GatheringRow gathering, StartUploadRequest request, Instant now) {
         if (gathering.status().equals("open")) {
             return;
         }
-        // The camera only uploads into an open gathering. "모임 사진 가져오기" happens after the
-        // gathering ended, so imports are accepted for a configured time after it closed.
-        boolean importWindowOpen = source.equals("import")
-                && gathering.endedAt() != null
+        // "모임 사진 가져오기" happens after the gathering ended, so uploads are accepted for a
+        // configured time after it closed: imports always, and camera photos that were taken
+        // during the gathering but were still waiting in the upload queue (no connection)
+        // when it ended. The taken-at time comes from the app; limit and lock are still
+        // decided by the server when the upload completes.
+        boolean windowOpen = gathering.endedAt() != null
                 && now.isBefore(gathering.endedAt().plus(gatheringConfig.importWindow()));
-        if (!importWindowOpen) {
+        boolean takenDuringGathering = gathering.endedAt() != null
+                && !request.takenAt().isBefore(gathering.startedAt())
+                && !request.takenAt().isAfter(gathering.endedAt());
+        boolean accepted = windowOpen && (request.source().equals("import") || takenDuringGathering);
+        if (!accepted) {
             throw new ApiException(ErrorCode.GATHERING_CLOSED, "끝난 모임에는 사진을 올릴 수 없어요.");
         }
     }
@@ -519,7 +526,7 @@ public class PhotoService {
     }
 
     private GatheringRow findGathering(UUID gatheringId) {
-        return jdbc.sql("SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings WHERE id = :id")
+        return jdbc.sql("SELECT id, room_id, status, limit_exempt, started_at, ended_at FROM gatherings WHERE id = :id")
                 .param("id", gatheringId)
                 .query(PhotoService::mapGathering)
                 .optional()
@@ -532,6 +539,7 @@ public class PhotoService {
                 Db.uuid(rs, "room_id"),
                 rs.getString("status"),
                 rs.getBoolean("limit_exempt"),
+                Db.instant(rs, "started_at"),
                 Db.instant(rs, "ended_at"));
     }
 

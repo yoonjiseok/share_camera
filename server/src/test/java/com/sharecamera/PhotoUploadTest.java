@@ -3,6 +3,8 @@ package com.sharecamera;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -210,6 +212,61 @@ class PhotoUploadTest extends IntegrationTest {
     }
 
     @Test
+    void aCameraPhotoTakenDuringTheGatheringIsAcceptedAfterItEndedWhileTheImportWindowIsOpen() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String gatheringId = startGathering(owner, roomId);
+        // The gathering ran from 3 hours ago to 1 hour ago.
+        jdbc.sql("UPDATE gatherings SET started_at = now() - interval '3 hours' WHERE id = :id")
+                .param("id", UUID.fromString(gatheringId))
+                .update();
+        endGathering(owner, gatheringId);
+        setEndedAgo(gatheringId, "1 hour");
+        Instant now = Instant.now();
+
+        // Waiting in the upload queue without a connection when the gathering ended.
+        Response late = startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(2)));
+        assertThat(late.status()).isEqualTo(200);
+        assertThat(late.body().get("photo").get("source").asText()).isEqualTo("camera");
+        putFiles(late.body().get("uploads"));
+        Response completed =
+                post("/v1/photos/" + late.body().get("photo").get("id").asText() + "/complete", owner.accessToken(), null);
+        assertThat(completed.status()).isEqualTo(200);
+        assertThat(completed.body().get("status").asText()).isEqualTo("ready");
+
+        // Taken before the gathering started or after it ended: not a photo of this gathering.
+        assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(4))), 409, "GATHERING_CLOSED");
+        assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofMinutes(30))), 409, "GATHERING_CLOSED");
+
+        // Once the import window (24 hours) is over, late camera photos are refused as well.
+        jdbc.sql("UPDATE gatherings SET started_at = now() - interval '30 hours' WHERE id = :id")
+                .param("id", UUID.fromString(gatheringId))
+                .update();
+        setEndedAgo(gatheringId, "25 hours");
+        assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(26))), 409, "GATHERING_CLOSED");
+    }
+
+    @Test
+    void aLateCameraPhotoIsStillJudgedAgainstTheLimitByTheServer() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String gatheringId = startLimitedGathering(owner, roomId);
+        seedReadyPhotos(gatheringId, owner, 100);
+        jdbc.sql("UPDATE gatherings SET started_at = now() - interval '1 hour' WHERE id = :id")
+                .param("id", UUID.fromString(gatheringId))
+                .update();
+        endGathering(owner, gatheringId);
+
+        Response late = startCameraUpload(owner, gatheringId, Instant.now().minus(Duration.ofMinutes(30)));
+        assertThat(late.status()).isEqualTo(200);
+        putFiles(late.body().get("uploads"));
+        Response completed =
+                post("/v1/photos/" + late.body().get("photo").get("id").asText() + "/complete", owner.accessToken(), null);
+
+        assertThat(completed.body().get("locked").asBoolean()).isTrue();
+    }
+
+    @Test
     void uploadRequestIsValidated() throws Exception {
         Session owner = newUser("방장");
         String gatheringId = startGathering(owner, createRoom(owner, "우리 방"));
@@ -285,6 +342,12 @@ class PhotoUploadTest extends IntegrationTest {
         List<JsonNode> photos = new java.util.ArrayList<>();
         response.body().get("photos").forEach(photos::add);
         return photos;
+    }
+
+    private Response startCameraUpload(Session uploader, String gatheringId, Instant takenAt) throws Exception {
+        Map<String, Object> request = new HashMap<>(uploadRequest(newHash(), "camera"));
+        request.put("takenAt", takenAt.toString());
+        return post("/v1/gatherings/" + gatheringId + "/photos", uploader.accessToken(), request);
     }
 
     private String hashOf(String photoId) {

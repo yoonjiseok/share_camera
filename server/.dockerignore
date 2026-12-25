@@ -1,0 +1,11 @@
+.gradle/
+build/
+out/
+bin/
+deploy/
+.idea/
+.vscode/
+*.iml
+*.log
+README.md
+openapi.yaml

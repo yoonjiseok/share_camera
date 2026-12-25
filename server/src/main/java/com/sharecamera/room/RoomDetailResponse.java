@@ -20,8 +20,13 @@ public record RoomDetailResponse(
 
     public record Member(UUID userId, String nickname, String profileColor, Instant joinedAt) {}
 
-    /** The caller's per-room notification switches. */
-    public record Notifications(boolean gathering, boolean newPhoto) {}
+    /**
+     * The caller's per-room notification switches, one per notification kind.
+     *
+     * @param lockedExpiring the "삭제 예정" kind: locked photos about to be deleted, and the
+     *     notice before a lapsed subscription's grace period ends
+     */
+    public record Notifications(boolean gathering, boolean newPhoto, boolean limit, boolean lockedExpiring) {}
 
     public static RoomDetailResponse of(
             RoomResponse room, List<Member> members, GatheringResponse openGathering, Notifications notifications) {

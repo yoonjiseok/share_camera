@@ -5,6 +5,7 @@ import type { components } from './schema';
 type Schemas = components['schemas'];
 
 export type AuthProvider = Schemas['LoginRequest']['provider'];
+export type LoginRequest = Schemas['LoginRequest'];
 export type User = Schemas['User'];
 export type Room = Schemas['Room'];
 export type Member = Schemas['Member'];
@@ -27,5 +28,6 @@ export type UploadStart = Schemas['UploadStart'];
 export type OriginalUrl = Schemas['OriginalUrl'];
 export type HeartState = Schemas['HeartState'];
 export type BlockedUser = Schemas['BlockedUser'];
-export type Subscription = Schemas['Subscription'];
+export type MySubscription = Schemas['MySubscription'];
+export type RoomCoverage = Schemas['RoomCoverage'];
 export type ApiErrorCode = Schemas['Error']['code'];

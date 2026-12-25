@@ -5,12 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sharecamera.auth.AuthProvider;
+import com.sharecamera.auth.ProviderAccountClient;
 import com.sharecamera.auth.SocialTokenVerifier;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.push.PushMessage;
 import com.sharecamera.push.PushSender;
 import com.sharecamera.report.OperatorNotifier;
+import com.sharecamera.subscription.RevenueCatClient;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,8 +58,8 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 /**
  * Full application against a real PostgreSQL and a real S3-compatible storage (MinIO), both
  * in Testcontainers, so partial unique indexes, CHECK constraints, row locks and presigned
- * URLs behave as in production. Stubbed: the login provider's token check, the push
- * provider and the operator webhook.
+ * URLs behave as in production. Stubbed: the login provider's token check and account
+ * calls (unlink, revoke), the push provider, the operator webhook and RevenueCat's REST API.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -121,6 +124,12 @@ public abstract class IntegrationTest {
         registry.add("app.storage.access-key-id", () -> "test-dummy-user");
         registry.add("app.storage.secret-access-key", () -> "test-dummy-password");
         registry.add("app.subscription.revenuecat-webhook-auth", () -> WEBHOOK_AUTH);
+        // base64 of 32 dummy bytes ("a" x 32); only encrypts stub tokens in tests.
+        registry.add("app.auth.apple.token-encryption-key", () -> "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=");
+        registry.add("app.links.app-store-url", () -> "https://apps.example.test/app/id0000000000");
+        registry.add("app.links.play-store-url", () -> "https://play.example.test/store/apps/details?id=com.sharecamera.app");
+        registry.add("app.links.ios-team-id", () -> "TESTTEAM01");
+        registry.add("app.links.android-cert-fingerprints", () -> "AA:BB:CC:DD, 11:22:33:44");
     }
 
     /** Accepts tokens of the form "valid:{providerUserId}" and rejects everything else. */
@@ -172,12 +181,96 @@ public abstract class IntegrationTest {
         public final List<ReportNotice> notices = new CopyOnWriteArrayList<>();
         public volatile boolean fail;
 
+        public final List<UnlinkNotice> unlinkNotices = new CopyOnWriteArrayList<>();
+
         @Override
         public void reportReceived(ReportNotice notice) {
             if (fail) {
                 throw new IllegalStateException("operator webhook down (test)");
             }
             notices.add(notice);
+        }
+
+        @Override
+        public void unlinkGaveUp(UnlinkNotice notice) {
+            unlinkNotices.add(notice);
+        }
+    }
+
+    /**
+     * Stands in for Kakao's unlink API and Apple's token / revoke endpoints. An Apple
+     * authorization code "code:{sub}" is exchanged for a fresh dummy refresh token of that account.
+     */
+    public static class StubProviderAccountClient implements ProviderAccountClient {
+
+        public volatile boolean kakaoEnabled = true;
+        public volatile boolean appleEnabled = true;
+        /** Makes unlink and revoke calls fail, as when the provider is unreachable. */
+        public volatile boolean failUnlink;
+        public volatile boolean failExchange;
+        public final List<String> kakaoUnlinked = new CopyOnWriteArrayList<>();
+        public final List<String> appleRevoked = new CopyOnWriteArrayList<>();
+        /** Refresh tokens handed out, by Apple account. */
+        public final Map<String, String> appleRefreshTokens = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean kakaoEnabled() {
+            return kakaoEnabled;
+        }
+
+        @Override
+        public boolean appleEnabled() {
+            return appleEnabled;
+        }
+
+        @Override
+        public AppleTokens exchangeAppleCode(String authorizationCode) {
+            if (failExchange || !authorizationCode.startsWith("code:")) {
+                throw new IllegalStateException("apple token endpoint down (test)");
+            }
+            String subject = authorizationCode.substring("code:".length());
+            String refreshToken = "dummy-apple-refresh-" + UUID.randomUUID();
+            appleRefreshTokens.put(subject, refreshToken);
+            return new AppleTokens(refreshToken, subject);
+        }
+
+        @Override
+        public void unlinkKakao(String kakaoUserId) {
+            if (failUnlink) {
+                throw new IllegalStateException("kakao down (test)");
+            }
+            kakaoUnlinked.add(kakaoUserId);
+        }
+
+        @Override
+        public void revokeApple(String refreshToken) {
+            if (failUnlink) {
+                throw new IllegalStateException("apple down (test)");
+            }
+            appleRevoked.add(refreshToken);
+        }
+    }
+
+    /** Stands in for RevenueCat's REST API: what it would report per app user id. */
+    public static class StubRevenueCatClient implements RevenueCatClient {
+
+        public final Map<String, StoreSubscription> byAppUserId = new ConcurrentHashMap<>();
+        public final Set<String> unreachableFor = ConcurrentHashMap.newKeySet();
+        public final List<String> asked = new CopyOnWriteArrayList<>();
+        public volatile boolean enabled = true;
+
+        @Override
+        public boolean enabled() {
+            return enabled;
+        }
+
+        @Override
+        public Optional<StoreSubscription> findSubscription(String appUserId, String productId) {
+            asked.add(appUserId);
+            if (unreachableFor.contains(appUserId)) {
+                throw new IllegalStateException("revenuecat down (test)");
+            }
+            return Optional.ofNullable(byAppUserId.get(appUserId));
         }
     }
 
@@ -193,6 +286,18 @@ public abstract class IntegrationTest {
         @Primary
         RecordingOperatorNotifier recordingOperatorNotifier() {
             return new RecordingOperatorNotifier();
+        }
+
+        @Bean
+        @Primary
+        StubProviderAccountClient stubProviderAccountClient() {
+            return new StubProviderAccountClient();
+        }
+
+        @Bean
+        @Primary
+        StubRevenueCatClient stubRevenueCatClient() {
+            return new StubRevenueCatClient();
         }
     }
 
@@ -215,6 +320,12 @@ public abstract class IntegrationTest {
     @Autowired
     protected RecordingOperatorNotifier operatorNotices;
 
+    @Autowired
+    protected StubProviderAccountClient providerAccounts;
+
+    @Autowired
+    protected StubRevenueCatClient revenueCat;
+
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
     protected Response call(HttpMethod method, String path, String accessToken, Object body) throws Exception {
@@ -233,6 +344,13 @@ public abstract class IntegrationTest {
         MockHttpServletResponse response = mockMvc.perform(request).andReturn().getResponse();
         String content = response.getContentAsString(StandardCharsets.UTF_8);
         return new Response(response.getStatus(), content.isEmpty() ? null : objectMapper.readTree(content));
+    }
+
+    /** A request without login whose answer is not JSON (the invite landing page). */
+    protected MockHttpServletResponse getRaw(String path) throws Exception {
+        return mockMvc.perform(MockMvcRequestBuilders.request(HttpMethod.GET, URI.create(path)))
+                .andReturn()
+                .getResponse();
     }
 
     protected Response get(String path, String accessToken) throws Exception {
@@ -267,8 +385,17 @@ public abstract class IntegrationTest {
 
     /** Logs in through the real endpoint with the stubbed provider check. */
     protected Session login(String provider, String providerUserId) throws Exception {
-        Response response =
-                post("/v1/auth/login", null, Map.of("provider", provider, "token", "valid:" + providerUserId));
+        return login(provider, providerUserId, null);
+    }
+
+    protected Session login(String provider, String providerUserId, String authorizationCode) throws Exception {
+        Map<String, Object> request = new HashMap<>();
+        request.put("provider", provider);
+        request.put("token", "valid:" + providerUserId);
+        if (authorizationCode != null) {
+            request.put("authorizationCode", authorizationCode);
+        }
+        Response response = post("/v1/auth/login", null, request);
         assertThat(response.status()).isEqualTo(200);
         JsonNode body = response.body();
         return new Session(
@@ -460,13 +587,13 @@ public abstract class IntegrationTest {
 
     /** A RevenueCat webhook body in the documented shape, with only the fields a test needs. */
     protected static Map<String, Object> revenueCatEvent(
-            String type, String eventId, String appUserId, String roomId, String storeRef, Instant expiresAt) {
+            String type, String eventId, String appUserId, String storeRef, Instant expiresAt) {
         Map<String, Object> event = new HashMap<>();
         event.put("id", eventId);
         event.put("type", type);
         event.put("app_user_id", appUserId);
         event.put("original_app_user_id", appUserId);
-        event.put("product_id", "room_monthly");
+        event.put("product_id", "monthly");
         event.put("period_type", "NORMAL");
         event.put("store", "APP_STORE");
         event.put("environment", "SANDBOX");
@@ -475,11 +602,6 @@ public abstract class IntegrationTest {
         event.put("event_timestamp_ms", Instant.now().toEpochMilli());
         event.put("purchased_at_ms", Instant.now().toEpochMilli());
         event.put("expiration_at_ms", expiresAt == null ? null : expiresAt.toEpochMilli());
-        if (roomId != null) {
-            event.put(
-                    "subscriber_attributes",
-                    Map.of("roomId", Map.of("value", roomId, "updated_at_ms", Instant.now().toEpochMilli())));
-        }
         Map<String, Object> body = new HashMap<>();
         body.put("api_version", "1.0");
         body.put("event", event);
@@ -490,18 +612,27 @@ public abstract class IntegrationTest {
         return callWithAuthorization(HttpMethod.POST, "/v1/webhooks/revenuecat", WEBHOOK_AUTH, body);
     }
 
-    /** Subscribes the room through the webhook, paid by {@code payer}. Returns the store reference used. */
-    protected String subscribe(Session payer, String roomId) throws Exception {
+    /**
+     * Subscribes the person through the webhook: every room they are a member of becomes a
+     * subscribed room. Returns the store reference used.
+     */
+    protected String subscribe(Session user) throws Exception {
         String storeRef = "txn-" + UUID.randomUUID();
         Response response = webhook(revenueCatEvent(
                 "INITIAL_PURCHASE",
                 "evt-" + UUID.randomUUID(),
-                payer.userId(),
-                roomId,
+                user.userId(),
                 storeRef,
                 Instant.now().plus(Duration.ofDays(30))));
         assertThat(response.status()).isEqualTo(200);
-        assertThat(subscriptionStatus(roomId)).isEqualTo("active");
+        assertThat(subscriptionStatus(user)).isEqualTo("active");
+        return storeRef;
+    }
+
+    /** {@link #subscribe(Session)} by a member of the room, which thereby becomes a subscribed room. */
+    protected String subscribe(Session member, String roomId) throws Exception {
+        String storeRef = subscribe(member);
+        assertThat(roomSubscribed(member, roomId)).isTrue();
         return storeRef;
     }
 
@@ -512,16 +643,38 @@ public abstract class IntegrationTest {
                 .update();
     }
 
-    /** Status of the room's subscription row in force, or of its latest row; null when there is none. */
-    protected String subscriptionStatus(String roomId) {
+    /** Status of the person's subscription in force, or of their latest one; null when they never had one. */
+    protected String subscriptionStatus(Session user) {
         return jdbc.sql("""
-                        SELECT status FROM subscriptions WHERE room_id = :roomId
-                         ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'grace' THEN 1 ELSE 2 END, updated_at DESC
+                        SELECT status FROM subscriptions WHERE user_id = :userId
+                         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, current_period_end DESC
                          LIMIT 1
                         """)
-                .param("roomId", UUID.fromString(roomId))
+                .param("userId", UUID.fromString(user.userId()))
                 .query(String.class)
                 .optional()
                 .orElse(null);
+    }
+
+    /** Whether the room is a subscribed room, as its member sees it through the API. */
+    protected boolean roomSubscribed(Session member, String roomId) throws Exception {
+        return get("/v1/rooms/" + roomId, member.accessToken()).body().get("subscribed").asBoolean();
+    }
+
+    /** rooms.coverage_ended_at; null while the room is subscribed or never was. */
+    protected Instant coverageEndedAt(String roomId) {
+        return jdbc.sql("SELECT coverage_ended_at FROM rooms WHERE id = :id")
+                .param("id", UUID.fromString(roomId))
+                .query((rs, n) -> Optional.ofNullable(rs.getObject(1, java.time.OffsetDateTime.class)))
+                .single()
+                .map(java.time.OffsetDateTime::toInstant)
+                .orElse(null);
+    }
+
+    /** Moves the time the room stopped being a subscribed room into the past. The interval is a test constant. */
+    protected void setCoverageEndedAgo(String roomId, String ago) {
+        jdbc.sql("UPDATE rooms SET coverage_ended_at = now() - interval '" + ago + "' WHERE id = :id")
+                .param("id", UUID.fromString(roomId))
+                .update();
     }
 }

@@ -3,12 +3,16 @@ package com.sharecamera.storage;
 import com.sharecamera.config.AppProperties;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -99,6 +103,20 @@ public class PhotoStorage {
     /** Deleting a key that does not exist succeeds, so a retried deletion is harmless. */
     public void delete(String key) {
         client.deleteObject(r -> r.bucket(bucket).key(key));
+    }
+
+    /** Server-side upload of a file. Only the database export uses it; photos never pass through the server. */
+    public void upload(String key, Path file) {
+        client.putObject(r -> r.bucket(bucket).key(key), RequestBody.fromFile(file));
+    }
+
+    /** Keys under a prefix, in the storage's (lexicographic) order. */
+    public List<String> listKeys(String prefix) {
+        List<String> keys = new ArrayList<>();
+        client.listObjectsV2Paginator(r -> r.bucket(bucket).prefix(prefix))
+                .contents()
+                .forEach(object -> keys.add(object.key()));
+        return keys;
     }
 
     @PreDestroy

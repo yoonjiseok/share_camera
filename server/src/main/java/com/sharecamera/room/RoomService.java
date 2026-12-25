@@ -7,10 +7,12 @@ import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.gathering.GatheringResponse;
+import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -29,18 +31,19 @@ public class RoomService {
                      WHERE m.room_id = r.id AND m.left_at IS NULL) AS member_count,
                    (SELECT g.id FROM gatherings g
                      WHERE g.room_id = r.id AND g.status = 'open') AS open_gathering_id,
-                   EXISTS (SELECT 1 FROM subscriptions s
-                            WHERE s.room_id = r.id AND s.status IN ('active', 'grace')) AS subscribed
+                   %s AS subscribed
               FROM rooms r
-            """;
+            """.formatted(RoomCoverage.SUBSCRIBED_SQL.formatted("r.id"));
 
     private final JdbcClient jdbc;
     private final UserService userService;
+    private final RoomCoverage coverage;
     private final int maxMembers;
 
-    public RoomService(JdbcClient jdbc, UserService userService, AppProperties properties) {
+    public RoomService(JdbcClient jdbc, UserService userService, RoomCoverage coverage, AppProperties properties) {
         this.jdbc = jdbc;
         this.userService = userService;
+        this.coverage = coverage;
         this.maxMembers = properties.room().maxMembers();
     }
 
@@ -116,16 +119,20 @@ public class RoomService {
     /** Switches the caller's notifications for this room. Null fields are left unchanged. */
     @Transactional
     public RoomDetailResponse.Notifications updateNotifications(
-            UUID userId, UUID roomId, Boolean gathering, Boolean newPhoto) {
+            UUID userId, UUID roomId, Boolean gathering, Boolean newPhoto, Boolean limit, Boolean lockedExpiring) {
         requireMember(roomId, userId);
         jdbc.sql("""
                         UPDATE room_members
                            SET notify_gathering = COALESCE(:gathering, notify_gathering),
-                               notify_new_photo = COALESCE(:newPhoto, notify_new_photo)
+                               notify_new_photo = COALESCE(:newPhoto, notify_new_photo),
+                               notify_limit = COALESCE(:limit, notify_limit),
+                               notify_locked_expiring = COALESCE(:lockedExpiring, notify_locked_expiring)
                          WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
                         """)
                 .param("gathering", gathering, Types.BOOLEAN)
                 .param("newPhoto", newPhoto, Types.BOOLEAN)
+                .param("limit", limit, Types.BOOLEAN)
+                .param("lockedExpiring", lockedExpiring, Types.BOOLEAN)
                 .param("roomId", roomId)
                 .param("userId", userId)
                 .update();
@@ -134,13 +141,17 @@ public class RoomService {
 
     private RoomDetailResponse.Notifications notifications(UUID userId, UUID roomId) {
         return jdbc.sql("""
-                        SELECT notify_gathering, notify_new_photo FROM room_members
+                        SELECT notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring
+                          FROM room_members
                          WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
                         """)
                 .param("roomId", roomId)
                 .param("userId", userId)
                 .query((rs, n) -> new RoomDetailResponse.Notifications(
-                        rs.getBoolean("notify_gathering"), rs.getBoolean("notify_new_photo")))
+                        rs.getBoolean("notify_gathering"),
+                        rs.getBoolean("notify_new_photo"),
+                        rs.getBoolean("notify_limit"),
+                        rs.getBoolean("notify_locked_expiring")))
                 .single();
     }
 
@@ -154,18 +165,25 @@ public class RoomService {
         return getRoom(roomId);
     }
 
-    /** Leaving keeps the row and records left_at (CLAUDE.md "방 나가기"). */
+    /**
+     * Leaving keeps the row and records left_at (CLAUDE.md "방 나가기"). When the leaver was the
+     * room's last subscriber, the room stops being a subscribed room ("구독자가 방을 나감").
+     */
     @Transactional
     public void leave(UUID userId, UUID roomId) {
         requireMember(roomId, userId);
+        Instant now = Db.now();
         jdbc.sql("""
                         UPDATE room_members SET left_at = :now
                          WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
                         """)
-                .param("now", Db.ts(Db.now()))
+                .param("now", Db.ts(now))
                 .param("roomId", roomId)
                 .param("userId", userId)
                 .update();
+        if (coverage.hasActiveSubscription(userId)) {
+            coverage.endedUnlessStillSubscribed(roomId, now);
+        }
     }
 
     /** NOT_FOUND when the room does not exist, FORBIDDEN when the user is not a current member. */

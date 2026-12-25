@@ -1,14 +1,21 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, Text, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import type { AuthProvider } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { getAppleToken, getKakaoToken } from '../auth/providers';
+import { config } from '../config';
 import { Alert } from '../ui/alert';
 import { Screen } from '../ui/components';
 import { colors, font, radius, spacing, tints, type } from '../ui/theme';
+
+// Shown only when the addresses are configured; the documents themselves are not part of the app.
+const legalLinks = [
+  { title: '개인정보 처리방침', url: config.privacyUrl },
+  { title: '이용약관', url: config.termsUrl },
+].filter((item): item is { title: string; url: string } => item.url !== null);
 
 export default function LoginScreen() {
   const { signIn } = useAuth();
@@ -24,9 +31,9 @@ export default function LoginScreen() {
     if (busy) return;
     setBusy(true);
     try {
-      const token = provider === 'kakao' ? await getKakaoToken() : await getAppleToken();
+      const credentials = provider === 'kakao' ? await getKakaoToken() : await getAppleToken();
       // null means the user cancelled.
-      if (token) await signIn(provider, token);
+      if (credentials) await signIn(provider, credentials);
     } catch (error) {
       Alert.alert('로그인하지 못했어요', errorMessage(error));
     } finally {
@@ -84,6 +91,20 @@ export default function LoginScreen() {
         <Text style={[type.small, { textAlign: 'center', marginTop: spacing.sm }]}>
           닉네임과 프로필 색만 받아요. 연락처는 보지 않아요.
         </Text>
+        {legalLinks.length > 0 && (
+          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: spacing.lg }}>
+            {legalLinks.map((item) => (
+              <Pressable
+                key={item.title}
+                accessibilityRole="link"
+                hitSlop={12}
+                onPress={() => void Linking.openURL(item.url)}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+                <Text style={[type.small, { textDecorationLine: 'underline' }]}>{item.title}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
       </View>
     </Screen>
   );

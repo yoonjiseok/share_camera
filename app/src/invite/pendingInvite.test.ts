@@ -1,4 +1,11 @@
-import { clearPendingInvite, isInviteCode, savePendingInvite, takePendingInvite } from './pendingInvite';
+import {
+  clearPendingInvite,
+  inviteCodeFromReferrer,
+  isInviteCode,
+  savePendingInvite,
+  savePendingInviteIfNone,
+  takePendingInvite,
+} from './pendingInvite';
 
 jest.mock('expo-secure-store', () => {
   const items = new Map<string, string>();
@@ -48,5 +55,32 @@ describe('pending invite', () => {
     await clearPendingInvite();
 
     await expect(takePendingInvite()).resolves.toBeNull();
+  });
+
+  it('an invite from the install referrer does not replace one the user opened', async () => {
+    await savePendingInvite('opened');
+    await savePendingInviteIfNone('referrer');
+    await expect(takePendingInvite()).resolves.toBe('opened');
+
+    await savePendingInviteIfNone('referrer');
+    await expect(takePendingInvite()).resolves.toBe('referrer');
+  });
+});
+
+describe('install referrer', () => {
+  it('finds the invite code the landing page put in the Play Store link', () => {
+    expect(inviteCodeFromReferrer('invite_code=aB3_x-9')).toBe('aB3_x-9');
+    expect(inviteCodeFromReferrer('utm_source=invite&invite_code=aB3_x-9&utm_medium=link')).toBe('aB3_x-9');
+    // Still encoded once.
+    expect(inviteCodeFromReferrer('invite_code%3DaB3_x-9')).toBe('aB3_x-9');
+  });
+
+  it('ignores a referrer without a usable code', () => {
+    expect(inviteCodeFromReferrer('utm_source=google-play&utm_medium=organic')).toBeNull();
+    expect(inviteCodeFromReferrer('invite_code=')).toBeNull();
+    expect(inviteCodeFromReferrer('invite_code=../../settings')).toBeNull();
+    expect(inviteCodeFromReferrer('my_invite_code=abc')).toBeNull();
+    expect(inviteCodeFromReferrer('%E0%A4%A')).toBeNull();
+    expect(inviteCodeFromReferrer(undefined)).toBeNull();
   });
 });

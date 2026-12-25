@@ -20,10 +20,28 @@ app:
     kakao:
       app-id: ${KAKAO_APP_ID}
       token-info-url: https://kapi.kakao.com/v1/user/access_token_info
+      # Optional: the Kakao app's admin key. Empty = Kakao accounts are not unlinked on withdrawal.
+      admin-key: ${KAKAO_ADMIN_KEY:}
+      unlink-url: https://kapi.kakao.com/v1/user/unlink
     apple:
       client-id: ${APPLE_CLIENT_ID}
       issuer: https://appleid.apple.com
       jwks-url: https://appleid.apple.com/auth/keys
+      # Optional as a group (token revocation on withdrawal). Any of the four empty = Apple
+      # refresh tokens are neither obtained at login nor revoked on withdrawal.
+      team-id: ${APPLE_TEAM_ID:}
+      key-id: ${APPLE_KEY_ID:}
+      # PEM text of the Sign in with Apple private key (the .p8 file's content).
+      private-key: ${APPLE_PRIVATE_KEY:}
+      # base64 of 32 random bytes; stored Apple refresh tokens are encrypted with it.
+      token-encryption-key: ${APPLE_TOKEN_ENCRYPTION_KEY:}
+      token-url: https://appleid.apple.com/auth/token
+      revoke-url: https://appleid.apple.com/auth/revoke
+    unlink:
+      # A provider unlink that failed at withdrawal is retried this often, and given up
+      # (identifier erased, operator notified) this long after the withdrawal.
+      retry-interval: PT1H
+      give-up-after: 7d
   room:
     # Hypothesis value (CLAUDE.md "가설 값"): room max members.
     max-members: 10
@@ -76,13 +94,21 @@ app:
   subscription:
     # Hypothesis value: monthly price shown by the app (the store decides what is charged).
     price-krw: 3900
-    # Hypothesis value: download period after the paid period ended.
+    # Hypothesis value ("구독 방 해제 뒤 유예"): how long a room that stopped being a subscribed
+    # room keeps its existing photos before the free retention applies.
     grace: 30d
-    # A late renewal webhook must not flip a paying room to "grace": wait this long past the period end.
+    # A late renewal webhook must not end a paying person's subscription: wait this long past the period end.
     period-end-slack: 1h
     transition-check-interval: PT1H
     # Value RevenueCat sends in the Authorization header of every webhook. Empty = all webhooks rejected.
     revenuecat-webhook-auth: ${REVENUECAT_WEBHOOK_AUTH:}
+    # RevenueCat secret API key (REST API v1). Empty = no reconciliation with RevenueCat.
+    revenuecat-api-key: ${REVENUECAT_API_KEY:}
+    revenuecat-api-url: https://api.revenuecat.com/v1
+    # Subscriptions at or past their period end are re-checked with RevenueCat this often,
+    # expired ones for this long after their paid period ended.
+    reconcile-interval: PT1H
+    reconcile-lapsed-window: 3d
   report:
     # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
     operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}
@@ -90,5 +116,26 @@ app:
     # Daily jobs (locked photo expiry, free retention, deletion notice, pending cleanup).
     daily-cron: "0 0 4 * * *"
     daily-zone: Asia/Seoul
+  links:
+    # Store pages shown on the invite landing page (GET /i/{code}). Empty = no button.
+    app-store-url: ${APP_STORE_URL:}
+    play-store-url: ${PLAY_STORE_URL:}
+    # Custom URL scheme of the app: the landing page's "open in app" link is {scheme}://i/{code}.
+    app-scheme: sharecamera
+    # /.well-known/apple-app-site-association (404 while the team id is empty).
+    ios-team-id: ${APPLE_TEAM_ID:}
+    ios-bundle-id: com.sharecamera.app
+    # /.well-known/assetlinks.json (404 while there is no fingerprint). Comma-separated SHA-256
+    # fingerprints of the Android signing certificates.
+    android-package: com.sharecamera.app
+    android-cert-fingerprints: ${ANDROID_CERT_SHA256:}
+  backup:
+    # Beta period only: daily pg_dump of the whole database into the storage bucket.
+    enabled: ${DB_EXPORT_ENABLED:false}
+    cron: "0 30 3 * * *"
+    prefix: db-exports/
+    # Number of most recent dumps kept; older ones are queued for deletion.
+    keep: 14
+    pg-dump-path: pg_dump
   scheduling:
     enabled: true

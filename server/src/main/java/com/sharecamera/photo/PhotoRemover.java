@@ -3,7 +3,8 @@ package com.sharecamera.photo;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
-import com.sharecamera.subscription.SubscriptionService;
+import com.sharecamera.subscription.RoomCoverage;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -49,10 +50,12 @@ public class PhotoRemover {
     private final JdbcClient jdbc;
     private final int freeLimit;
     private final AppProperties.Limit limits;
+    private final Duration grace;
 
     public PhotoRemover(JdbcClient jdbc, AppProperties properties) {
         this.jdbc = jdbc;
         this.limits = properties.limit();
+        this.grace = properties.subscription().grace();
         this.freeLimit = limits.freePhotosPerGathering();
     }
 
@@ -116,25 +119,39 @@ public class PhotoRemover {
                         && !target.lockExpiresAt().isAfter(now));
     }
 
-    /** Daily job: closed gatherings of free rooms that ended longer ago than the free retention and still have photos. */
+    /**
+     * "The gathering g (of room r) is due for the free retention": closed longer ago than the
+     * free retention, in a room that is not a subscribed room and, if it was one before, has
+     * been without a subscriber for longer than the grace period.
+     */
+    private static final String PAST_FREE_RETENTION_SQL = """
+            g.status = 'closed' AND g.ended_at <= :cutoff
+            AND NOT %s
+            AND (r.coverage_ended_at IS NULL OR r.coverage_ended_at <= :graceCutoff)
+            """.formatted(RoomCoverage.SUBSCRIBED_SQL.formatted("r.id"));
+
+    /**
+     * Daily job: closed gatherings that still have photos and are due for the free retention
+     * (see {@link #PAST_FREE_RETENTION_SQL}).
+     */
     public List<UUID> findGatheringsPastFreeRetention(Instant now) {
         return jdbc.sql("""
                         SELECT g.id FROM gatherings g
-                         WHERE g.status = 'closed' AND g.ended_at <= :cutoff
+                          JOIN rooms r ON r.id = g.room_id
+                         WHERE %s
                            AND EXISTS (SELECT 1 FROM photos p WHERE p.gathering_id = g.id AND p.status <> 'removed')
-                           AND NOT EXISTS (SELECT 1 FROM subscriptions s
-                                            WHERE s.room_id = g.room_id AND s.status IN %s)
                          ORDER BY g.ended_at, g.id
-                        """.formatted(SubscriptionService.VALID_STATUSES_SQL))
+                        """.formatted(PAST_FREE_RETENTION_SQL))
                 .param("cutoff", Db.ts(now.minus(limits.freeRetention())))
+                .param("graceCutoff", Db.ts(now.minus(grace)))
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
     }
 
     /**
      * Removes all photos of one gathering found by {@link #findGatheringsPastFreeRetention}.
-     * Takes the room lock that subscription activation also takes, then checks again that
-     * the room is free and the gathering is past retention.
+     * Takes the room lock that the start of a room's coverage also takes, then checks again
+     * that the gathering is still due.
      *
      * @return number of photos removed
      */
@@ -153,13 +170,13 @@ public class PhotoRemover {
                 .list();
         boolean stillDue = !jdbc.sql("""
                         SELECT g.id FROM gatherings g
-                         WHERE g.id = :id AND g.status = 'closed' AND g.ended_at <= :cutoff
-                           AND NOT EXISTS (SELECT 1 FROM subscriptions s
-                                            WHERE s.room_id = g.room_id AND s.status IN %s)
+                          JOIN rooms r ON r.id = g.room_id
+                         WHERE g.id = :id AND %s
                            FOR UPDATE OF g
-                        """.formatted(SubscriptionService.VALID_STATUSES_SQL))
+                        """.formatted(PAST_FREE_RETENTION_SQL))
                 .param("id", gatheringId)
                 .param("cutoff", Db.ts(now.minus(limits.freeRetention())))
+                .param("graceCutoff", Db.ts(now.minus(grace)))
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list()
                 .isEmpty();

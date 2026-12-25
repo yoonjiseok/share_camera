@@ -22,13 +22,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * RevenueCat webhook (CLAUDE.md "결제 알림"): every event is stored in subscription_events
  * first, and an event id is processed at most once.
  *
- * Fields used from the event object: id, type, app_user_id (= our user id), store,
- * product_id, original_transaction_id, expiration_at_ms, and
- * subscriber_attributes.roomId.value (set by the app before the purchase).
+ * Subscriptions belong to people: the event's app_user_id is our user id, and nothing else
+ * ties a purchase to anything. Fields used from the event object: id, type, app_user_id,
+ * store, product_id, original_transaction_id, expiration_at_ms.
  *
  * RevenueCat treats any non-200 response as a failure and retries, so events that can never
- * be applied (unknown user, no room, conflict) are answered with 200 and left unprocessed
- * (processed_at NULL) for an operator to look at.
+ * be applied (app_user_id is not one of our active users, missing fields) are answered with
+ * 200 and left unprocessed (processed_at NULL) for an operator to look at.
  */
 @Service
 public class RevenueCatWebhookService {
@@ -38,8 +38,6 @@ public class RevenueCatWebhookService {
     /** Events after which the subscription is paid up to expiration_at_ms. */
     private static final Set<String> ACTIVATING_TYPES =
             Set.of("INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "SUBSCRIPTION_EXTENDED", "REFUND_REVERSED");
-
-    private static final String ROOM_ATTRIBUTE = "roomId";
 
     private enum Outcome {
         APPLIED,
@@ -139,15 +137,13 @@ public class RevenueCatWebhookService {
             return subscriptionService.lapse(store, storeRef, periodEnd, now) ? Outcome.APPLIED : Outcome.IGNORED;
         }
 
-        UUID payerId = uuid(text(event, "app_user_id"));
+        UUID userId = uuid(text(event, "app_user_id"));
         String productId = text(event, "product_id");
-        if (payerId == null || productId == null || periodEnd == null) {
+        if (userId == null || productId == null || periodEnd == null) {
             return needsAttention(eventId, type, "missing or malformed app_user_id / product_id / expiration_at_ms");
         }
-        UUID roomId = uuid(text(event.path("subscriber_attributes").path(ROOM_ATTRIBUTE), "value"));
 
-        ActivationResult result =
-                subscriptionService.activate(roomId, payerId, store, productId, storeRef, periodEnd, now);
+        ActivationResult result = subscriptionService.activate(userId, store, productId, storeRef, periodEnd, now);
         return switch (result) {
             case ACTIVATED, RENEWED -> Outcome.APPLIED;
             default -> needsAttention(eventId, type, result.name());

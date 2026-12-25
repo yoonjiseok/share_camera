@@ -47,26 +47,29 @@ class LocalProfileTest {
         String roomId = call("POST", "/v1/rooms", token, Map.of("name", "미리보기 방")).get("id").asText();
         assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
 
-        JsonNode on = call("POST", "/v1/dev/rooms/" + roomId + "/subscription", token, Map.of("active", true));
+        JsonNode on = call("POST", "/v1/dev/me/subscription", token, Map.of("active", true));
 
+        // The answer is the caller's own subscription; their room is now a subscribed room.
         assertThat(on.get("status").asText()).isEqualTo("active");
-        assertThat(on.get("mine").asBoolean()).isTrue();
+        assertThat(on.get("currentPeriodEnd").isNull()).isFalse();
+        assertThat(call("GET", "/v1/me/subscription", token, null).get("status").asText()).isEqualTo("active");
         assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isTrue();
 
-        JsonNode off = call("POST", "/v1/dev/rooms/" + roomId + "/subscription", token, Map.of("active", false));
+        JsonNode off = call("POST", "/v1/dev/me/subscription", token, Map.of("active", false));
 
         assertThat(off.get("status").asText()).isEqualTo("expired");
         assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
+        assertThat(call("GET", "/v1/rooms/" + roomId + "/subscription", token, null).get("coverageEndedAt").isNull())
+                .isFalse();
 
         // And on again.
-        assertThat(call("POST", "/v1/dev/rooms/" + roomId + "/subscription", token, Map.of("active", true))
-                        .get("status")
-                        .asText())
+        assertThat(call("POST", "/v1/dev/me/subscription", token, Map.of("active", true)).get("status").asText())
                 .isEqualTo("active");
+        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isTrue();
 
-        // The dev switch still needs a logged-in member.
+        // The dev switch still needs a login.
         MockHttpServletResponse anonymous = mockMvc.perform(
-                        MockMvcRequestBuilders.post("/v1/dev/rooms/" + roomId + "/subscription")
+                        MockMvcRequestBuilders.post("/v1/dev/me/subscription")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"active\":true}"))
                 .andReturn()

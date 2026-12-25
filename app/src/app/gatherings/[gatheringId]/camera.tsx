@@ -10,9 +10,11 @@ import { ensureSavePermission, saveLocalFileToLibrary } from '../../../album/sav
 import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import { CameraPreview } from '../../../camera/CameraPreview';
-import type { CameraCapabilities, CameraHandle, Facing, Flash } from '../../../camera/types';
+import { createShutter } from '../../../camera/shutter';
+import type { CameraCapabilities, CameraHandle, Captured, Facing, Flash } from '../../../camera/types';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { useEndGathering } from '../../../gathering/useEndGathering';
+import { importAvailability } from '../../../importing/deadline';
 import { updateAppSettings, useAppSettings } from '../../../settings/appSettings';
 import { Alert } from '../../../ui/alert';
 import { Button, ErrorState, IconButton, Loading, Screen } from '../../../ui/components';
@@ -38,6 +40,7 @@ export default function CameraScreen() {
   const [zoom, setZoom] = useState(1);
   const [capabilities, setCapabilities] = useState<CameraCapabilities>({ hasFlash: false, zoomSteps: [] });
   const [capturing, setCapturing] = useState(false);
+  const [shutter] = useState(createShutter);
   const [lastShot, setLastShot] = useState<string | null>(null);
   // Photos of mine that reached the room while this screen was open.
   const [arrived, setArrived] = useState(0);
@@ -57,7 +60,8 @@ export default function CameraScreen() {
   const queueStatus = uploadStatus(useUploadQueue(), gatheringId);
 
   useEffect(
-    () => onPhotoUploaded((uploadedTo) => uploadedTo === gatheringId && setArrived((count) => count + 1)),
+    // Counts photos that newly reached the room; one the room already had adds nothing.
+    () => onPhotoUploaded((to, added) => to === gatheringId && added && setArrived((count) => count + 1)),
     [gatheringId],
   );
 
@@ -83,20 +87,37 @@ export default function CameraScreen() {
       <Screen tone="night" style={styles.closed}>
         <Text style={[type.heading, { color: colors.nightText }]}>모임이 끝났어요</Text>
         <Text style={[type.caption, { color: colors.nightMuted, textAlign: 'center' }]}>
-          기본 카메라로 찍은 사진은 앨범에서 가져올 수 있어요.
+          {importAvailability(detail) === 'ended'
+            ? '이 모임의 사진은 앨범에서 볼 수 있어요.'
+            : '기본 카메라로 찍은 사진은 앨범에서 가져올 수 있어요.'}
         </Text>
+        {/* Photos taken before the end keep uploading; show what is still on its way. */}
+        <View style={{ alignSelf: 'stretch' }}>
+          <UploadNotice dark gatheringId={detail.id} />
+        </View>
         <Button title="앨범 보기" variant="surface" size="md" onPress={() => router.replace(`/gatherings/${detail.id}`)} />
       </Screen>
     );
   }
 
   async function shoot() {
-    if (capturing) return;
-    setCapturing(true);
+    let shot: Captured | undefined;
     try {
-      const shot = await camera.current?.capture();
-      if (!shot) return;
-      setLastShot(shot.uri);
+      // The shutter is busy only while the photo itself is taken, so quick shots in a row
+      // are not lost to the saving and queueing below.
+      shot = await shutter.press(async () => camera.current?.capture(), setCapturing);
+    } catch (error) {
+      // The browser preview rejects with "cancelled" when the file chooser is closed.
+      if ((error as Error).message !== 'cancelled') {
+        Alert.alert('사진을 찍지 못했어요', '다시 시도해 주세요.');
+      }
+      return;
+    }
+    if (!shot) return;
+    const takenAt = new Date().toISOString();
+    setLastShot(shot.uri);
+    try {
+      // Before queueing: the queue deletes the file once it is uploaded.
       if (saveToLibrary) await saveLocalFileToLibrary(shot.uri).catch(() => {});
       // Queued at once; the upload itself runs on its own and survives leaving this screen.
       await uploadQueue.enqueue({
@@ -104,15 +125,10 @@ export default function CameraScreen() {
         source: 'camera',
         originalUri: shot.uri,
         mimeType: shot.mimeType,
-        takenAt: new Date().toISOString(),
+        takenAt,
       });
-    } catch (error) {
-      // The browser preview rejects with "cancelled" when the file chooser is closed.
-      if ((error as Error).message !== 'cancelled') {
-        Alert.alert('사진을 찍지 못했어요', '다시 시도해 주세요.');
-      }
-    } finally {
-      setCapturing(false);
+    } catch {
+      Alert.alert('사진을 올릴 준비를 하지 못했어요', '다시 찍어 주세요.');
     }
   }
 
@@ -155,7 +171,7 @@ export default function CameraScreen() {
           {summary.state === 'over' ? (
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push(`/rooms/${detail.roomId}/paywall?gatheringId=${detail.id}`)}
+              onPress={() => router.push(`/paywall?roomId=${detail.roomId}&gatheringId=${detail.id}`)}
               style={[styles.notice, { backgroundColor: colors.accent }]}>
               <Icon name="lock" size={18} color={colors.nightText} />
               <Text style={[type.caption, { flex: 1, color: colors.nightText }]}>

@@ -26,11 +26,8 @@ class ProfileTest extends IntegrationTest {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
 
-        assertError(
-                post("/v1/dev/rooms/" + roomId + "/subscription", owner.accessToken(), Map.of("active", true)),
-                404,
-                "NOT_FOUND");
-        assertThat(subscriptionStatus(roomId)).isNull();
+        assertError(post("/v1/dev/me/subscription", owner.accessToken(), Map.of("active", true)), 404, "NOT_FOUND");
+        assertThat(subscriptionStatus(owner)).isNull();
         assertThat(get("/v1/rooms/" + roomId, owner.accessToken()).body().get("subscribed").asBoolean()).isFalse();
         // A "dev:" token is just an invalid token.
         assertError(post("/v1/auth/login", null, Map.of("provider", "kakao", "token", "dev:someone")), 401, "UNAUTHORIZED");

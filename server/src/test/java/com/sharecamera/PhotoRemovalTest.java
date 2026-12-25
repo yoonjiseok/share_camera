@@ -199,23 +199,43 @@ class PhotoRemovalTest extends IntegrationTest {
         setEndedAgo(recentGathering, "29 days");
         setStartedAgo(openGathering, "40 days");
 
-        // Subscribed room and room in grace: old gatherings are kept.
-        String activePhoto = oldPhotoInNewRoom(owner);
-        subscribe(owner, roomOf(activePhoto));
-        Session other = newUser("다른 결제자");
+        // Subscribed room (a member subscribes; it need not be the uploader): old gatherings are kept.
+        Session subscriber = newUser("구독자");
+        Session roomOwner = newUser("구독 방 방장");
+        String activePhoto = oldPhotoInNewRoom(roomOwner);
+        join(subscriber, roomOf(activePhoto), roomOwner);
+        subscribe(subscriber, roomOf(activePhoto));
+
+        // Room that stopped being subscribed less than 30 days ago: still kept (grace).
+        Session other = newUser("다른 구독자");
         String gracePhoto = oldPhotoInNewRoom(other);
         String graceRef = subscribe(other, roomOf(gracePhoto));
         setPeriodEndAgo(graceRef, "2 hours");
         subscriptionService.runTransitions(Instant.now());
-        assertThat(subscriptionStatus(roomOf(gracePhoto))).isEqualTo("grace");
+        assertThat(subscriptionStatus(other)).isEqualTo("expired");
+        assertThat(coverageEndedAt(roomOf(gracePhoto))).isNotNull();
+        setCoverageEndedAgo(roomOf(gracePhoto), "29 days");
 
-        // Room whose subscription has fully expired: the free rules apply again.
-        Session third = newUser("만료된 결제자");
+        // Room that stopped being subscribed more than 30 days ago: the free rules apply again.
+        Session third = newUser("만료된 구독자");
         String expiredPhoto = oldPhotoInNewRoom(third);
         String expiredRef = subscribe(third, roomOf(expiredPhoto));
-        setPeriodEndAgo(expiredRef, "31 days");
+        setPeriodEndAgo(expiredRef, "2 hours");
         subscriptionService.runTransitions(Instant.now());
-        assertThat(subscriptionStatus(roomOf(expiredPhoto))).isEqualTo("expired");
+        setCoverageEndedAgo(roomOf(expiredPhoto), "31 days");
+
+        // Room whose only subscriber left it 31 days ago: the same.
+        Session stays = newUser("남은 멤버");
+        Session leaver = newUser("나간 구독자");
+        String leftPhoto = oldPhotoInNewRoom(stays);
+        join(leaver, roomOf(leftPhoto), stays);
+        subscribe(leaver, roomOf(leftPhoto));
+        assertThat(post("/v1/rooms/" + roomOf(leftPhoto) + "/leave", leaver.accessToken(), null).status()).isEqualTo(204);
+        String leftRecentlyPhoto = oldPhotoInNewRoom(stays);
+        join(leaver, roomOf(leftRecentlyPhoto), stays);
+        assertThat(post("/v1/rooms/" + roomOf(leftRecentlyPhoto) + "/leave", leaver.accessToken(), null).status())
+                .isEqualTo(204);
+        setCoverageEndedAgo(roomOf(leftPhoto), "31 days");
 
         dailyJobs.removePhotosPastFreeRetention(Instant.now());
 
@@ -223,6 +243,8 @@ class PhotoRemovalTest extends IntegrationTest {
         assertThat(photoStatus(pastPending)).isEqualTo("removed");
         assertThat(queuedDeletions(pastPhoto)).isEqualTo(3);
         assertThat(photoStatus(expiredPhoto)).isEqualTo("removed");
+        assertThat(photoStatus(leftPhoto)).isEqualTo("removed");
+        assertThat(photoStatus(leftRecentlyPhoto)).isEqualTo("ready");
         assertThat(photoStatus(recentPhoto)).isEqualTo("ready");
         assertThat(photoStatus(openPhoto)).isEqualTo("ready");
         assertThat(photoStatus(activePhoto)).isEqualTo("ready");

@@ -7,7 +7,7 @@ import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.room.RoomService;
-import com.sharecamera.subscription.SubscriptionService;
+import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,21 +31,23 @@ public class GatheringService {
     private final JdbcClient jdbc;
     private final RoomService roomService;
     private final UserService userService;
-    private final SubscriptionService subscriptionService;
+    private final RoomCoverage coverage;
     private final Duration autoCloseAfter;
+    private final Duration importWindow;
     private final int freeLimit;
 
     public GatheringService(
             JdbcClient jdbc,
             RoomService roomService,
             UserService userService,
-            SubscriptionService subscriptionService,
+            RoomCoverage coverage,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.userService = userService;
-        this.subscriptionService = subscriptionService;
+        this.coverage = coverage;
         this.autoCloseAfter = properties.gathering().autoCloseAfter();
+        this.importWindow = properties.gathering().importWindow();
         this.freeLimit = properties.limit().freePhotosPerGathering();
     }
 
@@ -129,7 +131,21 @@ public class GatheringService {
                 .param("id", gatheringId)
                 .query(Integer.class)
                 .single();
-        boolean limitApplies = !limitExempt && !subscriptionService.isRoomSubscribed(gathering.roomId());
+        // Same grouping and block filter as the album listing.
+        List<GatheringDetailResponse.UploaderCount> uploaderCounts = jdbc.sql("""
+                        SELECT p.uploader_id, count(*) AS photo_count FROM photos p
+                         WHERE p.gathering_id = :id AND p.status = 'ready'
+                           AND NOT EXISTS (SELECT 1 FROM blocks b
+                                            WHERE b.blocker_id = :viewerId AND b.blocked_id = p.uploader_id)
+                         GROUP BY p.uploader_id
+                         ORDER BY photo_count DESC, p.uploader_id
+                        """)
+                .param("id", gatheringId)
+                .param("viewerId", userId)
+                .query((rs, n) -> new GatheringDetailResponse.UploaderCount(
+                        Db.uuid(rs, "uploader_id"), rs.getInt("photo_count")))
+                .list();
+        boolean limitApplies = !limitExempt && !coverage.isSubscribed(gathering.roomId());
         return new GatheringDetailResponse(
                 gathering.id(),
                 gathering.roomId(),
@@ -141,7 +157,9 @@ public class GatheringService {
                 limitApplies ? freeLimit : null,
                 readyCount - lockedCount,
                 lockedCount,
-                limitExempt);
+                limitExempt,
+                gathering.endedAt() == null ? null : gathering.endedAt().plus(importWindow),
+                uploaderCounts);
     }
 
     @Transactional(readOnly = true)

@@ -2,7 +2,6 @@ import { tokenStore } from '../auth/tokenStore';
 import { config } from '../config';
 import { createApiClient } from './client';
 import type {
-  AuthProvider,
   BlockedUser,
   DevicePlatform,
   Gathering,
@@ -10,15 +9,17 @@ import type {
   HeartState,
   Invite,
   InvitePreview,
+  LoginRequest,
   LoginResponse,
+  MySubscription,
   OriginalUrl,
   Photo,
   PhotoPage,
   PhotoSort,
   Room,
+  RoomCoverage,
   RoomDetail,
   RoomNotifications,
-  Subscription,
   UpdateMeRequest,
   UploadStart,
   UploadStartRequest,
@@ -40,8 +41,8 @@ const client = createApiClient({
 const id = encodeURIComponent;
 
 export const api = {
-  login: (provider: AuthProvider, token: string) =>
-    client.request<LoginResponse>('POST', '/v1/auth/login', { body: { provider, token }, auth: false }),
+  // Credentials come from the provider's own login and must never be logged.
+  login: (body: LoginRequest) => client.request<LoginResponse>('POST', '/v1/auth/login', { body, auth: false }),
 
   getMe: () => client.request<User>('GET', '/v1/me'),
   updateMe: (body: UpdateMeRequest) => client.request<User>('PATCH', '/v1/me', { body }),
@@ -107,11 +108,14 @@ export const api = {
     client.request<RoomNotifications>('PATCH', `/v1/rooms/${id(roomId)}/notifications`, {
       body: changes,
     }),
-  getSubscription: (roomId: string) =>
-    client.request<Subscription>('GET', `/v1/rooms/${id(roomId)}/subscription`),
+  // The caller's own subscription. One subscription covers every room the person is in.
+  getMySubscription: () => client.request<MySubscription>('GET', '/v1/me/subscription'),
+  // Whether a current member's subscription covers this room, and who that is.
+  getRoomCoverage: (roomId: string) =>
+    client.request<RoomCoverage>('GET', `/v1/rooms/${id(roomId)}/subscription`),
   // Browser preview only: exists on a server started with the "local" profile.
-  devSetSubscription: (roomId: string, active: boolean) =>
-    client.request<unknown>('POST', `/v1/dev/rooms/${id(roomId)}/subscription`, { body: { active } }),
+  devSetMySubscription: (active: boolean) =>
+    client.request<unknown>('POST', '/v1/dev/me/subscription', { body: { active } }),
 
   registerDevice: (platform: DevicePlatform, pushToken: string) =>
     client.request<void>('POST', '/v1/devices', { body: { platform, pushToken } }),

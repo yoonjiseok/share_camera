@@ -226,6 +226,49 @@ class AlbumTest extends IntegrationTest {
                 .isEqualTo(1);
     }
 
+
+    @Test
+    void gatheringDetailTellsTheImportDeadlineAndThePhotosPerUploader() throws Exception {
+        Session owner = newUser("방장");
+        Session friend = newUser("친구");
+        Session blockedOne = newUser("차단된 친구");
+        String roomId = createRoom(owner, "우리 방");
+        join(friend, roomId, owner);
+        join(blockedOne, roomId, owner);
+        String gatheringId = startGathering(owner, roomId);
+        uploadPhoto(owner, gatheringId);
+        uploadPhoto(friend, gatheringId);
+        uploadPhoto(friend, gatheringId);
+        String removed = uploadPhoto(friend, gatheringId).get("id").asText();
+        uploadPhoto(blockedOne, gatheringId);
+        // Neither a removed photo nor a pending one counts.
+        assertThat(delete("/v1/photos/" + removed, friend.accessToken(), null).status()).isEqualTo(204);
+        uploadFilesOnly(owner, gatheringId);
+        put("/v1/blocks/" + blockedOne.userId(), owner.accessToken(), null);
+
+        JsonNode open = get("/v1/gatherings/" + gatheringId, owner.accessToken()).body();
+        // Open gathering: nothing stops being accepted yet.
+        assertThat(open.get("importDeadline").isNull()).isTrue();
+        // Most photos first; the blocked member's photos are left out, as in the album.
+        assertThat(open.get("uploaderCounts")).hasSize(2);
+        assertThat(open.get("uploaderCounts").get(0).get("userId").asText()).isEqualTo(friend.userId());
+        assertThat(open.get("uploaderCounts").get(0).get("count").asInt()).isEqualTo(2);
+        assertThat(open.get("uploaderCounts").get(1).get("userId").asText()).isEqualTo(owner.userId());
+        assertThat(open.get("uploaderCounts").get(1).get("count").asInt()).isEqualTo(1);
+        // Someone who blocked nobody sees all three uploaders.
+        assertThat(get("/v1/gatherings/" + gatheringId, friend.accessToken()).body().get("uploaderCounts")).hasSize(3);
+
+        JsonNode closed = post("/v1/gatherings/" + gatheringId + "/end", owner.accessToken(), null).body();
+        JsonNode detail = get("/v1/gatherings/" + gatheringId, owner.accessToken()).body();
+        // Configured import window is 24 hours after the end.
+        assertThat(java.time.Instant.parse(detail.get("importDeadline").asText()))
+                .isEqualTo(java.time.Instant.parse(closed.get("endedAt").asText()).plus(java.time.Duration.ofHours(24)));
+
+        // A gathering without photos has an empty list.
+        String emptyGathering = startGathering(owner, roomId);
+        assertThat(get("/v1/gatherings/" + emptyGathering, owner.accessToken()).body().get("uploaderCounts")).isEmpty();
+    }
+
     private static List<String> ids(Response response) {
         assertThat(response.status()).isEqualTo(200);
         List<String> ids = new ArrayList<>();

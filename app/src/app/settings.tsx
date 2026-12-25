@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Linking, ScrollView, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
@@ -10,8 +10,10 @@ import { config } from '../config';
 import { updateAppSettings, useAppSettings } from '../settings/appSettings';
 import { Alert } from '../ui/alert';
 import { Avatar, Button, Card, Header, Row, Screen, SectionTitle, styles, SwitchRow } from '../ui/components';
+import { formatDate } from '../ui/format';
+import { Icon } from '../ui/Icon';
 import { ProfileFields } from '../ui/ProfileFields';
-import { spacing, type } from '../ui/theme';
+import { colors, spacing, type } from '../ui/theme';
 import { uploadQueue, useUploadQueue } from '../upload';
 
 export default function SettingsScreen() {
@@ -27,6 +29,7 @@ export default function SettingsScreen() {
   const [leaving, setLeaving] = useState(false);
 
   const blocks = useQuery({ queryKey: ['blocks'], queryFn: api.listBlocks });
+  const subscription = useQuery({ queryKey: ['mySubscription'], queryFn: api.getMySubscription });
   const unblock = useMutation({
     mutationFn: (userId: string) => api.setBlocked(userId, false),
     onSuccess: () => {
@@ -82,6 +85,18 @@ export default function SettingsScreen() {
   }
 
   const blocked = blocks.data?.users ?? [];
+  const legalLinks = [
+    { title: '개인정보 처리방침', url: config.privacyUrl },
+    { title: '이용약관', url: config.termsUrl },
+  ].filter((item): item is { title: string; url: string } => item.url !== null);
+  const mine = subscription.data;
+  const subscriptionLabel = !mine
+    ? ''
+    : mine.status === 'active'
+      ? `구독 중${mine.currentPeriodEnd ? ` · ${formatDate(mine.currentPeriodEnd)}까지` : ''}`
+      : mine.status === 'expired'
+        ? '구독이 끝났어요'
+        : '무료';
 
   return (
     <Screen>
@@ -103,6 +118,23 @@ export default function SettingsScreen() {
             loading={saving}
           />
         </Card>
+
+        <SectionTitle>구독</SectionTitle>
+        <View style={styles.list}>
+          {/* Status here; the subscription screen has subscribe, restore and how to cancel. */}
+          <Row last label="내 구독" onPress={() => router.push('/paywall')}>
+            <View style={{ flex: 1, paddingVertical: spacing.sm }}>
+              <Text style={type.bodyMedium}>내 구독</Text>
+              <Text style={type.caption}>
+                {mine?.status === 'active'
+                  ? '내가 들어가 있는 모든 방이 장수 제한 없이 보관돼요'
+                  : '구독, 구매 복원, 해지 방법을 볼 수 있어요'}
+              </Text>
+            </View>
+            <Text style={type.caption}>{subscriptionLabel}</Text>
+            <Icon name="chevron" size={20} color={colors.grey} />
+          </Row>
+        </View>
 
         <SectionTitle>사진</SectionTitle>
         <View style={styles.list}>
@@ -166,6 +198,21 @@ export default function SettingsScreen() {
             {config.supportContact ? `운영자 연락처: ${config.supportContact}` : '운영자 연락처는 출시 전에 이곳에 표시돼요.'}
           </Text>
         </Card>
+
+        {legalLinks.length > 0 && (
+          <View style={styles.list}>
+            {legalLinks.map((item, index) => (
+              <Row
+                key={item.title}
+                last={index === legalLinks.length - 1}
+                label={item.title}
+                onPress={() => void Linking.openURL(item.url)}>
+                <Text style={[type.bodyMedium, { flex: 1 }]}>{item.title}</Text>
+                <Icon name="chevron" size={20} color={colors.grey} />
+              </Row>
+            ))}
+          </View>
+        )}
 
         <View style={{ gap: spacing.sm, marginTop: spacing.xl }}>
           <Button title="로그아웃" variant="outline" size="md" onPress={confirmLogout} />

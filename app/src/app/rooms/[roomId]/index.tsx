@@ -6,6 +6,8 @@ import { limitSummary } from '../../../album/limit';
 import { api } from '../../../api';
 import { ApiError, errorMessage } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
+import { useAuth } from '../../../auth/AuthContext';
+import { coveredBy, daysText } from '../../../billing/coverage';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { Alert } from '../../../ui/alert';
 import {
@@ -32,8 +34,13 @@ export default function RoomScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { confirmEnd, ending } = useEndGathering();
+  const { state } = useAuth();
+  const myId = state.status === 'signedIn' ? state.user.id : '';
 
   const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId) });
+  // Who covers the room and until when its photos are kept. Extra information: the room
+  // still shows without it.
+  const coverage = useQuery({ queryKey: ['coverage', roomId], queryFn: () => api.getRoomCoverage(roomId) });
   const gatherings = useQuery({
     queryKey: ['gatherings', roomId],
     queryFn: () => api.listGatherings(roomId),
@@ -48,6 +55,7 @@ export default function RoomScreen() {
   const reload = () => {
     void room.refetch();
     void gatherings.refetch();
+    void coverage.refetch();
     if (openId) void openDetail.refetch();
   };
   useRefetchOnFocus(reload);
@@ -81,12 +89,16 @@ export default function RoomScreen() {
     .filter((gathering) => gathering.status === 'closed')
     .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   const summary = openDetail.data ? limitSummary(openDetail.data) : null;
+  const paywall = `/paywall?roomId=${roomId}` as const;
+  const lockDays = daysText(coverage.data?.lockRetentionDays);
+  // Set when the room stopped being a subscribed room: existing photos are kept until then.
+  const keptUntil = !subscribed ? (coverage.data?.retentionUntil ?? null) : null;
 
   return (
     <Screen>
       <Header
         title={name}
-        subtitle={`${memberCount}명${subscribed ? ' · 구독 중' : ''}`}
+        subtitle={`${memberCount}명${subscribed ? ' · 구독 방' : ''}`}
         onBack={() => router.back()}
         right={<IconButton name="settings" label="방 설정" onPress={() => router.push(`/rooms/${roomId}/manage`)} />}
       />
@@ -145,9 +157,9 @@ export default function RoomScreen() {
         {summary && summary.lockedCount > 0 && openGathering && (
           <Banner
             title={`무료 ${summary.limit}장을 넘었어요`}
-            message={`${summary.lockedCount}장이 잠겨 있어요`}
+            message={`${summary.lockedCount}장이 잠겨 있어요${lockDays ? ` · ${lockDays} 안에 구독하면 풀려요` : ''}`}
             action="전부 보기"
-            onAction={() => router.push(`/rooms/${roomId}/paywall?gatheringId=${openGathering.id}`)}
+            onAction={() => router.push(`${paywall}&gatheringId=${openGathering.id}`)}
           />
         )}
 
@@ -180,13 +192,28 @@ export default function RoomScreen() {
           <Icon name="chevron" size={20} color={colors.grey} />
         </Pressable>
 
-        {!subscribed && (
+        {subscribed ? (
+          <Banner
+            tone="neutral"
+            title="구독 방이에요"
+            message={`${coverage.data ? coveredBy(coverage.data, members, myId) : '멤버의 구독'}으로 장수 제한 없이 계속 보관해요`}
+            action="구독 보기"
+            onAction={() => router.push(paywall)}
+          />
+        ) : keptUntil ? (
+          <Banner
+            title="지금은 구독 방이 아니에요"
+            message={`지금까지 모은 사진은 ${formatDate(keptUntil)}까지 보관돼요. 새 사진에는 무료 한도가 적용돼요`}
+            action="구독 보기"
+            onAction={() => router.push(paywall)}
+          />
+        ) : (
           <Banner
             tone="neutral"
             title="무료로 쓰는 중이에요"
-            message="구독하면 장수 제한 없이 계속 보관해요"
+            message="멤버 한 명만 구독해도 장수 제한 없이 계속 보관해요"
             action="구독 보기"
-            onAction={() => router.push(`/rooms/${roomId}/paywall`)}
+            onAction={() => router.push(paywall)}
           />
         )}
 

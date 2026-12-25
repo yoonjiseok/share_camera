@@ -4,11 +4,11 @@
 
 ## 제품 한 줄
 
-자주 모이는 친구들이 QR로 방에 들어와 앱 카메라로 찍으면, 사진이 원본 화질로 방에 자동으로 모인다. 무료는 모임 한 번에 100장까지이고, 그 이상은 방 단위 구독으로 푼다.
+자주 모이는 친구들이 QR로 방에 들어와 앱 카메라로 찍으면, 사진이 원본 화질로 방에 자동으로 모인다. 무료는 모임 한 번에 100장까지이고, 그 이상은 사람 단위 구독으로 푼다. 구독한 사람이 들어가 있는 방은 모두 풀린다.
 
 - 대상: 2~6명이 한 달에 여러 번 만나는 20~30대 여성 친구 모임. 한국 시장.
 - 대체하려는 것: 모임 뒤 카카오톡으로 사진을 하나하나 주고받는 일.
-- 수익: 방 단위 월 구독. 수익이 최우선 목표다.
+- 수익: 사람 단위 월 구독. 수익이 최우선 목표다.
 - 지원 기기: 아이폰과 안드로이드를 함께 낸다. 한 명이라도 못 쓰면 방 전체가 안 쓴다.
 
 ## 사용자 흐름
@@ -19,7 +19,7 @@
 4. 촬영: 앱 카메라로 찍으면 원본이 방에 올라간다. 통신이 끊기면 기다렸다가 이어서 올린다.
 5. 모임 끝: 누군가 "모임 끝내기"를 누르거나 마지막 사진 뒤 3시간이 지나면 끝난다. 끝나면 그 시간대에 기본 카메라로 찍은 사진을 찾아 보여주고, 뺄 것만 빼고 한 번에 올린다.
 6. 앨범: 사진이 모임별로 모인다. 친구별, 하트순으로 보고 원본으로 저장한다. 내가 올린 사진은 뺄 수 있다.
-7. 한도: 두 번째 모임부터 100장을 넘은 사진은 잠긴다. 구독하면 풀린다.
+7. 한도: 두 번째 모임부터 100장을 넘은 사진은 잠긴다. 방 멤버 중 누구든 구독하면 풀린다.
 
 ## 첫 출시 범위
 
@@ -39,7 +39,7 @@
 | 내 사진 빼기 | 내가 올린 사진만 뺀다. 모두의 앨범에서 사라지고 서버 파일도 지운다 |
 | 저장 | 한 장, 여러 장, 모임 전체를 원본으로 휴대폰에 저장 |
 | 알림 | 모임 시작, 새 사진(묶어서), 한도 임박, 잠긴 사진 삭제 예정. 종류별로 끌 수 있다 |
-| 구독 | 방 단위 월 구독 결제, 복원, 해지 안내 |
+| 구독 | 사람 단위 월 구독 결제, 복원, 해지 안내 |
 | 신고·차단 | 사진 신고, 사용자 차단 |
 
 ### 만들지 않는 것
@@ -58,16 +58,19 @@
 | 항목 | 무료 | 구독 |
 | --- | --- | --- |
 | 장수 | 모임 한 번에 방 전체 100장. 방의 첫 모임은 한도 없음 | 제한 없음 |
-| 보관 | 모임 뒤 30일 | 구독하는 동안 계속 |
-| 가격 | 없음 | 월 3,900원, 방 단위 |
+| 보관 | 모임 뒤 30일 | 구독자가 방에 있는 동안 계속 |
+| 가격 | 없음 | 월 3,900원, 사람 단위 |
+
+표의 "구독"은 구독 중인 멤버가 한 명이라도 있는 방(구독 방)을 뜻한다.
 
 - 한도는 방 전체 합계로 센다. 뺀 사진은 세지 않는다.
 - 100장을 넘은 사진도 올라간다. 다른 사람에게는 잠긴 상태로 보이고, 올린 사람은 자기 사진을 그대로 본다.
 - 잠긴 사진은 30일 안에 구독하면 풀린다. 30일이 지나면 서버에서 지운다. 찍은 사람의 사진첩에는 남는다.
-- 한 명이 결제하면 그 방 전체에 적용된다.
-- 한 사람은 방 하나만 결제한다. Apple은 같은 구독 그룹에서 구독을 하나만 허용한다. 두 번째 방은 다른 멤버가 결제한다.
-- 결제한 사람이 방을 나가도 결제 기간이 끝날 때까지 유지된다.
-- 해지하면 결제 기간이 끝난 뒤 30일 동안 내려받을 수 있고, 그 뒤 무료 규칙을 적용한다.
+- 구독은 사람에게 붙는다. 한 사람이 구독하면 그 사람이 멤버로 있는 모든 방이 구독 방이 된다. 방마다 따로 결제하지 않는다.
+- 구독 방 판정: 방에 남아 있는 멤버 중 결제 기간이 유효한 구독자가 한 명이라도 있으면 구독 방이다.
+- 구독자가 방에 새로 들어오거나 멤버가 구독을 시작하면 그 방의 잠긴 사진이 모두 풀린다.
+- 결제 기간이 끝나면(해지, 결제 실패) 그 사람의 방들은 바로 무료 규칙으로 돌아가 새 사진에 한도가 걸린다. 구독 중에 올린 사진은 다시 잠그지 않는다.
+- 구독 방이 아니게 된 방(결제 기간 종료, 구독자가 방을 나감)은 그때부터 30일 동안 기존 사진을 그대로 내려받을 수 있다. 그 뒤 무료 보관 규칙을 적용하고, 삭제 3일 전에 방 멤버에게 알린다.
 - 한도와 잠금은 서버가 판정한다. 앱이 보낸 장수는 믿지 않는다.
 
 ## 기술 스택
@@ -83,7 +86,7 @@
 | 서버 위치 | Amazon Lightsail 서울 리전. 베타는 서버와 DB를 한 기기에, 출시부터 관리형 DB로 분리 |
 | 사진 저장 | Cloudflare R2. S3 호환 API와 임시 주소(presigned URL)를 쓴다 |
 | 알림 | Firebase Cloud Messaging |
-| 구독 | 스토어 인앱 구독 + RevenueCat. 웹훅으로 서버에 알린다 |
+| 구독 | 스토어 인앱 구독 + RevenueCat. 웹훅으로 서버에 알린다. RevenueCat 사용자 ID는 우리 사용자 ID |
 | 로그인 | 카카오(@react-native-seoul/kakao-login, 막히면 웹 방식), Apple |
 | 초대 링크 | 앱으로 바로 열리는 https 링크 하나를 QR과 카카오톡에 같이 쓴다 |
 
@@ -129,14 +132,14 @@
 | `users` | 사용자 | nickname, profile_color, status(active/deleted), age_confirmed_at, deleted_at |
 | `auth_identities` | 로그인 식별값 | user_id, provider(kakao/apple), provider_user_id. (provider, provider_user_id) 유일 |
 | `devices` | 알림 받을 기기 | user_id, platform(ios/android), push_token 유일 |
-| `rooms` | 방 | name, created_by, max_members, deleted_at |
-| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, notify_gathering, notify_new_photo |
+| `rooms` | 방 | name, created_by, max_members, coverage_ended_at(구독 방이 아니게 된 시각), deleted_at |
+| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring |
 | `invites` | 초대 코드 | room_id, code 유일, expires_at, revoked_at |
 | `gatherings` | 모임 | room_id, name, status(open/closed), limit_exempt, started_at, last_photo_at, ended_at, photo_count. 방마다 open은 하나 |
 | `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/import), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at. (gathering_id, uploader_id, content_hash) 유일 |
 | `hearts` | 하트 | PK (photo_id, user_id) |
 | `storage_deletions` | 지울 파일 대기열 | object_key, reason, due_at, done_at |
-| `subscriptions` | 방 구독 | room_id, payer_id, store(app_store/play_store), product_id, store_ref, status(active/grace/expired), current_period_end, grace_until. 유효한 행에 room_id 유일, payer_id 유일 |
+| `subscriptions` | 사람 구독 | user_id, store(app_store/play_store), product_id, store_ref, status(active/expired), current_period_end. 유효한 행에 user_id 유일 |
 | `subscription_events` | 결제 알림 원본 | provider_event_id 유일, type, payload(jsonb), received_at, processed_at |
 | `reports` | 신고 | reporter_id, photo_id, target_user_id, reason, status(open/resolved) |
 | `blocks` | 차단 | PK (blocker_id, blocked_id) |
@@ -148,10 +151,12 @@
 | 상황 | 처리 |
 | --- | --- |
 | 업로드 시작 | 같은 모임에 같은 사람이 올린 같은 `content_hash`가 있으면 그 행을 돌려준다. 없으면 pending 행을 만든다 |
-| 업로드 완료 | 모임 행을 잠그고(SELECT … FOR UPDATE) 빼지 않은 사진 수를 센다. 구독 방이 아니고 `limit_exempt`가 아니며 이미 100장이면 잠그고 `lock_expires_at`을 30일 뒤로 잡는다 |
+| 업로드 완료 | 모임 행을 잠그고(SELECT … FOR UPDATE) 빼지 않은 사진 수를 센다. 구독 방(유효한 구독자 멤버가 있는 방)이 아니고 `limit_exempt`가 아니며 이미 100장이면 잠그고 `lock_expires_at`을 30일 뒤로 잡는다 |
 | 사진 빼기 | status를 removed로 바꾸고 파일 경로 3개를 `storage_deletions`에 넣는다. 같은 모임에서 가장 먼저 잠긴 사진 한 장을 푼다 |
-| 구독 시작 | 그 방의 잠긴 사진을 모두 푼다 |
-| 구독 해지 | 결제 기간이 끝나면 grace, `grace_until`은 30일 뒤. 그 뒤 expired로 바꾸고 무료 규칙 적용 |
+| 구독 시작 | 그 사람이 멤버인 모든 방의 잠긴 사진을 푼다 |
+| 구독자가 방에 들어옴 | 그 방의 잠긴 사진을 모두 푼다 |
+| 구독 종료 | 결제 기간이 끝나면 expired. 그 사람의 방 중 다른 구독자가 없는 방은 `coverage_ended_at`을 남기고 무료 규칙 적용 |
+| 구독자가 방을 나감 | 다른 구독자가 없으면 그 방에 `coverage_ended_at`을 남긴다 |
 | 방 나가기 | `left_at`을 남긴다. 올린 사진은 그대로 둔다 |
 | 탈퇴 | 올린 사진을 모두 빼고, 로그인 식별값과 기기 정보를 지우고, 닉네임을 비운다 |
 | 차단 | 차단한 사람의 화면에서 상대의 사진을 숨긴다 |
@@ -168,8 +173,9 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 | 5분 | 마지막 사진 뒤 3시간이 지난 모임을 닫는다 |
 | 1시간 | `storage_deletions`의 파일을 저장소에서 지운다 |
 | 매일 | `lock_expires_at`이 지난 잠긴 사진을 뺀다 |
-| 매일 | 무료 방에서 끝난 지 30일이 지난 모임의 사진을 뺀다 |
-| 매일 | 삭제가 3일 남은 잠긴 사진을 알린다 |
+| 매일 | 무료 방에서 끝난 지 30일이 지난 모임의 사진을 뺀다. `coverage_ended_at`에서 30일이 안 지난 방은 건너뛴다 |
+| 매일 | 삭제가 3일 남은 잠긴 사진을 알린다. 구독 방이 아니게 된 방의 사진 삭제도 3일 전에 알린다 |
+| 1시간 | 결제 기간이 지난 구독을 expired로 바꾼다 |
 | 매일 | 7일 넘게 pending인 행을 지운다 |
 | 매일 | 베타 기간에는 DB 전체를 내보내 저장소에 둔다 |
 
@@ -222,7 +228,7 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 | 초대 링크 만료 | 7일 |
 | 무료 보관 | 모임 뒤 30일 |
 | 잠긴 사진 보관 | 30일 |
-| 해지 뒤 유예 | 30일 |
+| 구독 방 해제 뒤 유예 | 30일 |
 | 삭제 예정 알림 | 3일 전 |
 | pending 행 정리 | 7일 |
 

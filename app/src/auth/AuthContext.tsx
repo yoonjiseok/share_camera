@@ -8,7 +8,7 @@ import { signOutOfBilling } from '../billing/purchases';
 import { clearPendingInvite } from '../invite/pendingInvite';
 import { unregisterPush } from '../push/push';
 import { uploadQueue } from '../upload';
-import { signOutOfProviders } from './providers';
+import { type ProviderCredentials, signOutOfProviders } from './providers';
 import { tokenStore } from './tokenStore';
 
 type AuthState =
@@ -23,7 +23,7 @@ type AuthContextValue = {
   // True when signed in but nickname / color / age confirmation is still missing.
   needsOnboarding: boolean;
   retry: () => void;
-  signIn: (provider: LoginProvider, providerToken: string) => Promise<void>;
+  signIn: (provider: LoginProvider, credentials: ProviderCredentials) => Promise<void>;
   updateProfile: (changes: UpdateMeRequest) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -80,8 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setState({ status: 'loading' });
         void loadSession().then(setState);
       },
-      signIn: async (provider, providerToken) => {
-        const result = await api.login(provider, providerToken);
+      signIn: async (provider, credentials) => {
+        const result = await api.login({ provider, ...credentials });
         await tokenStore.set(result);
         setState({ status: 'signedIn', user: result.user });
       },

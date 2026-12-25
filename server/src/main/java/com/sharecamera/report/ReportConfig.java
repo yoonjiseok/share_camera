@@ -11,13 +11,19 @@ public class ReportConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ReportConfig.class);
 
-    /** The operator webhook when configured; otherwise reports are only stored. */
+    /** The operator webhook when configured; otherwise notices are dropped (the rows stay in the database). */
     @Bean
     OperatorNotifier operatorNotifier(AppProperties properties) {
         String url = properties.report().operatorWebhookUrl();
         if (url == null || url.isBlank()) {
             log.warn("OPERATOR_WEBHOOK_URL is not set: reports are stored but the operator is not notified");
-            return notice -> {};
+            return new OperatorNotifier() {
+                @Override
+                public void reportReceived(ReportNotice notice) {}
+
+                @Override
+                public void unlinkGaveUp(UnlinkNotice notice) {}
+            };
         }
         return new WebhookOperatorNotifier(url);
     }

@@ -3,7 +3,8 @@ import Purchases from 'react-native-purchases';
 
 import { config } from '../config';
 
-// Room subscription through the store's in-app purchase, managed by RevenueCat.
+// Personal subscription through the store's in-app purchase, managed by RevenueCat.
+// One subscription covers every room the subscriber is a member of.
 // The server learns about the purchase from RevenueCat's webhook, not from the app.
 // The browser preview uses purchases.web.ts.
 
@@ -20,7 +21,7 @@ export const billingAvailable = config.revenueCatKey !== null;
 
 let configuredFor: string | null = null;
 
-// RevenueCat's app user id is our user id, so the webhook can name the payer.
+// RevenueCat's app user id is our user id: that is all the server needs from the webhook.
 async function ensureConfigured(userId: string): Promise<void> {
   if (!config.revenueCatKey) throw new BillingError('not_configured');
   if (configuredFor === null) {
@@ -48,11 +49,9 @@ export async function getStorePrice(userId: string): Promise<string | null> {
   }
 }
 
-export async function purchaseRoomSubscription(userId: string, roomId: string): Promise<PurchaseOutcome> {
+export async function purchaseSubscription(userId: string): Promise<PurchaseOutcome> {
   await ensureConfigured(userId);
   try {
-    // Tells the server (through the webhook) which room this purchase is for.
-    await Purchases.setAttributes({ roomId });
     await Purchases.purchasePackage(await monthlyPackage());
     return 'purchased';
   } catch (error) {
@@ -63,10 +62,9 @@ export async function purchaseRoomSubscription(userId: string, roomId: string): 
 }
 
 // Restores a subscription bought earlier with the same store account.
-export async function restoreRoomSubscription(userId: string, roomId: string): Promise<void> {
+export async function restoreSubscription(userId: string): Promise<void> {
   await ensureConfigured(userId);
   try {
-    await Purchases.setAttributes({ roomId });
     await Purchases.restorePurchases();
   } catch {
     throw new BillingError('failed');
@@ -84,7 +82,7 @@ export async function signOutOfBilling(): Promise<void> {
 }
 
 // Subscriptions are cancelled in the store, not in the app.
-export function openSubscriptionManagement(_roomId?: string): void {
+export function openSubscriptionManagement(): void {
   void Linking.openURL(
     Platform.OS === 'ios'
       ? 'https://apps.apple.com/account/subscriptions'

@@ -5,7 +5,8 @@ import { loadAppSettings } from '../settings/appSettings';
 import { files, network, onNetworkChange, registerBackgroundDrain, storage } from './platform';
 import { createUploadQueue, type QueueSnapshot } from './queue';
 
-const uploadedListeners = new Set<(gatheringId: string) => void>();
+type UploadedListener = (gatheringId: string, added: boolean) => void;
+const uploadedListeners = new Set<UploadedListener>();
 
 // The app's single upload queue.
 export const uploadQueue = createUploadQueue({
@@ -20,13 +21,14 @@ export const uploadQueue = createUploadQueue({
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   },
-  onUploaded: (gatheringId) => uploadedListeners.forEach((listener) => listener(gatheringId)),
+  onUploaded: (gatheringId, added) => uploadedListeners.forEach((listener) => listener(gatheringId, added)),
 });
 
 registerBackgroundDrain(uploadQueue.drain);
 onNetworkChange(() => void uploadQueue.drain());
 
-export function onPhotoUploaded(listener: (gatheringId: string) => void): () => void {
+// `added` is false when the room already had the photo (same content), so nothing new appeared.
+export function onPhotoUploaded(listener: UploadedListener): () => void {
   uploadedListeners.add(listener);
   return () => uploadedListeners.delete(listener);
 }

@@ -36,8 +36,12 @@ Set these in your shell or in a local env file that is not committed. Never comm
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | RevenueCat public SDK key for the App Store app | `<REVENUECAT_IOS_KEY>` placeholder (the paywall says purchases are unavailable) |
 | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | RevenueCat public SDK key for the Play Store app | `<REVENUECAT_ANDROID_KEY>` placeholder (same) |
 | `EXPO_PUBLIC_SUPPORT_CONTACT` | Operator contact shown in settings (required by store review for apps with user content) | `<SUPPORT_CONTACT>` placeholder (settings says it will be shown before launch) |
+| `EXPO_PUBLIC_PRIVACY_URL` | Address of the privacy policy (`http(s)://…`). Adds a "개인정보 처리방침" row in settings and a small link on the login screen | unset (no row, no link) |
+| `EXPO_PUBLIC_TERMS_URL` | Address of the terms of service. Adds "이용약관" in the same two places | unset (no row, no link) |
 
 Changing `EXPO_PUBLIC_INVITE_HOST` or `EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY` needs a new native build.
+The app only links to the legal documents. Their wording (처리방침, 이용약관, 국외 이전 고지) is
+undecided in `../CLAUDE.md`, so the app contains no policy text and no consent step.
 On the Android emulator, `localhost` is the emulator itself; use `http://10.0.2.2:8080`.
 
 ### Needed outside this repo
@@ -54,8 +58,10 @@ On the Android emulator, `localhost` is the emulator itself; use `http://10.0.2.
   secrets, but they are not in the repo today.
 - RevenueCat: create the monthly subscription product in App Store Connect and Play Console, attach
   it to the **current offering** as the monthly package, and point the webhook at the server. The
-  app sets RevenueCat's app user id to our user id and the subscriber attribute `roomId` before a
-  purchase or restore.
+  subscription belongs to a person: the app sets RevenueCat's app user id to our user id and sends
+  nothing about rooms.
+- Invite landing page (server): sends people without the app to the Play Store with
+  `referrer=invite_code=<code>`. See "Invites after installing" below.
 
 ## Browser preview
 
@@ -75,7 +81,8 @@ stand in for native modules; the native files stay the real implementation.
 | Upload queue storage and background upload | in-memory queue, `fetch` PUT; nothing survives a reload |
 | Photo library scan / system photo picker | file chooser; capture time = the file's modified time |
 | Save to the phone's library | browser download |
-| Store purchase (RevenueCat) | `POST /v1/dev/rooms/{roomId}/subscription` after a confirm dialog; restore is unavailable |
+| Store purchase (RevenueCat) | `POST /v1/dev/me/subscription` after a confirm dialog; restore is unavailable |
+| Play install referrer | none |
 | Push notifications (FCM) | none; screens still reload on focus and by polling |
 | Share sheet / alerts | `window.prompt` / `window.alert` / `window.confirm` |
 
@@ -99,6 +106,24 @@ stand in for native modules; the native files stay the real implementation.
    `expo-background-task` job re-runs the queue periodically (the OS decides when). The queue also
    resumes at launch and when the app returns to the foreground.
 
+## Subscription
+
+A subscription belongs to a person and covers every room that person is a member of
+(`../CLAUDE.md`, 요금제 규칙). `src/app/paywall.tsx` is the one subscription screen: opened from a
+room (`?roomId=…&gatheringId=…`, lock banners and room settings) or from settings → "내 구독"
+(no room). It reads `GET /v1/me/subscription`; rooms and albums read
+`GET /v1/rooms/{roomId}/subscription` to say whose subscription covers the room and, after
+coverage ended, until when the existing photos are kept. Limits on screen always come from the
+gathering's `photoLimit`, and day counts in the text from the server (`freeRetentionDays`,
+`lockRetentionDays`, `graceDays`); the app has no such numbers of its own.
+
+## Invites after installing
+
+- Android: on the first launch `src/invite/installReferrer.ts` reads the Play Install Referrer
+  once (`expo-application`, `getInstallReferrerAsync`). If it carries `invite_code=<code>`, the
+  code is stored like an invite opened before login and continues after login / onboarding.
+- iPhone: nothing is built; the approach is undecided. The app does not read the clipboard.
+
 ## Location data
 
 - App camera: no location is passed to the capture call.
@@ -118,7 +143,8 @@ web and iOS pass; that says nothing about native behaviour. Still to check on re
 VisionCamera capture (quality, max resolution, flash, zoom, HEIC vs JPEG), saving to the library,
 background upload after the app is closed, the iPhone library scan and HEIC location removal, the
 Android photo picker (returns untouched originals without location?), RevenueCat purchase / restore,
-FCM token registration and notification taps, universal links, and the native build itself
+FCM token registration and notification taps, universal links, the Play install referrer, Apple's
+authorization code at login, and the native build itself
 (Firebase needs static frameworks on iOS: `useFrameworks: 'static'` is set).
 
 ## Scripts
@@ -136,17 +162,19 @@ FCM token registration and notification taps, universal links, and the native bu
 the server API spec). `src/api/types.ts` only gives those generated types app-facing names. After
 any server API change, run `npm run gen:api` and fix what `npm run typecheck` reports.
 
+
 ## Layout
 
 - `src/app/` — screens (Expo Router). `i/[code]` is the invite deep link; `rooms/[roomId]/` room,
-  invite, settings, paywall; `gatherings/[gatheringId]/` album, camera, import.
+  invite, settings; `paywall` the personal subscription; `gatherings/[gatheringId]/` album, camera,
+  import.
 - `src/api/` — fetch client with token refresh, endpoints, Korean error messages.
 - `src/auth/` — session state, secure token storage, Kakao / Apple sign-in.
-- `src/invite/` — invite code kept while the user logs in.
+- `src/invite/` — invite code kept while the user logs in; Android install referrer.
 - `src/camera/` — app camera and QR scanner (VisionCamera; webcam stand-in for the browser).
 - `src/upload/` — upload queue, device file work, status text.
 - `src/importing/` — "모임 사진 가져오기": candidates, location removal.
 - `src/album/` — limit / lock display logic, viewer, saving originals.
-- `src/billing/` — RevenueCat purchase and restore. `src/push/` — FCM.
+- `src/billing/` — RevenueCat purchase and restore, coverage text. `src/push/` — FCM, where a tap leads.
 - `src/settings/` — device-local settings (cellular upload, save to library).
 - `src/ui/` — theme (`theme.ts`), icons, shared components. Font: Noto Sans KR.

@@ -99,9 +99,9 @@ export default function RoomManageScreen() {
             </Text>
             <Icon name="chevron" size={20} color={colors.grey} />
           </Row>
-          <Row last label="구독" onPress={() => router.push(`/rooms/${roomId}/paywall`)}>
+          <Row last label="구독" onPress={() => router.push(`/paywall?roomId=${roomId}`)}>
             <Text style={[type.bodyMedium, { flex: 1 }]}>구독</Text>
-            <Text style={type.caption}>{subscribed ? '구독 중' : '무료'}</Text>
+            <Text style={type.caption}>{subscribed ? '구독 방' : '무료'}</Text>
             <Icon name="chevron" size={20} color={colors.grey} />
           </Row>
         </View>
@@ -115,11 +115,24 @@ export default function RoomManageScreen() {
             onChange={(gathering) => notify.mutate({ gathering })}
           />
           <SwitchRow
-            last
             title="새 사진"
             description="친구가 올린 사진을 묶어서 알려요"
             value={notifications.newPhoto}
             onChange={(newPhoto) => notify.mutate({ newPhoto })}
+          />
+          <SwitchRow
+            title="한도 임박"
+            description="모임의 무료 장수 한도에 가까워지면 알려요"
+            value={notifications.limit}
+            onChange={(limit) => notify.mutate({ limit })}
+          />
+          {/* One switch for both deletion notices: locked photos, and a room that is no longer subscribed. */}
+          <SwitchRow
+            last
+            title="사진 삭제 예정"
+            description="잠긴 사진이나 방의 사진이 지워지기 전에 알려요"
+            value={notifications.lockedExpiring}
+            onChange={(lockedExpiring) => notify.mutate({ lockedExpiring })}
           />
         </View>
 

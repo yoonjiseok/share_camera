@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Moves subscriptions to grace when the paid period is over, and to expired when grace is over. */
+/** Hourly: subscriptions whose paid period is over become expired. */
 @Component
 public class SubscriptionTransitionJob {
 
@@ -24,7 +24,7 @@ public class SubscriptionTransitionJob {
     public void run() {
         int changed = subscriptionService.runTransitions(Db.now());
         if (changed > 0) {
-            log.info("{} subscription(s) changed status", changed);
+            log.info("{} subscription(s) expired", changed);
         }
     }
 }

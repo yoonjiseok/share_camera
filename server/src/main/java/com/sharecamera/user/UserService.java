@@ -1,13 +1,16 @@
 package com.sharecamera.user;
 
+import com.sharecamera.auth.ProviderUnlinkService;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.photo.PhotoRemover;
+import com.sharecamera.subscription.RoomCoverage;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,10 +25,15 @@ public class UserService {
 
     private final JdbcClient jdbc;
     private final PhotoRemover photoRemover;
+    private final ProviderUnlinkService unlinkService;
+    private final RoomCoverage coverage;
 
-    public UserService(JdbcClient jdbc, PhotoRemover photoRemover) {
+    public UserService(
+            JdbcClient jdbc, PhotoRemover photoRemover, ProviderUnlinkService unlinkService, RoomCoverage coverage) {
         this.jdbc = jdbc;
+        this.coverage = coverage;
         this.photoRemover = photoRemover;
+        this.unlinkService = unlinkService;
     }
 
     public boolean isActive(UUID userId) {
@@ -132,17 +140,28 @@ public class UserService {
     /**
      * Withdrawal (CLAUDE.md "탈퇴"): take out every photo the user uploaded (their files are
      * queued for deletion), erase login identities and device info, blank the nickname.
-     * A subscription the user pays for stays until its paid period ends, as when leaving a room.
+     * A subscriber who withdraws no longer covers their rooms: rooms without another
+     * subscriber stop being subscribed rooms. The store subscription itself is the user's to
+     * cancel in the store; the server cannot end it.
+     *
+     * What the Kakao unlink / Apple token revocation needs is queued here, in the same
+     * transaction; the provider is called after the commit (see ProviderUnlinkService), so
+     * withdrawal succeeds whether or not the provider can be reached.
      */
     @Transactional
     public void withdraw(UUID userId) {
         Instant at = Db.now();
+        // Read before the memberships end; the rooms are re-judged at the end of this method.
+        // Their row locks are taken first, before any gathering lock (lock order: room, gathering).
+        List<UUID> coveredRooms = coverage.hasActiveSubscription(userId) ? coverage.roomsOf(userId) : List.of();
+        coveredRooms.forEach(coverage::lockRoom);
         photoRemover.removeAllOfUploader(userId, at);
         OffsetDateTime now = Db.ts(at);
         jdbc.sql("UPDATE room_members SET left_at = :now WHERE user_id = :id AND left_at IS NULL")
                 .param("now", now)
                 .param("id", userId)
                 .update();
+        unlinkService.enqueue(userId, at);
         jdbc.sql("DELETE FROM auth_identities WHERE user_id = :id").param("id", userId).update();
         jdbc.sql("DELETE FROM devices WHERE user_id = :id").param("id", userId).update();
         jdbc.sql("DELETE FROM refresh_tokens WHERE user_id = :id").param("id", userId).update();
@@ -154,5 +173,8 @@ public class UserService {
                 .param("now", now)
                 .param("id", userId)
                 .update();
+        for (UUID roomId : coveredRooms) {
+            coverage.endedUnlessStillSubscribed(roomId, at);
+        }
     }
 }

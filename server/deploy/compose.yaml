@@ -1,0 +1,58 @@
+# Beta deployment (CLAUDE.md: Amazon Lightsail, Seoul; server and database on one machine).
+#
+# Every secret comes from an env file that lives on the machine only and is never committed.
+# Its variable names are listed in ../README.md ("Deploy (beta)"). Start with:
+#
+#   docker compose --env-file /etc/sharecamera/server.env -f deploy/compose.yaml up -d --build
+#
+# The same file is given twice on purpose: --env-file fills the ${...} placeholders below
+# (the database password and the path of the file itself), env_file passes all of it into
+# the server container.
+name: sharecamera
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sharecamera
+      POSTGRES_USER: ${DB_USERNAME:?set DB_USERNAME in the env file}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in the env file}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Not published: only the server reaches the database, over the compose network.
+
+  server:
+    build:
+      context: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ${SHARECAMERA_ENV_FILE:?set SHARECAMERA_ENV_FILE in the env file to the path of that file}
+    environment:
+      # Fixed by this file: the database is the service above.
+      DB_URL: jdbc:postgresql://db:5432/sharecamera
+      PORT: "8080"
+      # Beta only (CLAUDE.md "정기 작업"): daily database export into the storage bucket.
+      DB_EXPORT_ENABLED: "true"
+    ports:
+      # Loopback only. TLS is terminated in front of this (a reverse proxy on the machine or a
+      # Lightsail load balancer); the invite host must be served over https for app links.
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db-data:

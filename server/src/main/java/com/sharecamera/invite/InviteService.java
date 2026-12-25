@@ -7,6 +7,7 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.room.RoomResponse;
 import com.sharecamera.room.RoomService;
+import com.sharecamera.subscription.RoomCoverage;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Optional;
@@ -35,11 +36,13 @@ public class InviteService {
 
     private final JdbcClient jdbc;
     private final RoomService roomService;
+    private final RoomCoverage coverage;
     private final AppProperties.Invite config;
 
-    public InviteService(JdbcClient jdbc, RoomService roomService, AppProperties properties) {
+    public InviteService(JdbcClient jdbc, RoomService roomService, RoomCoverage coverage, AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
+        this.coverage = coverage;
         this.config = properties.invite();
     }
 
@@ -106,7 +109,8 @@ public class InviteService {
 
     /**
      * Joins the invite's room. Already a member: returns the room unchanged.
-     * Left before: clears left_at. Enforces the room's max members.
+     * Left before: clears left_at. Enforces the room's max members. A subscriber who joins
+     * makes the room a subscribed room.
      */
     @Transactional
     public RoomResponse accept(UUID userId, String code) {
@@ -150,6 +154,10 @@ public class InviteService {
                     .param("userId", userId)
                     .param("now", Db.ts(now))
                     .update();
+        }
+        // CLAUDE.md "구독자가 방에 들어옴": the room's locked photos are all unlocked.
+        if (coverage.hasActiveSubscription(userId)) {
+            coverage.started(roomId);
         }
         return roomService.getRoom(roomId);
     }

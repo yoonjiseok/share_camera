@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/v1/auth")
 public class AuthController {
 
-    public record LoginRequest(String provider, String token) {}
+    /** @param authorizationCode Apple only, optional: lets the server revoke the app's tokens on withdrawal */
+    public record LoginRequest(String provider, String token, String authorizationCode) {}
 
     public record RefreshRequest(String refreshToken) {}
 
@@ -21,7 +22,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public AuthService.LoginResponse login(@RequestBody LoginRequest request) {
-        return authService.login(request.provider(), request.token());
+        return authService.login(request.provider(), request.token(), request.authorizationCode());
     }
 
     @PostMapping("/refresh")

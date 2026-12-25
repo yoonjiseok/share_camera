@@ -17,12 +17,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * The four notification kinds of CLAUDE.md "알림". Decides who gets what and hands the
- * messages to the PushSender.
+ * The notification kinds of CLAUDE.md "알림". Decides who gets what and hands the messages
+ * to the PushSender.
  *
- * "gathering started" and "new photos" respect the member's per-room switches
- * (room_members.notify_gathering / notify_new_photo). The other two kinds have no switch
- * column in the schema and go to every current member.
+ * Every kind respects the member's per-room switch: notify_gathering, notify_new_photo,
+ * notify_limit, and notify_locked_expiring. The last one is the "삭제 예정" switch and covers
+ * both deletion notices (locked photos expiring, grace period ending).
  *
  * Sending happens on a background thread so a slow push provider never delays an API
  * response. A failed push is only logged: notifications are best effort.
@@ -34,6 +34,7 @@ public class PushNotifier {
     public static final String KIND_NEW_PHOTOS = "new_photos";
     public static final String KIND_LIMIT_APPROACHING = "limit_approaching";
     public static final String KIND_LOCKED_EXPIRING = "locked_expiring";
+    public static final String KIND_GRACE_EXPIRING = "grace_expiring";
 
     private static final Logger log = LoggerFactory.getLogger(PushNotifier.class);
 
@@ -104,7 +105,7 @@ public class PushNotifier {
         });
     }
 
-    /** To every current member: the gathering is close to the free limit. */
+    /** To members with the limit switch on: the gathering is close to the free limit. */
     public void limitApproaching(UUID gatheringId, int photoCount, int limit) {
         inBackground(() -> {
             Optional<GatheringInfo> gathering = gathering(gatheringId);
@@ -114,19 +115,32 @@ public class PushNotifier {
             UUID roomId = gathering.get().roomId();
             String body = "이번 모임 사진이 " + photoCount + "장이에요. 무료는 " + limit + "장까지 볼 수 있고, 넘는 사진은 잠겨요.";
             send(
-                    tokens(recipients(roomId, "")),
+                    tokens(recipients(roomId, "AND m.notify_limit")),
                     new PushMessage(
                             gathering.get().roomName(), body, data(KIND_LIMIT_APPROACHING, roomId, gatheringId)));
         });
     }
 
-    /** To every current member: locked photos of the room are about to be deleted. */
+    /** To members with the deletion-notice switch on: locked photos of the room are about to be deleted. */
     public void lockedPhotosExpiring(UUID roomId, int photoCount, Duration timeLeft) {
         inBackground(() -> {
             String body = "잠긴 사진 " + photoCount + "장이 " + timeLeft.toDays() + "일 뒤 삭제돼요. 구독하면 모두 볼 수 있어요.";
             send(
-                    tokens(recipients(roomId, "")),
+                    tokens(recipients(roomId, "AND m.notify_locked_expiring")),
                     new PushMessage(roomName(roomId), body, data(KIND_LOCKED_EXPIRING, roomId, null)));
+        });
+    }
+
+    /**
+     * To members with the deletion-notice switch on: the room is no longer a subscribed room
+     * and its grace period is about to end, after which the free retention applies to old gatherings.
+     */
+    public void graceExpiring(UUID roomId, Duration timeLeft) {
+        inBackground(() -> {
+            String body = "구독 중인 멤버가 없어서 " + timeLeft.toDays() + "일 뒤부터 오래된 모임 사진이 삭제돼요. 구독하면 계속 보관돼요.";
+            send(
+                    tokens(recipients(roomId, "AND m.notify_locked_expiring")),
+                    new PushMessage(roomName(roomId), body, data(KIND_GRACE_EXPIRING, roomId, null)));
         });
     }
 

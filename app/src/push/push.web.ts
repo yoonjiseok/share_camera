@@ -1,5 +1,5 @@
 // Browser preview only: there are no push notifications. Screens still reload on focus.
-export type PushTarget = { roomId?: string; gatheringId?: string };
+import type { PushTarget } from './target';
 
 export async function registerPush(): Promise<void> {}
 

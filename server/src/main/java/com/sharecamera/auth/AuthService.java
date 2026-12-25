@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +32,11 @@ public class AuthService {
 
     private record ResolvedUser(UUID userId, boolean created) {}
 
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
     private final SocialTokenVerifier verifier;
+    private final ProviderAccountClient providerClient;
+    private final TokenCipher cipher;
     private final TokenService tokenService;
     private final UserService userService;
     private final JdbcClient jdbc;
@@ -39,12 +45,16 @@ public class AuthService {
 
     public AuthService(
             SocialTokenVerifier verifier,
+            ProviderAccountClient providerClient,
+            TokenCipher cipher,
             TokenService tokenService,
             UserService userService,
             JdbcClient jdbc,
             TransactionTemplate tx,
             AppProperties properties) {
         this.verifier = verifier;
+        this.providerClient = providerClient;
+        this.cipher = cipher;
         this.tokenService = tokenService;
         this.userService = userService;
         this.jdbc = jdbc;
@@ -52,7 +62,7 @@ public class AuthService {
         this.refreshTokenTtl = properties.auth().refreshTokenTtl();
     }
 
-    public LoginResponse login(String providerValue, String token) {
+    public LoginResponse login(String providerValue, String token, String authorizationCode) {
         AuthProvider provider = AuthProvider.fromWire(providerValue);
         if (token == null || token.isBlank()) {
             throw new ApiException(ErrorCode.VALIDATION, "로그인 정보가 비어 있어요.");
@@ -63,8 +73,20 @@ public class AuthService {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인 정보를 확인할 수 없어요. 다시 로그인해 주세요.");
         }
 
+        String appleRefreshTokenEnc = appleRefreshToken(provider, providerUserId, authorizationCode);
+
         return tx.execute(status -> {
             ResolvedUser resolved = findOrCreateUser(provider, providerUserId);
+            if (appleRefreshTokenEnc != null) {
+                jdbc.sql("""
+                                UPDATE auth_identities SET apple_refresh_token_enc = :token
+                                 WHERE provider = :provider AND provider_user_id = :providerUserId
+                                """)
+                        .param("token", appleRefreshTokenEnc)
+                        .param("provider", provider.wire())
+                        .param("providerUserId", providerUserId)
+                        .update();
+            }
             TokenPair tokens = issueTokens(resolved.userId());
             return new LoginResponse(
                     tokens.accessToken(),
@@ -72,6 +94,35 @@ public class AuthService {
                     userService.get(resolved.userId()),
                     resolved.created());
         });
+    }
+
+    /**
+     * Apple requires the app's tokens to be revoked when the account is deleted, which needs a
+     * refresh token. It is obtained here from the login's authorization code and returned
+     * encrypted. Optional by design: without the code, without the Apple keys, or when
+     * Apple cannot be reached, the login goes on and null is returned.
+     */
+    private String appleRefreshToken(AuthProvider provider, String providerUserId, String authorizationCode) {
+        if (provider != AuthProvider.APPLE
+                || authorizationCode == null
+                || authorizationCode.isBlank()
+                || !providerClient.appleEnabled()
+                || !cipher.enabled()) {
+            return null;
+        }
+        try {
+            ProviderAccountClient.AppleTokens tokens = providerClient.exchangeAppleCode(authorizationCode);
+            // The code must belong to the account that is logging in.
+            if (!providerUserId.equals(tokens.subject())) {
+                log.warn("Apple authorization code belongs to another account than the identity token; ignored");
+                return null;
+            }
+            return cipher.encrypt(tokens.refreshToken());
+        } catch (RuntimeException e) {
+            // Type only: the message could contain the code or a token.
+            log.warn("Apple authorization code exchange failed: {}", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /** Rotation: the presented refresh token is revoked and a new pair is issued. */

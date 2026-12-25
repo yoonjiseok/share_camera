@@ -3,6 +3,7 @@ package com.sharecamera;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.sharecamera.photo.DailyPhotoJobs;
 import com.sharecamera.push.NewPhotoBatcher;
 import com.sharecamera.push.PushMessage;
@@ -14,7 +15,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-/** The four notification kinds and the per-room switches. Pushes are recorded instead of sent to FCM. */
+/** The notification kinds and the per-room switches, one per kind. Pushes are recorded instead of sent to FCM. */
 class NotificationTest extends IntegrationTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
@@ -37,6 +38,8 @@ class NotificationTest extends IntegrationTest {
         Response detail = get("/v1/rooms/" + roomId, friend.accessToken());
         assertThat(detail.body().get("notifications").get("gathering").asBoolean()).isTrue();
         assertThat(detail.body().get("notifications").get("newPhoto").asBoolean()).isTrue();
+        assertThat(detail.body().get("notifications").get("limit").asBoolean()).isTrue();
+        assertThat(detail.body().get("notifications").get("lockedExpiring").asBoolean()).isTrue();
 
         Response changed = patch("/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("newPhoto", false));
         assertThat(changed.status()).isEqualTo(200);
@@ -55,7 +58,111 @@ class NotificationTest extends IntegrationTest {
         assertThat(get("/v1/rooms/" + roomId, owner.accessToken()).body().get("notifications").get("gathering").asBoolean())
                 .isTrue();
 
+        // Every kind has its own switch; fields left out stay as they are.
+        Response kinds = patch(
+                "/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("limit", false, "lockedExpiring", false));
+        assertThat(kinds.status()).isEqualTo(200);
+        assertThat(kinds.body().get("gathering").asBoolean()).isFalse();
+        assertThat(kinds.body().get("newPhoto").asBoolean()).isTrue();
+        assertThat(kinds.body().get("limit").asBoolean()).isFalse();
+        assertThat(kinds.body().get("lockedExpiring").asBoolean()).isFalse();
+        Response limitBack = patch("/v1/rooms/" + roomId + "/notifications", friend.accessToken(), Map.of("limit", true));
+        assertThat(limitBack.body().get("limit").asBoolean()).isTrue();
+        assertThat(limitBack.body().get("lockedExpiring").asBoolean()).isFalse();
+        JsonNode stored = get("/v1/rooms/" + roomId, friend.accessToken()).body().get("notifications");
+        assertThat(stored.get("limit").asBoolean()).isTrue();
+        assertThat(stored.get("lockedExpiring").asBoolean()).isFalse();
+
         assertError(patch("/v1/rooms/" + roomId + "/notifications", outsider.accessToken(), Map.of("gathering", false)), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void theLimitWarningAndTheDeletionNoticeCanBeSwitchedOff() throws Exception {
+        Session owner = newUser("방장");
+        Session friend = newUser("친구");
+        Session muted = newUser("알림 끈 친구");
+        String roomId = createRoom(owner, "우리 방");
+        join(friend, roomId, owner);
+        join(muted, roomId, owner);
+        String friendToken = registerDevice(friend);
+        String mutedToken = registerDevice(muted);
+        patch("/v1/rooms/" + roomId + "/notifications", muted.accessToken(), Map.of("limit", false, "lockedExpiring", false));
+        String gatheringId = startLimitedGathering(owner, roomId);
+        seedReadyPhotos(gatheringId, owner, 79);
+        uploadPhoto(owner, gatheringId);
+        seedReadyPhotos(gatheringId, owner, 20);
+        String locked = uploadPhoto(owner, gatheringId).get("id").asText();
+        assertThat(photoLocked(locked)).isTrue();
+        Instant now = Instant.now();
+        setLockExpiry(locked, now.plus(Duration.ofHours(60)));
+
+        dailyJobs.notifyLockedPhotosExpiring(now);
+
+        await().atMost(WAIT).untilAsserted(() -> assertThat(pushes.kindsTo(friendToken))
+                .contains("limit_approaching", "locked_expiring"));
+        // Sent on one thread in order, so by now the muted member would have had both.
+        assertThat(pushes.kindsTo(mutedToken)).doesNotContain("limit_approaching", "locked_expiring");
+        // Other kinds still reach the member.
+        assertThat(pushes.kindsTo(mutedToken)).contains("gathering_started");
+    }
+
+    @Test
+    void theRoomIsToldOnceBeforeTheGraceAfterItsCoverageEndedIsOver() throws Exception {
+        Session owner = newUser("방장");
+        Session friend = newUser("친구");
+        Session muted = newUser("알림 끈 친구");
+        String roomId = createRoom(owner, "우리 방");
+        join(friend, roomId, owner);
+        join(muted, roomId, owner);
+        String ownerToken = registerDevice(owner);
+        String friendToken = registerDevice(friend);
+        String mutedToken = registerDevice(muted);
+        // The deletion notice ("삭제 예정") switch covers this kind too.
+        patch("/v1/rooms/" + roomId + "/notifications", muted.accessToken(), Map.of("lockedExpiring", false));
+        String gatheringId = startGathering(owner, roomId);
+        String photoId = uploadPhoto(owner, gatheringId).get("id").asText();
+        // A room without any photo has nothing to lose and is not notified.
+        String emptyRoom = createRoom(owner, "빈 방");
+        String storeRef = subscribe(owner, roomId);
+        Instant now = Instant.now();
+        assertThat(dailyJobs.notifyGraceEnding(now)).isZero();
+
+        // The only subscriber's period ends: both rooms stop being subscribed rooms.
+        webhook(revenueCatEvent("EXPIRATION", "evt-" + UUID.randomUUID(), owner.userId(), storeRef, null));
+        assertThat(coverageEndedAt(roomId)).isNotNull();
+        assertThat(coverageEndedAt(emptyRoom)).isNotNull();
+
+        // Configured grace is 30 days and the notice 3 days: 26 days after the end is too early.
+        setCoverageEndedAgo(roomId, "26 days");
+        setCoverageEndedAgo(emptyRoom, "28 days");
+        assertThat(dailyJobs.notifyGraceEnding(now)).isZero();
+
+        setCoverageEndedAgo(roomId, "28 days");
+        assertThat(dailyJobs.notifyGraceEnding(now)).isEqualTo(1);
+
+        await().atMost(WAIT).untilAsserted(() -> assertThat(pushes.kindsTo(friendToken)).contains("grace_expiring"));
+        await().atMost(WAIT).untilAsserted(() -> assertThat(pushes.kindsTo(ownerToken)).contains("grace_expiring"));
+        PushMessage message = pushes.to(friendToken).stream()
+                .filter(m -> m.data().get("kind").equals("grace_expiring"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(message.title()).isEqualTo("우리 방");
+        assertThat(message.body()).contains("3일").contains("삭제");
+        assertThat(message.data()).containsEntry("roomId", roomId).doesNotContainKey("gatheringId");
+        assertThat(pushes.kindsTo(mutedToken)).doesNotContain("grace_expiring");
+
+        // The next daily runs do not repeat it, and announcing removes nothing.
+        assertThat(dailyJobs.notifyGraceEnding(now.plus(Duration.ofDays(1)))).isZero();
+        assertThat(pushes.kindsTo(friendToken).stream().filter("grace_expiring"::equals)).hasSize(1);
+        assertThat(photoStatus(photoId)).isEqualTo("ready");
+
+        // Covered again and ended again: a new coverage end with its own notice.
+        subscribe(friend, roomId);
+        assertThat(coverageEndedAt(roomId)).isNull();
+        assertThat(dailyJobs.notifyGraceEnding(now)).isZero();
+        assertThat(post("/v1/rooms/" + roomId + "/leave", friend.accessToken(), null).status()).isEqualTo(204);
+        setCoverageEndedAgo(roomId, "28 days");
+        assertThat(dailyJobs.notifyGraceEnding(now)).isEqualTo(1);
     }
 
     @Test

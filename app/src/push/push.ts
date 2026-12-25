@@ -11,14 +11,12 @@ import {
 import { PermissionsAndroid, Platform } from 'react-native';
 
 import { api } from '../api';
+import { type PushTarget, toPushTarget } from './target';
 
 // Push notifications through Firebase Cloud Messaging. The browser preview uses push.web.ts.
 // Every call is guarded: without the Firebase config files the native side is not
 // initialised and these functions quietly do nothing.
 // The push token is never logged.
-
-// Where a notification leads. The server puts these in the message's data payload.
-export type PushTarget = { roomId?: string; gatheringId?: string };
 
 type Handlers = {
   // The user tapped a notification.
@@ -28,11 +26,6 @@ type Handlers = {
 };
 
 let registeredToken: string | null = null;
-
-function toTarget(data: Record<string, unknown> | undefined): PushTarget {
-  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
-  return { roomId: text(data?.roomId), gatheringId: text(data?.gatheringId) };
-}
 
 async function allowed(): Promise<boolean> {
   if (Platform.OS === 'android') {
@@ -72,7 +65,7 @@ export function subscribePush({ onOpen, onForeground }: Handlers): () => void {
     const messaging = getMessaging();
     const unsubscribe = [
       onMessage(messaging, () => onForeground()),
-      onNotificationOpenedApp(messaging, (message) => onOpen(toTarget(message.data))),
+      onNotificationOpenedApp(messaging, (message) => onOpen(toPushTarget(message.data))),
       onTokenRefresh(messaging, (token) => {
         registeredToken = token;
         void api.registerDevice(Platform.OS === 'ios' ? 'ios' : 'android', token).catch(() => {});
@@ -80,7 +73,7 @@ export function subscribePush({ onOpen, onForeground }: Handlers): () => void {
     ];
     // The app was launched by tapping a notification.
     void getInitialNotification(messaging)
-      .then((message) => message && onOpen(toTarget(message.data)))
+      .then((message) => message && onOpen(toPushTarget(message.data)))
       .catch(() => {});
     return () => unsubscribe.forEach((stop) => stop());
   } catch {

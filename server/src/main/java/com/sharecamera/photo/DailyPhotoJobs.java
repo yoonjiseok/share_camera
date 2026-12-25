@@ -3,6 +3,7 @@ package com.sharecamera.photo;
 import com.sharecamera.common.Db;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.push.PushNotifier;
+import com.sharecamera.subscription.RoomCoverage;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -30,13 +31,21 @@ public class DailyPhotoJobs {
     private final JdbcClient jdbc;
     private final PhotoRemover remover;
     private final PushNotifier pushNotifier;
+    private final RoomCoverage coverage;
+    private final Duration grace;
     private final Duration deletionNotice;
 
     public DailyPhotoJobs(
-            JdbcClient jdbc, PhotoRemover remover, PushNotifier pushNotifier, AppProperties properties) {
+            JdbcClient jdbc,
+            PhotoRemover remover,
+            PushNotifier pushNotifier,
+            RoomCoverage coverage,
+            AppProperties properties) {
         this.jdbc = jdbc;
         this.remover = remover;
         this.pushNotifier = pushNotifier;
+        this.coverage = coverage;
+        this.grace = properties.subscription().grace();
         this.deletionNotice = properties.limit().deletionNotice();
     }
 
@@ -46,6 +55,7 @@ public class DailyPhotoJobs {
         step("locked photo expiry", () -> removeExpiredLockedPhotos(now));
         step("free retention", () -> removePhotosPastFreeRetention(now));
         step("deletion notice", () -> notifyLockedPhotosExpiring(now));
+        step("grace ending notice", () -> notifyGraceEnding(now));
         step("pending cleanup", () -> remover.deleteStalePending(now));
     }
 
@@ -91,6 +101,21 @@ public class DailyPhotoJobs {
             pushNotifier.lockedPhotosExpiring(room.roomId(), room.photoCount(), deletionNotice);
         }
         return expiring.size();
+    }
+
+    /**
+     * Tells each room that stopped being a subscribed room, and whose grace period (30 days)
+     * ends within the notice period (3 days), that the free retention is about to apply to
+     * its old gatherings. Once per coverage end; nothing is removed here.
+     *
+     * @return number of rooms notified
+     */
+    public int notifyGraceEnding(Instant now) {
+        List<UUID> rooms = coverage.claimGraceEndingNotices(now, grace, deletionNotice);
+        for (UUID roomId : rooms) {
+            pushNotifier.graceExpiring(roomId, deletionNotice);
+        }
+        return rooms.size();
     }
 
     private interface Step {

@@ -9,7 +9,8 @@ import org.springframework.web.client.RestClient;
 
 /**
  * Posts {"text": "..."} to the operator's webhook URL (the format chat tools' incoming
- * webhooks accept). Only ids and the reason are sent; no nickname, no file address.
+ * webhooks accept). Only internal ids and the reason are sent; no nickname, no file address,
+ * no login identifier.
  */
 public class WebhookOperatorNotifier implements OperatorNotifier {
 
@@ -33,6 +34,19 @@ public class WebhookOperatorNotifier implements OperatorNotifier {
                 + " reporter=" + notice.reporterId()
                 + " target=" + notice.targetUserId()
                 + "\n사유: " + notice.reason();
+        post(text);
+    }
+
+    @Override
+    public void unlinkGaveUp(UnlinkNotice notice) {
+        post("[연결 끊기 실패] unlink=" + notice.unlinkId()
+                + " user=" + notice.userId()
+                + " provider=" + notice.provider()
+                + " attempts=" + notice.attempts()
+                + "\n탈퇴한 사용자의 로그인 제공자 연결을 끊지 못했어요. 제공자 콘솔에서 확인이 필요해요.");
+    }
+
+    private void post(String text) {
         restClient.post()
                 .uri(webhookUrl)
                 .contentType(MediaType.APPLICATION_JSON)

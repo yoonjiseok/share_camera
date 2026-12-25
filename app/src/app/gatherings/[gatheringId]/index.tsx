@@ -10,8 +10,10 @@ import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import type { Photo, PhotoSort } from '../../../api/types';
 import { useAuth } from '../../../auth/AuthContext';
+import { coveredBy } from '../../../billing/coverage';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { useEndGathering } from '../../../gathering/useEndGathering';
+import { importAvailability } from '../../../importing/deadline';
 import { Alert } from '../../../ui/alert';
 import {
   Banner,
@@ -26,7 +28,7 @@ import {
   Sheet,
   SheetItem,
 } from '../../../ui/components';
-import { formatDate } from '../../../ui/format';
+import { formatDate, formatDateTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
 import { LockTile, MoreTile, PhotoThumb } from '../../../ui/PhotoThumb';
 import { colors, font, radius, spacing, type } from '../../../ui/theme';
@@ -67,6 +69,12 @@ export default function AlbumScreen() {
     queryFn: () => api.getRoom(roomId as string),
     enabled: roomId !== undefined,
   });
+  // Who covers the room and until when its photos are kept. Extra information only.
+  const coverage = useQuery({
+    queryKey: ['coverage', roomId],
+    queryFn: () => api.getRoomCoverage(roomId as string),
+    enabled: roomId !== undefined,
+  });
   const photos = useInfiniteQuery({
     queryKey: ['photos', gatheringId, { uploaderId, sort }],
     queryFn: ({ pageParam }) => api.listPhotos(gatheringId, { uploaderId, sort, cursor: pageParam, limit: PAGE_SIZE }),
@@ -94,7 +102,12 @@ export default function AlbumScreen() {
   const summary = limitSummary(detail);
   const members = room.data?.members ?? [];
   const lockExpiry = earliestLockExpiry(all);
-  const paywall = `/rooms/${detail.roomId}/paywall?gatheringId=${detail.id}` as const;
+  const paywall = `/paywall?roomId=${detail.roomId}&gatheringId=${detail.id}` as const;
+  const importing = importAvailability(detail);
+  const countOf = (userId: string) => detail.uploaderCounts.find((entry) => entry.userId === userId)?.count;
+  const covered = coverage.data?.subscribed ?? false;
+  // Set when the room stopped being a subscribed room: existing photos are kept until then.
+  const keptUntil = !covered ? (coverage.data?.retentionUntil ?? null) : null;
   const tileSize = gridWidth > 0 ? Math.floor((gridWidth - GAP * (COLUMNS - 1)) / COLUMNS) : 0;
   const selectedPhotos = selected ? viewable.filter((photo) => selected.has(photo.id)) : [];
   const allMine = selectedPhotos.length > 0 && selectedPhotos.every((photo) => photo.mine);
@@ -266,14 +279,18 @@ export default function AlbumScreen() {
               onPress={() => setSort(sort === 'recent' ? 'hearts' : 'recent')}
             />
             <Chip label={`전체 ${summary.used}`} selected={!uploaderId} onPress={() => setUploaderId(undefined)} />
-            {members.map((member) => (
-              <Chip
-                key={member.userId}
-                label={member.userId === myId ? '나' : (member.nickname ?? '새 친구')}
-                selected={uploaderId === member.userId}
-                onPress={() => setUploaderId(member.userId)}
-              />
-            ))}
+            {members.map((member) => {
+              const name = member.userId === myId ? '나' : (member.nickname ?? '새 친구');
+              const count = countOf(member.userId);
+              return (
+                <Chip
+                  key={member.userId}
+                  label={count === undefined ? name : `${name} ${count}`}
+                  selected={uploaderId === member.userId}
+                  onPress={() => setUploaderId(member.userId)}
+                />
+              );
+            })}
           </ScrollView>
         </View>
 
@@ -292,6 +309,18 @@ export default function AlbumScreen() {
             action="구독 보기"
             onAction={() => router.push(paywall)}
           />
+        ) : keptUntil ? (
+          <Banner
+            tone="neutral"
+            title={`${formatDate(keptUntil)}까지 보관돼요`}
+            message="지금은 구독 방이 아니에요. 그 뒤에는 무료 보관 규칙이 적용돼요"
+            action="구독 보기"
+            onAction={() => router.push(paywall)}
+          />
+        ) : covered && coverage.data ? (
+          <Text style={type.small}>
+            {coveredBy(coverage.data, members, myId)}으로 장수 제한 없이 계속 보관하는 방이에요.
+          </Text>
         ) : null}
 
         <UploadNotice gatheringId={detail.id} />
@@ -330,9 +359,11 @@ export default function AlbumScreen() {
                       ? undefined
                       : open
                         ? '카메라로 찍으면 바로 여기에 모여요.'
-                        : '기본 카메라로 찍은 사진이 있다면 가져와 보세요.'
+                        : importing === 'ended'
+                          ? '모임 사진을 가져올 수 있는 기간이 끝났어요.'
+                          : '기본 카메라로 찍은 사진이 있다면 가져와 보세요.'
                   }>
-                  {!uploaderId && !open && (
+                  {!uploaderId && importing === 'open' && (
                     <Button
                       title="모임 사진 가져오기"
                       variant="dark"
@@ -410,7 +441,7 @@ export default function AlbumScreen() {
           }}
         />
         <SheetItem title="모임 전체를 원본으로 저장" icon="download" onPress={() => void save('all')} />
-        {!open && (
+        {importing === 'open' && (
           <SheetItem
             title="모임 사진 가져오기"
             icon="image"
@@ -419,6 +450,13 @@ export default function AlbumScreen() {
               router.push(`/gatherings/${detail.id}/import`);
             }}
           />
+        )}
+        {importing === 'ended' && (
+          <Text style={[type.caption, { paddingVertical: spacing.sm }]}>
+            모임 사진 가져오기는{' '}
+            {detail.importDeadline ? `${formatDateTime(detail.importDeadline)}에 ` : ''}끝났어요. 모임이 끝난 뒤 정해진
+            기간에만 가져올 수 있어요.
+          </Text>
         )}
         {open && (
           <SheetItem

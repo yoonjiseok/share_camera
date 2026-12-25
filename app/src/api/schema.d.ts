@@ -48,12 +48,32 @@ export interface paths {
         get: operations["getMe"];
         put?: never;
         post?: never;
-        /** Withdraw. Access and refresh tokens stop working immediately. */
+        /**
+         * Withdraw. Access and refresh tokens stop working immediately.
+         * @description Also disconnects the app from the user's Kakao / Apple account when the server is configured for it (Kakao unlink; Apple token revocation, which needs the `authorizationCode` sent at login). The provider call never fails this request: it is retried in the background.
+         */
         delete: operations["withdraw"];
         options?: never;
         head?: never;
         /** Update nickname / profile color, or confirm age. Omitted fields are unchanged. */
         patch: operations["updateMe"];
+        trace?: never;
+    };
+    "/v1/me/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own subscription and the numbers to show on the paywall */
+        get: operations["getMySubscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/devices": {
@@ -139,7 +159,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** The room's subscription state and the price to show */
+        /** Whether the room is a subscribed room, thanks to whom, and the numbers to show */
         get: operations["getRoomSubscription"];
         put?: never;
         post?: never;
@@ -160,6 +180,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Leave the room. When the caller was the room's last subscriber, the room stops being a subscribed room (`coverageEndedAt` is set). */
         post: operations["leaveRoom"];
         delete?: never;
         options?: never;
@@ -469,19 +490,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/dev/rooms/{roomId}/subscription": {
+    "/v1/dev/me/subscription": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                roomId: components["parameters"]["RoomId"];
-            };
+            path?: never;
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /** LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile `local`; on any other server this path answers 404. Switches the room's subscription on (paid by the caller) or off (straight to `expired`). */
-        post: operations["devSetRoomSubscription"];
+        /** LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile `local`; on any other server this path answers 404. Switches the caller's own subscription on (30 days) or off (expired at once), through the same code paths as a store purchase and a store expiration. */
+        post: operations["devSetMySubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/i/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        /** The invite link itself, as a small Korean HTML page for people who open it without the app (with the app installed, the operating system opens the app instead). Shows the room name and member count of a usable invite, store buttons and an "앱에서 열기" link (`sharecamera://i/{code}`). No login, no photos, no scripts. */
+        get: operations["inviteLandingPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/apple-app-site-association": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** iOS universal links file for `/i/*`, generated from configuration */
+        get: operations["appleAppSiteAssociation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/assetlinks.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Android app links file, generated from configuration */
+        get: operations["androidAssetLinks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -494,7 +566,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "ALREADY_SUBSCRIBED_ELSEWHERE" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -503,6 +575,8 @@ export interface components {
             provider: "kakao" | "apple";
             /** @description Kakao access token, or Apple identity token (JWT). */
             token: string;
+            /** @description Apple only, optional: the authorization code of the same Sign in with Apple login. The server exchanges it for a refresh token so that it can revoke the app's tokens at Apple when the user withdraws. Ignored for Kakao and when the server is not configured for it; a failed exchange does not fail the login. */
+            authorizationCode?: string;
         };
         LoginResponse: {
             accessToken: string;
@@ -558,7 +632,7 @@ export interface components {
             openGatheringId: string | null;
             /** Format: date-time */
             createdAt: string;
-            /** @description True while a subscription's benefits are in force for the room: during the paid period and during the grace period after it. */
+            /** @description True while the room is a subscribed room: at least one current member has an active subscription. No photo limit, no locking, photos are kept. */
             subscribed: boolean;
         };
         RoomList: {
@@ -579,16 +653,22 @@ export interface components {
             openGathering: components["schemas"]["Gathering"] | null;
             notifications: components["schemas"]["RoomNotifications"];
         };
-        /** @description The caller's notification switches for one room. */
+        /** @description The caller's notification switches for one room, one per notification kind. */
         RoomNotifications: {
-            /** @description "Gathering started" pushes. */
+            /** @description "Gathering started" pushes (`gathering_started`). */
             gathering: boolean;
-            /** @description "New photos" pushes. */
+            /** @description "New photos" pushes (`new_photos`). */
             newPhoto: boolean;
+            /** @description "Close to the free limit" pushes (`limit_approaching`). */
+            limit: boolean;
+            /** @description Deletion notices: locked photos about to be deleted (`locked_expiring`) and old photos about to be deleted because the room is no longer a subscribed room (`grace_expiring`). */
+            lockedExpiring: boolean;
         };
         UpdateNotificationsRequest: {
             gathering?: boolean;
             newPhoto?: boolean;
+            limit?: boolean;
+            lockedExpiring?: boolean;
         };
         Invite: {
             code: string;
@@ -627,7 +707,7 @@ export interface components {
             gatherings: components["schemas"]["Gathering"][];
         };
         GatheringDetail: components["schemas"]["Gathering"] & {
-            /** @description Free photo limit that applies to this gathering. Null when the room is subscribed or the gathering is exempt. */
+            /** @description Free photo limit that applies to new uploads of this gathering. Null only while the room is a subscribed room or the gathering is exempt. */
             photoLimit: number | null;
             /** @description Ready photos that are not locked. */
             visibleCount: number;
@@ -635,6 +715,18 @@ export interface components {
             lockedCount: number;
             /** @description True for the room's first gathering, which has no limit. */
             limitExempt: boolean;
+            /**
+             * Format: date-time
+             * @description When uploads into the closed gathering stop being accepted (`endedAt` plus the import window). Null while the gathering is open.
+             */
+            importDeadline: string | null;
+            /** @description Ready photos per uploader as the caller's album shows them, most photos first. Locked photos count; photos of users the caller blocked are left out. */
+            uploaderCounts: components["schemas"]["UploaderCount"][];
+        };
+        UploaderCount: {
+            /** Format: uuid */
+            userId: string;
+            count: number;
         };
         StartUploadRequest: {
             /** @description Hash of the original file (hex or base64), used to avoid uploading the same photo twice. */
@@ -648,7 +740,10 @@ export interface components {
             height: number;
             /** @description Must start with `image/`. */
             mimeType: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the photo was taken. Decides whether a `camera` photo is still accepted after its gathering closed.
+             */
             takenAt: string;
             /** @enum {string} */
             source: "camera" | "import";
@@ -745,24 +840,50 @@ export interface components {
         BlockList: {
             users: components["schemas"]["BlockedUser"][];
         };
-        Subscription: {
+        /** @description The caller's own subscription. A subscription belongs to a person. */
+        MySubscription: {
             /**
-             * @description `none`: never subscribed. `active`: paid period running. `grace`: paid period over, photos can still be downloaded and the free rules are not applied yet. `expired`: the free rules apply.
+             * @description `none`: never subscribed. `active`: paid period running; every room the caller is a member of is a subscribed room. `expired`: the paid period is over.
              * @enum {string}
              */
-            status: "none" | "active" | "grace" | "expired";
-            /** Format: uuid */
-            payerId: string | null;
-            /** @description Whether the caller is the payer. */
-            mine: boolean;
-            /** Format: date-time */
+            status: "none" | "active" | "expired";
+            /**
+             * Format: date-time
+             * @description End of the current (or last) paid period. Null for `none`.
+             */
             currentPeriodEnd: string | null;
-            /** Format: date-time */
-            graceUntil: string | null;
             /** @description Monthly price to show, in won. */
             priceKrw: number;
-            /** @description True when the caller already pays for another room. One person pays for one room, so the app must not start a purchase for this room. */
-            subscribedElsewhere: boolean;
+            /** @description Days a room that is not subscribed keeps a gathering's photos after it ended. */
+            freeRetentionDays: number;
+            /** @description Days a locked photo is kept before it is deleted. */
+            lockRetentionDays: number;
+            /** @description Days after a room stopped being a subscribed room during which its existing photos are still kept. */
+            graceDays: number;
+        };
+        /** @description Whether a room is a subscribed room, and thanks to whom. */
+        RoomCoverage: {
+            /** @description At least one current member has an active subscription. Same as `Room.subscribed`. */
+            subscribed: boolean;
+            /** @description The caller is one of those members. */
+            coveredByMe: boolean;
+            /** @description The current members with an active subscription, in the order they joined. */
+            subscriberIds: string[];
+            /**
+             * Format: date-time
+             * @description When the room stopped being a subscribed room (the last subscriber's period ended, or they left or withdrew). Null while subscribed and for a room that never was.
+             */
+            coverageEndedAt: string | null;
+            /**
+             * Format: date-time
+             * @description `coverageEndedAt` plus `graceDays`: until then the room's existing photos are kept as before; after it the free retention applies. Null when `coverageEndedAt` is null.
+             */
+            retentionUntil: string | null;
+            /** @description Monthly price to show, in won. */
+            priceKrw: number;
+            freeRetentionDays: number;
+            lockRetentionDays: number;
+            graceDays: number;
         };
         DevSubscriptionRequest: {
             active: boolean;
@@ -959,6 +1080,27 @@ export interface operations {
                 };
             };
             400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getMySubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySubscription"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -1162,13 +1304,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Subscription state. */
+            /** @description The room's coverage. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Subscription"];
+                    "application/json": components["schemas"]["RoomCoverage"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1514,7 +1656,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`): `camera` needs an open gathering; `import` is also accepted for a configured time (24 hours) after the gathering closed. */
+            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`). An open gathering accepts both sources. A closed one accepts uploads until its `importDeadline` (24 hours after it closed): `import` always, `camera` only when `takenAt` lies between the gathering's `startedAt` and `endedAt` (a photo taken during the gathering that was still waiting to upload). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1828,13 +1970,11 @@ export interface operations {
             };
         };
     };
-    devSetRoomSubscription: {
+    devSetMySubscription: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                roomId: components["parameters"]["RoomId"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -1843,28 +1983,91 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The room's subscription after the switch. */
+            /** @description The caller's subscription after the switch. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Subscription"];
+                    "application/json": components["schemas"]["MySubscription"];
                 };
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The caller already pays for another room, or this room is already paid for by another member (`ALREADY_SUBSCRIBED_ELSEWHERE`). */
-            409: {
+        };
+    };
+    inviteLandingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. For an expired or replaced invite it says so and shows neither the room nor the open-in-app link. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "text/html": string;
                 };
             };
+            /** @description Unknown code; also an HTML page. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    appleAppSiteAssociation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The association file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    androidAssetLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statement list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
 }

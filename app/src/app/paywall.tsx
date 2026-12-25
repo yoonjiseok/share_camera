@@ -3,24 +3,25 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
-import { api } from '../../../api';
-import { errorMessage } from '../../../api/errors';
-import { useAuth } from '../../../auth/AuthContext';
+import { api } from '../api';
+import { errorMessage } from '../api/errors';
+import { useAuth } from '../auth/AuthContext';
+import { coveredBy, daysText } from '../billing/coverage';
 import {
   BillingError,
   billingAvailable,
   getStorePrice,
   openSubscriptionManagement,
-  purchaseRoomSubscription,
-  restoreRoomSubscription,
+  purchaseSubscription,
+  restoreSubscription,
   storeName,
-} from '../../../billing/purchases';
-import { Alert } from '../../../ui/alert';
-import { Button, ErrorState, IconButton, Loading, Screen } from '../../../ui/components';
-import { formatDate, formatMonthlyPrice } from '../../../ui/format';
-import { Icon } from '../../../ui/Icon';
-import { LockTile, MoreTile, PhotoThumb } from '../../../ui/PhotoThumb';
-import { colors, font, radius, spacing, type } from '../../../ui/theme';
+} from '../billing/purchases';
+import { Alert } from '../ui/alert';
+import { Button, ErrorState, IconButton, Loading, Screen } from '../ui/components';
+import { formatDate, formatMonthlyPrice } from '../ui/format';
+import { Icon } from '../ui/Icon';
+import { LockTile, MoreTile, PhotoThumb } from '../ui/PhotoThumb';
+import { colors, font, radius, spacing, type } from '../ui/theme';
 
 const BILLING_MESSAGES: Record<BillingError['reason'], string> = {
   not_configured: '아직 이 앱에서 결제를 쓸 수 없어요.',
@@ -28,8 +29,11 @@ const BILLING_MESSAGES: Record<BillingError['reason'], string> = {
   failed: '결제를 마치지 못했어요. 결제되지 않았다면 다시 시도해 주세요.',
 };
 
+// The subscription belongs to the person: one subscription makes every room they are in
+// unlimited for all its members. Opened from a room (lock banner, room settings) with
+// `roomId` (and `gatheringId` for the locked photos), or from settings without either.
 export default function PaywallScreen() {
-  const { roomId, gatheringId } = useLocalSearchParams<{ roomId: string; gatheringId?: string }>();
+  const { roomId, gatheringId } = useLocalSearchParams<{ roomId?: string; gatheringId?: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { state } = useAuth();
@@ -38,11 +42,20 @@ export default function PaywallScreen() {
   // After the store confirms, the server still has to hear about it: keep checking for a while.
   const [waitingForServer, setWaitingForServer] = useState(false);
 
-  const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId) });
   const subscription = useQuery({
-    queryKey: ['subscription', roomId],
-    queryFn: () => api.getSubscription(roomId),
+    queryKey: ['mySubscription'],
+    queryFn: api.getMySubscription,
     refetchInterval: (query) => (waitingForServer && query.state.data?.status !== 'active' ? 2000 : false),
+  });
+  const room = useQuery({
+    queryKey: ['room', roomId],
+    queryFn: () => api.getRoom(roomId as string),
+    enabled: roomId !== undefined,
+  });
+  const coverage = useQuery({
+    queryKey: ['coverage', roomId],
+    queryFn: () => api.getRoomCoverage(roomId as string),
+    enabled: roomId !== undefined,
   });
   const gathering = useQuery({
     queryKey: ['gathering', gatheringId],
@@ -64,12 +77,13 @@ export default function PaywallScreen() {
   const active = subscription.data?.status === 'active';
   useEffect(() => {
     if (!active) return;
-    // Locked photos open and limits go away: reload everything that shows them.
-    void queryClient.invalidateQueries({ queryKey: ['room', roomId] });
+    // Locked photos open and limits go away in every room I am in: reload what shows them.
+    void queryClient.invalidateQueries({ queryKey: ['room'] });
     void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+    void queryClient.invalidateQueries({ queryKey: ['coverage'] });
     void queryClient.invalidateQueries({ queryKey: ['gathering'] });
     void queryClient.invalidateQueries({ queryKey: ['photos'] });
-  }, [active, roomId, queryClient]);
+  }, [active, queryClient]);
 
   // Stop checking after a while; the screen shows the real state again on its next load.
   useEffect(() => {
@@ -78,36 +92,35 @@ export default function PaywallScreen() {
     return () => clearTimeout(timer);
   }, [waitingForServer]);
 
-  if (room.isPending || subscription.isPending) return <Loading />;
-  if (room.isError || subscription.isError) {
-    return (
-      <ErrorState
-        message={errorMessage(room.error ?? subscription.error)}
-        onRetry={() => {
-          void room.refetch();
-          void subscription.refetch();
-        }}
-      />
-    );
+  if (subscription.isPending) return <Loading />;
+  if (subscription.isError) {
+    return <ErrorState message={errorMessage(subscription.error)} onRetry={() => void subscription.refetch()} />;
   }
 
-  const { name, memberCount, members } = room.data;
-  // One person pays for one room only; the server says when this user already pays for another.
-  const { status, mine, payerId, currentPeriodEnd, graceUntil, priceKrw, subscribedElsewhere: paysElsewhere } =
-    subscription.data;
+  const { status, currentPeriodEnd, priceKrw } = subscription.data;
+  // The room this was opened from, when there is one. Extra context only: the screen works without it.
+  const roomName = room.data?.name;
+  const members = room.data?.members ?? [];
+  const roomCoverage = coverage.data;
+  // Another member's subscription already keeps this room unlimited.
+  const coveredByOther = Boolean(roomCoverage?.subscribed && !roomCoverage.coveredByMe && !active);
   const lockedCount = gathering.data?.lockedCount ?? 0;
+  // The limit comes from the server (null: no limit applies), never from the subscription state.
   const limit = gathering.data?.photoLimit ?? null;
-  const payer = members.find((member) => member.userId === payerId);
   const confirming = waitingForServer && !active;
   const price = storePrice.data ? `월 ${storePrice.data}` : formatMonthlyPrice(priceKrw);
+  // Day counts are the server's; without one the sentence is written without a number.
+  const freeDays = daysText(subscription.data.freeRetentionDays);
+  const lockDays = daysText(subscription.data.lockRetentionDays);
+  const graceDays = daysText(subscription.data.graceDays);
 
   async function run(kind: 'purchase' | 'restore') {
     setBusy(kind);
     try {
       if (kind === 'purchase') {
-        if ((await purchaseRoomSubscription(userId, roomId)) === 'cancelled') return;
+        if ((await purchaseSubscription(userId)) === 'cancelled') return;
       } else {
-        await restoreRoomSubscription(userId, roomId);
+        await restoreSubscription(userId);
       }
       setWaitingForServer(true);
       void subscription.refetch();
@@ -124,8 +137,18 @@ export default function PaywallScreen() {
       title: '장수 제한 없음',
       detail: limit ? `무료는 모임 한 번에 ${limit}장까지` : '무료는 모임마다 장수 한도가 있어요',
     },
-    { title: '계속 보관', detail: '구독하는 동안 사진이 사라지지 않아요' },
-    { title: '잠긴 사진 바로 열림', detail: '이 방의 잠긴 사진이 모두에게 풀려요' },
+    {
+      title: '계속 보관',
+      detail: freeDays
+        ? `무료는 모임 뒤 ${freeDays}, 구독자가 방에 있는 동안은 계속 보관해요`
+        : '구독자가 방에 있는 동안 사진이 사라지지 않아요',
+    },
+    {
+      title: '잠긴 사진 바로 열림',
+      detail: lockDays
+        ? `잠긴 사진은 ${lockDays} 안에 구독하면 모두에게 풀려요`
+        : '내가 있는 방의 잠긴 사진이 모두에게 풀려요',
+    },
   ];
 
   return (
@@ -161,12 +184,11 @@ export default function PaywallScreen() {
         {active ? (
           <View style={{ gap: spacing.sm }}>
             <Text accessibilityRole="header" style={type.display}>
-              구독 중인{'\n'}방이에요
+              구독 중이에요
             </Text>
             <Text style={[type.body, { color: colors.grey }]}>
-              {name} 방은 장수 제한 없이 계속 보관돼요.{'\n'}
-              {mine ? '내가 결제하고 있어요.' : `${payer?.nickname ?? '다른 멤버'}님이 결제하고 있어요.`}
-              {currentPeriodEnd ? ` 다음 결제일은 ${formatDate(currentPeriodEnd)}이에요.` : ''}
+              내가 들어가 있는 모든 방이 멤버 모두에게 장수 제한 없이 계속 보관돼요.
+              {currentPeriodEnd ? `\n지금 결제 기간은 ${formatDate(currentPeriodEnd)}까지예요.` : ''}
             </Text>
           </View>
         ) : (
@@ -176,11 +198,26 @@ export default function PaywallScreen() {
               {'\n'}전부 원본으로
             </Text>
             <Text style={[type.body, { color: colors.grey }]}>
-              {name} 방에 모인 사진을 한도 없이 보관해요.
+              한 번 구독하면 내가 들어가 있는 모든 방이{'\n'}멤버 모두에게 장수 제한 없이 열려요.
             </Text>
-            {status === 'grace' && graceUntil && (
+            {coveredByOther && roomCoverage && (
               <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
-                구독이 끝났어요. {formatDate(graceUntil)}까지 사진을 내려받을 수 있어요.
+                {roomName ?? '이'} 방은 {coveredBy(roomCoverage, members, userId)}으로 이미 제한 없이 쓰고 있어요. 이 방
+                때문에 따로 구독하지 않아도 돼요.
+              </Text>
+            )}
+            {status === 'expired' && (
+              <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
+                내 구독이 끝났어요.
+                {roomCoverage?.retentionUntil && !roomCoverage.subscribed
+                  ? ` ${roomName ?? '이'} 방에 지금까지 모은 사진은 ${formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.`
+                  : ''}
+              </Text>
+            )}
+            {status !== 'expired' && roomCoverage?.retentionUntil && !roomCoverage.subscribed && (
+              <Text style={[type.bodyMedium, { color: colors.accentInk }]}>
+                {roomName ?? '이'} 방은 지금 구독 방이 아니에요. 지금까지 모은 사진은{' '}
+                {formatDate(roomCoverage.retentionUntil)}까지 보관되고, 새 사진에는 무료 한도가 적용돼요.
               </Text>
             )}
           </View>
@@ -211,7 +248,7 @@ export default function PaywallScreen() {
             gap: spacing.md,
           }}>
           <Text style={[type.label, { flex: 1, fontFamily: font.regular }]}>
-            한 명이 구독하면{'\n'}방 {memberCount}명 모두 적용돼요
+            {room.data ? `한 명이 구독하면\n방 ${room.data.memberCount}명 모두 적용돼요` : '한 번 구독으로\n내 모든 방에 적용돼요'}
           </Text>
           <View style={{ alignItems: 'flex-end' }}>
             <Text style={{ fontFamily: font.bold, fontSize: 22, color: colors.ink }}>{price}</Text>
@@ -220,26 +257,20 @@ export default function PaywallScreen() {
         </View>
 
         <Text style={type.small}>
-          해지는 {storeName}의 구독 관리에서 할 수 있어요. 해지해도 결제 기간이 끝날 때까지는 그대로 쓸 수 있고,
-          그 뒤에도 한동안 사진을 내려받을 수 있어요. 한 사람은 방 하나만 결제할 수 있어요.
+          해지는 {storeName}의 구독 관리에서 할 수 있어요. 해지해도 결제 기간이 끝날 때까지는 그대로 쓸 수 있어요. 그
+          뒤에는 다른 구독자가 없는 방의 새 사진에 무료 한도가 적용되고, 그때까지 모은 사진은{' '}
+          {graceDays ? `${graceDays} 동안` : '정해진 기간 동안'} 그대로 내려받을 수 있어요.
         </Text>
       </ScrollView>
 
       <View style={{ paddingHorizontal: spacing.xxl, paddingTop: spacing.md, paddingBottom: spacing.lg, gap: spacing.xs }}>
         {active ? (
           <>
-            {mine && (
-              <Button title="구독 관리 · 해지" variant="outline" onPress={() => openSubscriptionManagement(roomId)} />
-            )}
+            <Button title="구독 관리 · 해지" variant="outline" onPress={() => openSubscriptionManagement()} />
             <Button title="닫기" variant="text" size="sm" onPress={() => router.back()} />
           </>
         ) : (
           <>
-            {paysElsewhere && (
-              <Text style={[type.caption, { color: colors.accentInk, textAlign: 'center', marginBottom: spacing.xs }]}>
-                이미 다른 방을 구독하고 있어요. 이 방은 다른 멤버가 결제해 주세요.
-              </Text>
-            )}
             {confirming && (
               <Text accessibilityLiveRegion="polite" style={[type.caption, { textAlign: 'center', marginBottom: spacing.xs }]}>
                 결제를 확인하고 있어요. 잠시만 기다려 주세요.
@@ -247,7 +278,7 @@ export default function PaywallScreen() {
             )}
             <Button
               title="구독 시작하기"
-              disabled={paysElsewhere || busy === 'restore'}
+              disabled={busy === 'restore'}
               loading={busy === 'purchase' || confirming}
               onPress={() => void run('purchase')}
             />

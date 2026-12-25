@@ -14,6 +14,33 @@ export async function savePendingInvite(code: string): Promise<void> {
   await setItem(KEY, code);
 }
 
+// For an invite found in the background (install referrer): never replaces one the user opened.
+export async function savePendingInviteIfNone(code: string): Promise<void> {
+  if ((await getItem(KEY)) !== null) return;
+  await savePendingInvite(code);
+}
+
+// Pulls the invite code out of a Play Store install referrer such as
+// "invite_code=aB3x&utm_source=invite". Returns null when it carries none.
+export function inviteCodeFromReferrer(referrer: unknown): string | null {
+  if (typeof referrer !== 'string') return null;
+  for (const text of [referrer, safeDecode(referrer)]) {
+    for (const pair of text.split('&')) {
+      const [key, value] = pair.split('=');
+      if (key === 'invite_code' && isInviteCode(value)) return value;
+    }
+  }
+  return null;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}
+
 // Returns the stored code and removes it, so the invite is continued only once.
 export async function takePendingInvite(): Promise<string | null> {
   const code = await getItem(KEY);

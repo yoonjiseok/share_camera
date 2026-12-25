@@ -1,13 +1,16 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Login, rooms, invite links, gatherings, photos, hearts, reports, blocks,
-    notification switches and room subscriptions.
+    notification switches and subscriptions (per person; a room is a subscribed room
+    while one of its current members has an active subscription).
     All bodies are JSON with camelCase names. Timestamps are ISO-8601 UTC strings.
-    Every endpoint except login, refresh, the invite preview and the RevenueCat
-    webhook requires `Authorization: Bearer <accessToken>`.
+    Every `/v1` endpoint except login, refresh, the invite preview and the RevenueCat
+    webhook requires `Authorization: Bearer <accessToken>`. The invite landing page
+    (`/i/{code}`) and the app link files (`/.well-known/...`) are public and are not
+    part of the app's API surface.
     Photo files never pass through this API: the app uploads to and downloads from
     the storage with the short-lived addresses the API hands out.
 servers:
@@ -107,9 +110,28 @@ paths:
     delete:
       operationId: withdraw
       summary: Withdraw. Access and refresh tokens stop working immediately.
+      description: >
+        Also disconnects the app from the user's Kakao / Apple account when the server is
+        configured for it (Kakao unlink; Apple token revocation, which needs the
+        `authorizationCode` sent at login). The provider call never fails this request: it
+        is retried in the background.
       responses:
         '204':
           description: Withdrawn.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/me/subscription:
+    get:
+      operationId: getMySubscription
+      summary: The caller's own subscription and the numbers to show on the paywall
+      responses:
+        '200':
+          description: The caller's subscription.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MySubscription'
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -263,14 +285,14 @@ paths:
       - $ref: '#/components/parameters/RoomId'
     get:
       operationId: getRoomSubscription
-      summary: The room's subscription state and the price to show
+      summary: Whether the room is a subscribed room, thanks to whom, and the numbers to show
       responses:
         '200':
-          description: Subscription state.
+          description: The room's coverage.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Subscription'
+                $ref: '#/components/schemas/RoomCoverage'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -283,6 +305,9 @@ paths:
       - $ref: '#/components/parameters/RoomId'
     post:
       operationId: leaveRoom
+      summary: >
+        Leave the room. When the caller was the room's last subscriber, the room stops
+        being a subscribed room (`coverageEndedAt` is set).
       responses:
         '204':
           description: Left the room.
@@ -520,9 +545,11 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The gathering is not accepting this upload (`GATHERING_CLOSED`): `camera`
-            needs an open gathering; `import` is also accepted for a configured time
-            (24 hours) after the gathering closed.
+            The gathering is not accepting this upload (`GATHERING_CLOSED`). An open
+            gathering accepts both sources. A closed one accepts uploads until its
+            `importDeadline` (24 hours after it closed): `import` always, `camera` only
+            when `takenAt` lies between the gathering's `startedAt` and `endedAt` (a photo
+            taken during the gathering that was still waiting to upload).
           content:
             application/json:
               schema:
@@ -796,15 +823,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /v1/dev/rooms/{roomId}/subscription:
-    parameters:
-      - $ref: '#/components/parameters/RoomId'
+  /v1/dev/me/subscription:
     post:
-      operationId: devSetRoomSubscription
+      operationId: devSetMySubscription
       summary: >
         LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile
-        `local`; on any other server this path answers 404. Switches the room's
-        subscription on (paid by the caller) or off (straight to `expired`).
+        `local`; on any other server this path answers 404. Switches the caller's own
+        subscription on (30 days) or off (expired at once), through the same code paths
+        as a store purchase and a store expiration.
       requestBody:
         required: true
         content:
@@ -813,27 +839,77 @@ paths:
               $ref: '#/components/schemas/DevSubscriptionRequest'
       responses:
         '200':
-          description: The room's subscription after the switch.
+          description: The caller's subscription after the switch.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Subscription'
+                $ref: '#/components/schemas/MySubscription'
         '400':
           $ref: '#/components/responses/Validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
+
+  /i/{code}:
+    parameters:
+      - $ref: '#/components/parameters/InviteCode'
+    get:
+      operationId: inviteLandingPage
+      summary: >
+        The invite link itself, as a small Korean HTML page for people who open it
+        without the app (with the app installed, the operating system opens the app
+        instead). Shows the room name and member count of a usable invite, store
+        buttons and an "앱에서 열기" link (`sharecamera://i/{code}`). No login, no photos,
+        no scripts.
+      security: []
+      responses:
+        '200':
           description: >
-            The caller already pays for another room, or this room is already paid for
-            by another member (`ALREADY_SUBSCRIBED_ELSEWHERE`).
+            The page. For an expired or replaced invite it says so and shows neither the
+            room nor the open-in-app link.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Unknown code; also an HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /.well-known/apple-app-site-association:
+    get:
+      operationId: appleAppSiteAssociation
+      summary: iOS universal links file for `/i/*`, generated from configuration
+      security: []
+      responses:
+        '200':
+          description: The association file.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                type: object
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /.well-known/assetlinks.json:
+    get:
+      operationId: androidAssetLinks
+      summary: Android app links file, generated from configuration
+      security: []
+      responses:
+        '200':
+          description: The statement list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -927,7 +1003,6 @@ components:
             - PHOTO_LOCKED
             - GATHERING_CLOSED
             - UPLOAD_INCOMPLETE
-            - ALREADY_SUBSCRIBED_ELSEWHERE
             - INTERNAL
         message:
           type: string
@@ -943,6 +1018,13 @@ components:
         token:
           type: string
           description: Kakao access token, or Apple identity token (JWT).
+        authorizationCode:
+          type: string
+          description: >
+            Apple only, optional: the authorization code of the same Sign in with Apple
+            login. The server exchanges it for a refresh token so that it can revoke the
+            app's tokens at Apple when the user withdraws. Ignored for Kakao and when the
+            server is not configured for it; a failed exchange does not fail the login.
 
     LoginResponse:
       type: object
@@ -1054,8 +1136,8 @@ components:
         subscribed:
           type: boolean
           description: >
-            True while a subscription's benefits are in force for the room: during the
-            paid period and during the grace period after it.
+            True while the room is a subscribed room: at least one current member has an
+            active subscription. No photo limit, no locking, photos are kept.
 
     RoomList:
       type: object
@@ -1102,15 +1184,24 @@ components:
 
     RoomNotifications:
       type: object
-      description: The caller's notification switches for one room.
-      required: [gathering, newPhoto]
+      description: The caller's notification switches for one room, one per notification kind.
+      required: [gathering, newPhoto, limit, lockedExpiring]
       properties:
         gathering:
           type: boolean
-          description: '"Gathering started" pushes.'
+          description: '"Gathering started" pushes (`gathering_started`).'
         newPhoto:
           type: boolean
-          description: '"New photos" pushes.'
+          description: '"New photos" pushes (`new_photos`).'
+        limit:
+          type: boolean
+          description: '"Close to the free limit" pushes (`limit_approaching`).'
+        lockedExpiring:
+          type: boolean
+          description: >
+            Deletion notices: locked photos about to be deleted (`locked_expiring`) and
+            old photos about to be deleted because the room is no longer a subscribed
+            room (`grace_expiring`).
 
     UpdateNotificationsRequest:
       type: object
@@ -1118,6 +1209,10 @@ components:
         gathering:
           type: boolean
         newPhoto:
+          type: boolean
+        limit:
+          type: boolean
+        lockedExpiring:
           type: boolean
 
     Invite:
@@ -1190,13 +1285,13 @@ components:
       allOf:
         - $ref: '#/components/schemas/Gathering'
         - type: object
-          required: [photoLimit, visibleCount, lockedCount, limitExempt]
+          required: [photoLimit, visibleCount, lockedCount, limitExempt, importDeadline, uploaderCounts]
           properties:
             photoLimit:
               type: [integer, 'null']
               description: >
-                Free photo limit that applies to this gathering. Null when the room is
-                subscribed or the gathering is exempt.
+                Free photo limit that applies to new uploads of this gathering. Null only
+                while the room is a subscribed room or the gathering is exempt.
             visibleCount:
               type: integer
               description: Ready photos that are not locked.
@@ -1206,6 +1301,29 @@ components:
             limitExempt:
               type: boolean
               description: True for the room's first gathering, which has no limit.
+            importDeadline:
+              type: [string, 'null']
+              format: date-time
+              description: >
+                When uploads into the closed gathering stop being accepted (`endedAt` plus
+                the import window). Null while the gathering is open.
+            uploaderCounts:
+              type: array
+              description: >
+                Ready photos per uploader as the caller's album shows them, most photos
+                first. Locked photos count; photos of users the caller blocked are left out.
+              items:
+                $ref: '#/components/schemas/UploaderCount'
+
+    UploaderCount:
+      type: object
+      required: [userId, count]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        count:
+          type: integer
 
     StartUploadRequest:
       type: object
@@ -1232,6 +1350,9 @@ components:
         takenAt:
           type: string
           format: date-time
+          description: >
+            When the photo was taken. Decides whether a `camera` photo is still accepted
+            after its gathering closed.
         source:
           type: string
           enum: [camera, import]
@@ -1404,37 +1525,85 @@ components:
           items:
             $ref: '#/components/schemas/BlockedUser'
 
-    Subscription:
+    MySubscription:
       type: object
-      required: [status, payerId, mine, currentPeriodEnd, graceUntil, priceKrw, subscribedElsewhere]
+      description: The caller's own subscription. A subscription belongs to a person.
+      required: [status, currentPeriodEnd, priceKrw, freeRetentionDays, lockRetentionDays, graceDays]
       properties:
         status:
           type: string
-          enum: [none, active, grace, expired]
+          enum: [none, active, expired]
           description: >
-            `none`: never subscribed. `active`: paid period running. `grace`: paid period
-            over, photos can still be downloaded and the free rules are not applied yet.
-            `expired`: the free rules apply.
-        payerId:
-          type: [string, 'null']
-          format: uuid
-        mine:
-          type: boolean
-          description: Whether the caller is the payer.
+            `none`: never subscribed. `active`: paid period running; every room the caller
+            is a member of is a subscribed room. `expired`: the paid period is over.
         currentPeriodEnd:
           type: [string, 'null']
           format: date-time
-        graceUntil:
-          type: [string, 'null']
-          format: date-time
+          description: End of the current (or last) paid period. Null for `none`.
         priceKrw:
           type: integer
           description: Monthly price to show, in won.
-        subscribedElsewhere:
-          type: boolean
+        freeRetentionDays:
+          type: integer
+          description: Days a room that is not subscribed keeps a gathering's photos after it ended.
+        lockRetentionDays:
+          type: integer
+          description: Days a locked photo is kept before it is deleted.
+        graceDays:
+          type: integer
           description: >
-            True when the caller already pays for another room. One person pays for one
-            room, so the app must not start a purchase for this room.
+            Days after a room stopped being a subscribed room during which its existing
+            photos are still kept.
+
+    RoomCoverage:
+      type: object
+      description: Whether a room is a subscribed room, and thanks to whom.
+      required:
+        - subscribed
+        - coveredByMe
+        - subscriberIds
+        - coverageEndedAt
+        - retentionUntil
+        - priceKrw
+        - freeRetentionDays
+        - lockRetentionDays
+        - graceDays
+      properties:
+        subscribed:
+          type: boolean
+          description: At least one current member has an active subscription. Same as `Room.subscribed`.
+        coveredByMe:
+          type: boolean
+          description: The caller is one of those members.
+        subscriberIds:
+          type: array
+          description: The current members with an active subscription, in the order they joined.
+          items:
+            type: string
+            format: uuid
+        coverageEndedAt:
+          type: [string, 'null']
+          format: date-time
+          description: >
+            When the room stopped being a subscribed room (the last subscriber's period
+            ended, or they left or withdrew). Null while subscribed and for a room that
+            never was.
+        retentionUntil:
+          type: [string, 'null']
+          format: date-time
+          description: >
+            `coverageEndedAt` plus `graceDays`: until then the room's existing photos are
+            kept as before; after it the free retention applies. Null when
+            `coverageEndedAt` is null.
+        priceKrw:
+          type: integer
+          description: Monthly price to show, in won.
+        freeRetentionDays:
+          type: integer
+        lockRetentionDays:
+          type: integer
+        graceDays:
+          type: integer
 
     DevSubscriptionRequest:
       type: object

@@ -24,7 +24,6 @@ const MESSAGES: Record<ApiError['code'], string> = {
   PHOTO_LOCKED: '잠긴 사진이에요. 방을 구독하면 볼 수 있어요.',
   GATHERING_CLOSED: '이미 끝난 모임이에요.',
   UPLOAD_INCOMPLETE: '사진이 아직 다 올라가지 않았어요. 잠시 뒤 다시 시도해 주세요.',
-  ALREADY_SUBSCRIBED_ELSEWHERE: '이미 다른 방을 구독하고 있어요. 한 사람은 방 하나만 결제할 수 있어요.',
   INTERNAL: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
   NETWORK: '인터넷 연결을 확인하고 다시 시도해 주세요.',
   UNKNOWN: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',

@@ -54,8 +54,9 @@ export type QueueDeps = {
   now(): number;
   // Returns a function that cancels the timer.
   setTimer(run: () => void, ms: number): () => void;
-  // A photo reached the room (or was found to be there already).
-  onUploaded?(gatheringId: string): void;
+  // A queued photo is settled: `added` is true when it reached the room now, false when
+  // the room already had it (same content), so nothing new appeared.
+  onUploaded?(gatheringId: string, added: boolean): void;
 };
 
 const BASE_DELAY_MS = 2_000;
@@ -115,13 +116,13 @@ export function createUploadQueue(deps: QueueDeps) {
     return next;
   }
 
-  async function finish(item: UploadItem) {
+  async function finish(item: UploadItem, added: boolean) {
     items = items.filter((other) => other.id !== item.id);
     await commit();
     await deps.files
       .remove([item.originalUri, item.prepared?.thumbUri, item.prepared?.previewUri].filter((uri) => uri !== undefined))
       .catch(() => {});
-    deps.onUploaded?.(item.gatheringId);
+    deps.onUploaded?.(item.gatheringId, added);
   }
 
   async function upload(queued: UploadItem) {
@@ -144,13 +145,13 @@ export function createUploadQueue(deps: QueueDeps) {
         other.prepared?.contentHash === prepared.contentHash &&
         items.indexOf(other) < items.indexOf(item),
     );
-    if (duplicate) return finish(item);
+    if (duplicate) return finish(item, false);
 
     // Resumed item: the files may already be in storage (e.g. sent while the app was closed).
     if (item.photoId) {
       try {
         await deps.api.completeUpload(item.photoId);
-        return finish(item);
+        return finish(item, true);
       } catch (error) {
         const { code } = error as Failure;
         if (code !== 'UPLOAD_INCOMPLETE' && code !== 'NOT_FOUND') throw error;
@@ -170,15 +171,14 @@ export function createUploadQueue(deps: QueueDeps) {
     await commit();
 
     // Null uploads: the server already has this photo from this user. Skip the transfer.
-    if (started.uploads) {
-      await Promise.all([
-        deps.files.put(started.uploads.originalUrl, item.originalUri, item.mimeType),
-        deps.files.put(started.uploads.thumbUrl, prepared.thumbUri, 'image/jpeg'),
-        deps.files.put(started.uploads.previewUrl, prepared.previewUri, 'image/jpeg'),
-      ]);
-      await deps.api.completeUpload(started.photo.id);
-    }
-    return finish(item);
+    if (!started.uploads) return finish(item, false);
+    await Promise.all([
+      deps.files.put(started.uploads.originalUrl, item.originalUri, item.mimeType),
+      deps.files.put(started.uploads.thumbUrl, prepared.thumbUri, 'image/jpeg'),
+      deps.files.put(started.uploads.previewUrl, prepared.previewUri, 'image/jpeg'),
+    ]);
+    await deps.api.completeUpload(started.photo.id);
+    return finish(item, true);
   }
 
   async function run() {

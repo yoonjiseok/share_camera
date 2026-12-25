@@ -1,15 +1,20 @@
 package com.sharecamera.gathering;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Gathering fields plus the limit state, as one flat JSON object.
  *
- * @param photoLimit the free limit that applies to this gathering; null when the room is
- *     subscribed or the gathering is exempt (the room's first gathering)
+ * @param photoLimit the free limit that applies to new uploads of this gathering; null only
+ *     while the room is a subscribed room or the gathering is exempt (the room's first gathering)
  * @param visibleCount photos that are not locked
  * @param lockedCount photos over the limit
+ * @param importDeadline when uploads into the closed gathering stop being accepted; null
+ *     while the gathering is open
+ * @param uploaderCounts ready photos per uploader as the caller's album shows them: photos
+ *     of users the caller blocked are left out
  */
 public record GatheringDetailResponse(
         UUID id,
@@ -22,4 +27,9 @@ public record GatheringDetailResponse(
         Integer photoLimit,
         int visibleCount,
         int lockedCount,
-        boolean limitExempt) {}
+        boolean limitExempt,
+        Instant importDeadline,
+        List<UploaderCount> uploaderCounts) {
+
+    public record UploaderCount(UUID userId, int count) {}
+}

@@ -1,6 +1,7 @@
 package com.sharecamera.user;
 
 import com.sharecamera.auth.AuthInterceptor;
+import com.sharecamera.auth.ProviderUnlinkService;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,9 +23,11 @@ public class UserController {
     public record UnregisterDeviceRequest(String pushToken) {}
 
     private final UserService userService;
+    private final ProviderUnlinkService unlinkService;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, ProviderUnlinkService unlinkService) {
         this.userService = userService;
+        this.unlinkService = unlinkService;
     }
 
     @GetMapping("/v1/me")
@@ -42,6 +45,8 @@ public class UserController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void withdraw(@RequestAttribute(AuthInterceptor.USER_ID) UUID userId) {
         userService.withdraw(userId);
+        // After the withdrawal committed; a provider failure is retried later and never fails this request.
+        unlinkService.attemptForUser(userId);
     }
 
     @PostMapping("/v1/devices")

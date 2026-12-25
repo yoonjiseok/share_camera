@@ -12,8 +12,10 @@ import { AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from '../auth/AuthContext';
+import { captureInstallInvite } from '../invite/installReferrer';
 import { takePendingInvite } from '../invite/pendingInvite';
 import { registerPush, subscribePush } from '../push/push';
+import { pushRoute } from '../push/target';
 import { ErrorState, Loading } from '../ui/components';
 import { colors } from '../ui/theme';
 import { onPhotoUploaded, uploadQueue } from '../upload';
@@ -48,13 +50,16 @@ function RootStack() {
   const signedIn = state.status === 'signedIn';
   const ready = signedIn && !needsOnboarding;
 
-  // Continue an invite that was opened before login / onboarding finished.
+  // Continue an invite that was opened before login / onboarding finished, or (Android)
+  // the one the app was installed from.
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
-    void takePendingInvite().then((code) => {
-      if (code && !cancelled) router.push(`/i/${code}`);
-    });
+    void captureInstallInvite()
+      .then(takePendingInvite)
+      .then((code) => {
+        if (code && !cancelled) router.push(`/i/${code}`);
+      });
     return () => {
       cancelled = true;
     };
@@ -84,10 +89,10 @@ function RootStack() {
     void registerPush();
     return subscribePush({
       onForeground: () => void queryClient.invalidateQueries(),
-      onOpen: ({ roomId, gatheringId }) => {
+      onOpen: (target) => {
         void queryClient.invalidateQueries();
-        if (gatheringId) router.push(`/gatherings/${gatheringId}`);
-        else if (roomId) router.push(`/rooms/${roomId}`);
+        const route = pushRoute(target);
+        if (route) router.push(route);
       },
     });
   }, [ready, queryClient, router]);
@@ -105,7 +110,7 @@ function RootStack() {
         <Stack.Screen name="rooms/[roomId]/index" />
         <Stack.Screen name="rooms/[roomId]/invite" />
         <Stack.Screen name="rooms/[roomId]/manage" />
-        <Stack.Screen name="rooms/[roomId]/paywall" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
         <Stack.Screen name="gatherings/[gatheringId]/index" />
         <Stack.Screen name="gatherings/[gatheringId]/camera" options={{ animation: 'fade' }} />
         <Stack.Screen name="gatherings/[gatheringId]/import" />

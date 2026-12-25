@@ -48,10 +48,13 @@ function setup(stored: UploadItem[] = []) {
   const calls = {
     prepare: [] as string[],
     start: [] as string[],
+    startBodies: [] as { source: string; takenAt: string }[],
     put: [] as { url: string; uri: string; contentType: string }[],
     complete: [] as string[],
     removed: [] as string[],
     uploaded: [] as string[],
+    // Of those, the ones that put a new photo in the room.
+    added: [] as boolean[],
   };
 
   const deps: QueueDeps = {
@@ -85,6 +88,7 @@ function setup(stored: UploadItem[] = []) {
     api: {
       async startUpload(_gatheringId, body): Promise<UploadStart> {
         calls.start.push(body.contentHash);
+        calls.startBodies.push(body);
         if (state.startError) throw state.startError;
         state.roundFails = state.putFailures > 0;
         if (state.roundFails) state.putFailures -= 1;
@@ -114,7 +118,10 @@ function setup(stored: UploadItem[] = []) {
         if (index >= 0) timers.splice(index, 1);
       };
     },
-    onUploaded: (gatheringId) => calls.uploaded.push(gatheringId),
+    onUploaded: (gatheringId, added) => {
+      calls.uploaded.push(gatheringId);
+      calls.added.push(added);
+    },
   };
 
   const queue = createUploadQueue(deps);
@@ -318,6 +325,58 @@ describe('upload queue', () => {
     expect(calls.complete).toEqual([]);
     expect(queue.getSnapshot().items).toEqual([]);
     expect(calls.removed).toContain('a.heic');
+    // Nothing new appeared in the room, so it must not be counted as a new photo.
+    expect(calls.added).toEqual([false]);
+  });
+
+  it('uploads every photo of a quick burst, in order', async () => {
+    const { queue, calls, input } = setup();
+    const names = ['1.jpg', '2.jpg', '3.jpg', '4.jpg', '5.jpg'];
+    // Shots taken back to back: the next one is queued while earlier ones are still uploading.
+    await Promise.all(names.map((name) => queue.enqueue(input(name))));
+    await queue.drain();
+
+    expect(calls.start).toEqual(names);
+    expect(calls.complete).toEqual(names.map((name) => `p-${name}`));
+    expect(calls.added).toEqual([true, true, true, true, true]);
+    expect(queue.getSnapshot().items).toEqual([]);
+  });
+
+  it('keeps a camera photo taken during the gathering going after the gathering ended', async () => {
+    const { queue, state, calls, input, advance } = setup();
+    // Taken while the gathering was open, but the connection was down until after it ended.
+    state.online = false;
+    await queue.enqueue(input('late.heic'));
+    await queue.drain();
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual(['queued']);
+
+    // Back online, first try fails in transfer: still not given up.
+    state.online = true;
+    state.putFailures = 1;
+    await queue.drain();
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual(['queued']);
+
+    await advance(retryDelay(1));
+    // (The resumed item first asks the server whether the files already arrived.)
+    expect(calls.complete.at(-1)).toBe('p-late.heic');
+    expect(calls.added).toEqual([true]);
+    expect(queue.getSnapshot().items).toEqual([]);
+    // The server decides by capture time and source, so both must be sent unchanged.
+    expect(calls.startBodies.at(-1)).toMatchObject({ source: 'camera', takenAt: '2026-12-25T10:00:00Z' });
+  });
+
+  it('stops only when the server itself refuses the photo as GATHERING_CLOSED', async () => {
+    const { queue, state, input } = setup();
+    state.startError = fail(409, 'GATHERING_CLOSED');
+    await queue.enqueue(input('too-late.heic'));
+    await queue.drain();
+
+    expect(queue.getSnapshot().items).toMatchObject([{ status: 'failed', errorCode: 'GATHERING_CLOSED' }]);
+    expect(uploadStatus(queue.getSnapshot())).toEqual({
+      kind: 'failed',
+      count: 1,
+      message: '모임이 끝나서 올리지 못했어요.',
+    });
   });
 
   it('sends a photo once when the same content is queued twice for a gathering', async () => {

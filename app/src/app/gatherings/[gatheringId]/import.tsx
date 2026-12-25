@@ -7,10 +7,11 @@ import { ActivityIndicator, FlatList, Linking, Pressable, StyleSheet, Text, View
 import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import type { Candidate } from '../../../importing/candidates';
+import { importAvailability } from '../../../importing/deadline';
 import { importMode, loadCandidates, toUploadFile } from '../../../importing/source';
 import { Alert } from '../../../ui/alert';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../../ui/components';
-import { formatTime } from '../../../ui/format';
+import { formatDateTime, formatTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
 import { colors, font, radius, spacing, tints, type } from '../../../ui/theme';
 import { uploadQueue } from '../../../upload';
@@ -45,6 +46,24 @@ export default function ImportScreen() {
   }
   const detail = gathering.data;
   const toAlbum = () => router.replace(`/gatherings/${detail.id}`);
+
+  // The server stops accepting imports at the deadline; say so instead of letting them fail.
+  if (importAvailability(detail) === 'ended' && step.name !== 'sending') {
+    return (
+      <Screen>
+        <Header title="모임 사진 가져오기" subtitle={detail.name} onBack={() => router.back()} backIcon="close" />
+        <EmptyState
+          title="가져오기 기간이 끝났어요"
+          message={
+            detail.importDeadline
+              ? `이 모임의 사진은 ${formatDateTime(detail.importDeadline)}까지 가져올 수 있었어요.`
+              : undefined
+          }>
+          <Button title="앨범으로" variant="dark" size="md" style={{ marginTop: spacing.lg }} onPress={toAlbum} />
+        </EmptyState>
+      </Screen>
+    );
+  }
 
   async function find() {
     setStep({ name: 'finding' });
@@ -115,7 +134,12 @@ export default function ImportScreen() {
                 : '모임에서 찍은 사진을 골라 주세요.\n올리기 전에 한 번 더 확인할 수 있어요.'
             }>
             <View style={{ gap: spacing.sm, marginTop: spacing.xl, alignSelf: 'stretch' }}>
-              {['이미 올린 사진은 다시 올라가지 않아요', '위치 정보는 올리기 전에 지워요', '확인한 사진만 올라가요'].map(
+              {[
+                '이미 올린 사진은 다시 올라가지 않아요',
+                '위치 정보는 올리기 전에 지워요',
+                '확인한 사진만 올라가요',
+                ...(detail.importDeadline ? [`${formatDateTime(detail.importDeadline)}까지 가져올 수 있어요`] : []),
+              ].map(
                 (line) => (
                   <View key={line} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                     <Icon name="check" size={18} color={colors.accent} strokeWidth={2.5} />
