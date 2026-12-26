@@ -104,7 +104,7 @@ class KakaoLinkTest extends IntegrationTest {
                 .isZero();
         assertThat(get("/v1/rooms/" + onlyGuest, merged.accessToken()).status()).isEqualTo(200);
 
-        // The guest is gone: access token, recovery password, identity and browser sessions.
+        // The guest is gone: access token, identity and browser sessions.
         assertThat(userStatus(guest.userId())).isEqualTo("deleted");
         assertError(get("/v1/me", guest.accessToken()), 401, "UNAUTHORIZED");
         assertError(asResponse(refresh(guest.refreshToken())), 401, "UNAUTHORIZED");
@@ -200,40 +200,6 @@ class KakaoLinkTest extends IntegrationTest {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM reports WHERE target_user_id = :id", main.userId()))
                 .isEqualTo(1);
-    }
-
-    @Test
-    void linkingKakaoEndsPasswordRecovery() throws Exception {
-        Session owner = newUser("방장");
-        String roomId = createRoom(owner, "우리 방");
-        // Linked without a merge.
-        Session alone = newGuest("혼자", roomId, owner);
-        setPin(alone, "482915");
-        session(link(alone, uniqueProviderUserId()));
-        // Merged into an existing account.
-        String kakaoId = uniqueProviderUserId();
-        Session main = login(kakaoId);
-        Session guest = newGuest("하객", roomId, owner);
-        setPin(guest, "482915");
-        session(link(guest, kakaoId));
-        String code = createInvite(owner, roomId);
-
-        for (String id : new String[] {alone.userId(), main.userId(), guest.userId()}) {
-            assertThat(count("SELECT count(*) FROM users WHERE id = :id AND pin_hash IS NULL", id))
-                    .isEqualTo(1);
-        }
-        assertThat(get("/v1/invites/" + code + "/members-with-pin", null).body().get("members").size())
-                .isZero();
-        assertError(recover(code, alone.userId(), "482915"), 401, "UNAUTHORIZED");
-        assertError(recover(code, main.userId(), "482915"), 401, "UNAUTHORIZED");
-    }
-
-    private void setPin(Session user, String pin) throws Exception {
-        assertThat(put("/v1/me/pin", user.accessToken(), Map.of("pin", pin)).status()).isEqualTo(204);
-    }
-
-    private Response recover(String code, String userId, String pin) throws Exception {
-        return post("/v1/invites/" + code + "/recover", null, Map.of("userId", userId, "pin", pin));
     }
 
     private MockHttpServletResponse link(Session user, String kakaoId) throws Exception {

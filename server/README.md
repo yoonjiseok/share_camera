@@ -3,7 +3,7 @@
 Spring Boot API for the photo-gathering website (temporary name `sharecamera`).
 The binding spec is `../CLAUDE.md`. The API contract is `openapi.yaml`; the web page generates its types from it.
 
-Scope: participants without login, the optional 6-digit password to come back, Kakao web login and
+Scope: participants without login (guests), Kakao web login and
 linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out photos, the room creator's moderation, reports and
 blocks, room plans (free, prepaid, subscription) with their limits and member caps, rate
 limits, disconnecting Kakao on withdrawal, payment records and refunds, and the scheduled jobs. No
@@ -47,7 +47,7 @@ No secret lives in the repository. Set these in the environment (or a secret sto
 | `KAKAO_ADMIN_KEY` | Optional. Kakao app admin key, used to unlink a withdrawing user from the Kakao app. Unset = no Kakao unlink | `<KAKAO_ADMIN_KEY>` |
 | `DB_EXPORT_ENABLED` | Optional, default `false`. `true` switches the daily database export on (beta only) | `false` |
 
-The server never logs login identifiers, Kakao codes, refresh tokens, passwords or their hashes, or presigned URLs.
+The server never logs login identifiers, Kakao codes, refresh tokens or presigned URLs.
 
 ### Outside services
 
@@ -134,7 +134,7 @@ trimmed and collapsed, existing rows are not rewritten. Refusals are 409 `NICKNA
 | --- | --- | --- |
 | join, accept (entering only, after the member cap) | the room's current members | user row `FOR SHARE`, room row `FOR UPDATE` |
 | `PATCH /v1/me` with a name that is not equal to the current one | current members of every room the caller is in | user row `FOR NO KEY UPDATE`, then those room rows by id `FOR NO KEY UPDATE` |
-| password recovery, Kakao login, Kakao link / merge, already a member | not checked | |
+| Kakao login, Kakao link / merge, already a member | not checked | |
 
 A merge can put two equal names into one room, and duplicates from before stay. No endpoint tells whether a
 name is taken before joining: it would let anyone with a link list the members. Lookalike letters and
@@ -178,34 +178,28 @@ The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; cod
   `SameSite=Lax`, `Path=/v1/auth`, `Secure` except with the `local` profile.
 - `POST /v1/auth/refresh` and `/logout` act on the cookie, so they also require an `X-Requested-With` header.
   Another site cannot send it without a CORS preflight, which only `CORS_ALLOWED_ORIGINS` pass.
-- Joining, recovering with the password and Kakao login start a new session (one per browser); only
-  hashes of refresh tokens and passwords are stored.
+- Joining as a guest and Kakao login start a new session (one per browser); only hashes of refresh
+  tokens are stored.
 - An access token is honoured only while its session holds a live refresh token.
 - Logout ends the whole session. An exchanged refresh token presented again after the reuse grace is
   exchanged again while its successor is unused (a lost answer); the successor is then superseded. If the
   successor was used, or a superseded token is presented, the session ends. A new Kakao link or a merge revokes every refresh token of the participants
   involved.
 
-## Password recovery
+## Entering a room
 
-A participant may set a password of exactly 6 digits (at join, or `PUT /v1/me/pin`). It is stored as
-`pbkdf2-sha256$<iterations>$<salt>$<hash>` (16-byte random salt per user, 32-byte hash), so the iteration
-count can be raised for new passwords without breaking stored ones.
+A person without a session who opens an invite link has two ways in.
 
-- After 5 wrong passwords in a row, recovery of that participant is refused for 10 minutes (429), counted
-  under a row lock. Existing sessions and Kakao login are not affected.
-- After 10 wrong passwords within 24 hours, counted from the first of them, recovery of that participant is
-  refused until those 24 hours are over (429 `RECOVERY_BLOCKED`), with the correct password too. Same row lock,
-  columns `users.pin_window_started_at` / `pin_window_failed_count`. A successful recovery resets the 10-minute
-  count but **not** this one: it counts wrong passwords, whoever typed them. Changing or removing the password
-  (by someone already signed in as that participant) clears both.
-- Known limit: anyone holding a usable invite link can keep a chosen member locked out of recovery, now with 10
-  guesses a day. Replacing the invite link stops them, and the block already made lasts until its 24 hours end.
-- Known limit: the lock is per participant, so one common password tried once against every member of a big
-  room is only slowed by the per-address rate limit.
-- Six digits are a million values. Someone with a copy of the database can try them all; the slow hash
-  only makes that cost more per participant. The database and its exports must stay private.
-- Changing or removing the password disconnects the other browsers at once.
+- **With Kakao** (the default): web redirect flow, then `POST /v1/auth/kakao` (creates the participant on the
+  first login), `PATCH /v1/me` with `nickname`, `profileColor` and `ageConfirmed` when the user lacks them,
+  and `POST /v1/invites/{code}/accept`. Accept refuses with `AGE_NOT_CONFIRMED` without the confirmation; it
+  does not require a nickname (a member without one is listed with `null`).
+- **As a guest**: `POST /v1/invites/{code}/join` with nickname, colour and age confirmation. A guest who loses
+  the browser's data cannot be recovered. Linking Kakao (`POST /v1/me/kakao`) before that keeps the identity.
+
+A kick is bound to the participant. The same Kakao account is refused afterwards; a guest who was kicked can
+still enter as someone else (a new guest or a Kakao account), and so can a Kakao user who withdraws and signs
+up again. Replacing the invite link is what keeps them out.
 
 ## Rate limits
 
@@ -214,12 +208,9 @@ Fixed windows in memory (one server). Over the limit: 429 `RATE_LIMITED`.
 | Property (`app.rate-limit.*`) | Default | Counted per |
 | --- | --- | --- |
 | `guest-join.max` / `window` | 300 / 10m | client address (guests of one event often share it) |
-| `recovery.max` / `window` (`POST /v1/invites/{code}/recover`) | 20 / 10m | client address |
-| `recovery-members.max` / `window` (`GET .../members-with-pin`) | 60 / 10m | client address |
-| `kakao-login.max` / `window` | 60 / 10m | client address |
+| `kakao-login.max` / `window` | 300 / 10m | client address |
 | `upload-start.max` / `window` | 600 / 10m | participant |
 | `report.max` / `window` | 10 / 10m | participant |
-| `set-pin.max` / `window` (`PUT /v1/me/pin`) | 20 / 10m | participant |
 | `trusted-proxy` | `false` | `true`: the client address is the last `X-Forwarded-For` entry. Only behind our own reverse proxy, which must append it |
 
 ## Tunable values
@@ -229,10 +220,6 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 
 | Property | Default | Env override |
 | --- | --- | --- |
-| `app.pin.iterations` (not in `CLAUDE.md`) | `600000` | `APP_PIN_ITERATIONS` |
-| `app.pin.max-failures` / `lockout` | `5` / `10m` | `APP_PIN_MAXFAILURES` / `APP_PIN_LOCKOUT` |
-| `app.pin.max-failures-per-window` / `failure-window` | `10` / `24h` | `APP_PIN_MAXFAILURESPERWINDOW` / `APP_PIN_FAILUREWINDOW` |
-| `app.pin.max-concurrent-hashes` / `hash-wait` (429 when no place frees up in time) | `4` / `2s` | `APP_PIN_MAXCONCURRENTHASHES` / `APP_PIN_HASHWAIT` |
 | `app.auth.refresh-reuse-grace` | `10s` | `APP_AUTH_REFRESHREUSEGRACE` |
 | `app.limit.max-pending-per-uploader` / `max-pending-per-room` | `100` / `1000` | `APP_LIMIT_MAXPENDINGPERUPLOADER` / `APP_LIMIT_MAXPENDINGPERROOM` |
 | `app.storage.max-original-bytes` / `max-thumb-bytes` / `max-preview-bytes` | `52428800` / `1048576` / `5242880` | `APP_STORAGE_MAXORIGINALBYTES` / `APP_STORAGE_MAXTHUMBBYTES` / `APP_STORAGE_MAXPREVIEWBYTES` |
@@ -433,7 +420,7 @@ in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the
 
 - `Dockerfile`, `deploy/compose.yaml` — beta deployment
 - `src/main/resources/db/migration` — Flyway migrations. Never edit one that has been applied; add a new one.
-- `com.sharecamera.auth` — Kakao login and link, password recovery, sessions and the refresh cookie, bearer check, Kakao unlink
+- `com.sharecamera.auth` — Kakao login and link, sessions and the refresh cookie, bearer check, Kakao unlink
 - `com.sharecamera.user` — profile, guest creation, merging two participants (`AccountMerger`), withdrawal
 - `com.sharecamera.room`, `invite`, `gathering` — rooms, invite links and joining, gatherings
 - `com.sharecamera.moderation` — the room creator's tools: removing photos, kicking participants

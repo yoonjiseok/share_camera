@@ -2,14 +2,14 @@ import { createApiClient, REFRESH_BUSY_MS, REFRESH_RETRY_MS } from './client';
 import { ApiError } from './errors';
 import type { Session, User } from './types';
 
-const user: User = {
+// Cast: compiles whether or not the generated User still has fields the app no longer uses.
+const user = {
   id: 'u1',
   nickname: '나나',
   profileColor: '#F3D3DC',
   ageConfirmed: true,
   kakaoLinked: false,
-  hasPin: false,
-};
+} as User;
 
 function json(status: number, body?: unknown): Response {
   const response = { status, ok: status >= 200 && status < 300, json: async () => body, clone: () => response };

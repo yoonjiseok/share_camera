@@ -37,21 +37,6 @@ app:
       # (identifier erased, operator notified) this long after the withdrawal.
       retry-interval: PT1H
       give-up-after: 7d
-  pin:
-    # PBKDF2-HMAC-SHA256 rounds for the 6-digit password. Raising it affects new hashes only.
-    iterations: 600000
-    # Hypothesis value ("되찾기용 비밀번호"): wrong passwords in a row, and how long recovery
-    # of that participant is then refused.
-    max-failures: 5
-    lockout: 10m
-    # Hypothesis value ("되찾기용 비밀번호"): wrong passwords within one window, successes in
-    # between included, after which recovery is refused until the window is over. The window
-    # starts at its first wrong password.
-    max-failures-per-window: 10
-    failure-window: 24h
-    # Password hashes computed at once, and how long a call waits for a place before 429.
-    max-concurrent-hashes: 4
-    hash-wait: 2s
   room:
     # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
     free-max-members: 6
@@ -163,13 +148,10 @@ app:
     trusted-proxy: false
     # Per client address. Guests at one event often share an address (venue Wi-Fi, carrier NAT).
     guest-join: { max: 300, window: 10m }
-    recovery: { max: 20, window: 10m }
-    recovery-members: { max: 60, window: 10m }
-    kakao-login: { max: 60, window: 10m }
+    kakao-login: { max: 300, window: 10m }
     # Per participant. One album selection can be hundreds of photos.
     upload-start: { max: 600, window: 10m }
     report: { max: 10, window: 10m }
-    set-pin: { max: 20, window: 10m }
   cors:
     # Comma-separated origins, other than the API's own, that may call with the cookie.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

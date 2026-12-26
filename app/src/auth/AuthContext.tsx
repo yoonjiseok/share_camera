@@ -21,10 +21,6 @@ type AuthContextValue = {
   retry: () => void;
   // Join a room without a login.
   join: (code: string, body: JoinRequest) => Promise<Room>;
-  // Come back as a participant who set a password; resolves with the invite's room.
-  recover: (code: string, userId: string, pin: string) => Promise<Room>;
-  setPin: (pin: string) => Promise<void>;
-  removePin: () => Promise<void>;
   // Links Kakao to the current participant, or logs in when there is no session.
   // `merged`: this participant was joined with the one that already had the Kakao account.
   continueWithKakao: (body: KakaoRequest) => Promise<{ merged: boolean }>;
@@ -96,19 +92,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await enterWithoutSession(api, code, body);
         if (result.user) adopt(result.user);
         return result.room;
-      },
-      recover: async (code, userId, pin) => {
-        const result = await api.recover(code, userId, pin);
-        adopt(result.user);
-        return result.room;
-      },
-      setPin: async (pin) => {
-        await api.setPin(pin);
-        adopt(await api.getMe());
-      },
-      removePin: async () => {
-        await api.removePin();
-        adopt(await api.getMe());
       },
       continueWithKakao: async (body) => {
         if (state.status !== 'signedIn') {

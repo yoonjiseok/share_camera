@@ -61,74 +61,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/me/pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set or change the caller's 6-digit password
-         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers at once (their refresh and access tokens stop working). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
-         */
-        put: operations["setPin"];
-        post?: never;
-        /**
-         * Remove the caller's password
-         * @description Disconnects the caller's other browsers, like a change. Also 204 when there was none.
-         */
-        delete: operations["removePin"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/invites/{code}/members-with-pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        /**
-         * The room's current members who can be recovered ("전에 참여했어요")
-         * @description Current members who set a password and are not linked to Kakao. A participant linked to Kakao comes back with Kakao and cannot be recovered with the password.
-         */
-        get: operations["listMembersWithPin"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/invites/{code}/recover": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * A new session for a member of the invite's room who knows their password
-         * @description After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes, with the correct password too. A success starts that count again. Also, after 10 wrong passwords within 24 hours of the first of them, successes in between included, it is refused until those 24 hours are over (`RECOVERY_BLOCKED`). A success does not clear that count; only the member changing or removing the password does.
-         */
-        post: operations["recoverSession"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/me/kakao": {
         parameters: {
             query?: never;
@@ -160,7 +92,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Withdraw. Access and refresh tokens and the password stop working immediately.
+         * Withdraw. Access and refresh tokens stop working immediately.
          * @description Refused with 409 `SUBSCRIPTION_ACTIVE` while the caller pays a room's subscription that is not cancelled (see `GET /v1/me/subscriptions`). Otherwise takes out every photo the caller uploaded, leaves all rooms, erases the Kakao identity and clears the refresh cookie. Also unlinks the Kakao account when the server has the admin key; that call never fails this request and is retried in the background.
          */
         delete: operations["withdraw"];
@@ -510,7 +442,7 @@ export interface paths {
         put?: never;
         /**
          * Join without login
-         * @description Creates the participant, joins the invite's room and starts a session in one step. Nothing is created when it is refused. A caller who already has a session uses `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits). Current members of a room cannot share a nickname (see `Nickname`): 409 `NICKNAME_TAKEN`. Only this call tells whether a name is taken; there is no lookup.
+         * @description Creates the participant, joins the invite's room and starts a session in one step. Nothing is created when it is refused. A caller who already has a session uses `POST /v1/invites/{code}/accept` instead. A guest who loses the browser's data cannot be recovered; entering with Kakao (see `acceptInvite`) is the way to come back. Current members of a room cannot share a nickname (see `Nickname`): 409 `NICKNAME_TAKEN`. Only this call tells whether a name is taken; there is no lookup.
          */
         post: operations["joinAsGuest"];
         delete?: never;
@@ -530,7 +462,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. Joining needs the age confirmation (`PATCH /v1/me` with `ageConfirmed`) first. Entering (not for someone already a member) is refused with 409 `NICKNAME_TAKEN` when a current member has the caller's nickname; change it with `PATCH /v1/me` and call again. */
+        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. Joining needs the age confirmation (`PATCH /v1/me` with `ageConfirmed`) first. Entering (not for someone already a member) is refused with 409 `NICKNAME_TAKEN` when a current member has the caller's nickname; change it with `PATCH /v1/me` and call again. Entering with Kakao: `POST /v1/auth/kakao`, then `PATCH /v1/me` (`nickname`, `profileColor`, `ageConfirmed`) when the user lacks them, then this call. A nickname is not required to enter: a member who has none is listed with a null `nickname` and collides with nobody, so the web page sets it before this call. */
         post: operations["acceptInvite"];
         delete?: never;
         options?: never;
@@ -879,7 +811,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -905,29 +837,6 @@ export interface components {
             accessToken: string;
             user: components["schemas"]["User"];
         };
-        /** @description Exactly 6 ASCII digits. */
-        Pin: string;
-        PinRequest: {
-            pin: components["schemas"]["Pin"];
-        };
-        RecoverRequest: {
-            /**
-             * Format: uuid
-             * @description A `PinMember.id`.
-             */
-            userId: string;
-            pin: components["schemas"]["Pin"];
-        };
-        PinMember: {
-            /** Format: uuid */
-            id: string;
-            nickname: string | null;
-            /** @description `#RRGGBB` */
-            profileColor: string | null;
-        };
-        PinMemberList: {
-            members: components["schemas"]["PinMember"][];
-        };
         /** @description Stored trimmed, with each run of spaces (Unicode ones included) as one space; the length is counted after that. No control characters, no invisible format characters (Unicode Cf, the zero-width joiner of emoji sequences included) and no Hangul fillers; room and gathering names alike. Two current members of one room may not have equal nicknames: compared in Unicode NFC, trimmed, spaces collapsed, ignoring case. Duplicates from before this rule, or made by a Kakao merge, stay. */
         Nickname: string;
         JoinRequest: {
@@ -935,7 +844,6 @@ export interface components {
             profileColor: string;
             /** @constant */
             ageConfirmed: true;
-            pin?: components["schemas"]["Pin"];
         };
         JoinResponse: {
             accessToken: string;
@@ -951,8 +859,6 @@ export interface components {
             ageConfirmed: boolean;
             /** @description A Kakao account is linked; needed to create a room. */
             kakaoLinked: boolean;
-            /** @description A password for coming back on another device is set. It cannot be read back. */
-            hasPin: boolean;
         };
         UpdateMeRequest: {
             nickname?: components["schemas"]["Nickname"];
@@ -1606,155 +1512,6 @@ export interface operations {
             };
             /** @description The `X-Requested-With` header is missing (`FORBIDDEN`). */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    setPin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PinRequest"];
-            };
-        };
-        responses: {
-            /** @description Stored. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Validation"];
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    removePin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    listMembersWithPin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Members with a password, in the order they joined. May be empty. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PinMemberList"];
-                };
-            };
-            /** @description Unknown code, or the room is gone (`NOT_FOUND`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The invite expired or was replaced (`INVITE_INVALID`). */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    recoverSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RecoverRequest"];
-            };
-        };
-        responses: {
-            /** @description Session, shaped like the join answer; the refresh cookie is set. */
-            200: {
-                headers: {
-                    "Set-Cookie": components["headers"]["RefreshCookie"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JoinResponse"];
-                };
-            };
-            400: components["responses"]["Validation"];
-            /** @description `UNAUTHORIZED`. One answer for a wrong password, an unknown `userId`, a member without a password, and someone who is not a current member of this room. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unknown code, or the room is gone (`NOT_FOUND`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The invite expired or was replaced (`INVITE_INVALID`). */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description `RATE_LIMITED`: either this member is locked (the message says in how many minutes to try again) or too many calls came from this address. `RECOVERY_BLOCKED`: this member reached the day's limit of wrong passwords; do not offer another try today. */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2593,15 +2350,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Too many calls from this address, or (with a `pin`) too many passwords being processed at once (`RATE_LIMITED`); try again shortly. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            429: components["responses"]["RateLimited"];
         };
     };
     acceptInvite: {

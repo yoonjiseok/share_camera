@@ -101,7 +101,9 @@ Title, meta tags and `lang` are in `public/index.html`.
 
 ## Session
 
-- People join from `{site}/i/{code}` with a nickname, a colour and the 14+ confirmation.
+- People join from `{site}/i/{code}`. Without a session the screen offers Kakao first; "로그인 없이
+  들어가기" warns once that the record cannot be found again, then asks for a nickname, a colour
+  and the 14+ confirmation.
 - The access token lives in memory only. What survives a reload is the `HttpOnly` cookie
   `refresh_token`; on load and on a 401 the page calls `POST /v1/auth/refresh`
   (`credentials: 'include'`, `X-Requested-With`). Parallel requests share one refresh, and a
@@ -109,12 +111,7 @@ Title, meta tags and `lang` are in `public/index.html`.
   All of it is in `src/api/client.ts`.
 - The site and the API should share one domain. On separate origins the server must list the
   page's origin in `CORS_ALLOWED_ORIGINS`, and both must be same-site for the cookie to be sent.
-- Logging out without a password or a linked Kakao account loses the participant for good.
-- The optional 6-digit password (`src/auth/pin.ts`) brings a participant back on another device:
-  "전에 참여했어요" on the invite screen. It is sent only in request bodies and never stored.
-  The server locks a participant after 5 wrong tries, refuses them for the rest of a day after
-  10 (`RECOVERY_BLOCKED`: the screen then offers no further try for that member) and limits tries
-  per client address.
+- Logging out without a linked Kakao account loses the participant for good.
 
 Linking Kakao (or a merge) signs out the participant's other browsers: they keep working until
 the access token runs out (at most 30 minutes) or the page is reloaded, then show the start
@@ -128,7 +125,9 @@ Web authorization-code flow (`src/auth/kakao.ts`). Register `{site}/auth/kakao` 
 URI in the Kakao console. A random `state` is kept in `sessionStorage` and checked on return.
 With a session the code links Kakao to the current participant (`POST /v1/me/kakao`, merging if
 that account already has one); without, it logs in (`POST /v1/auth/kakao`). A login started
-from an invite link keeps the invite code next to the `state` and ends joined to that room.
+from an invite link keeps the invite code next to the `state` and returns to that invite screen
+(`src/invite/kakaoReturn.ts`), which accepts it, after the profile form if the participant is
+new. A cancelled or failed login is explained there too.
 
 Without `EXPO_PUBLIC_KAKAO_CLIENT_ID`, a development build (`npm start`) asks for any name and
 sends the code `dev:{name}`, which only a server with the `local` profile accepts. A production

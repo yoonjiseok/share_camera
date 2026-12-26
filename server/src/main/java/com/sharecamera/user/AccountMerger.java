@@ -214,26 +214,21 @@ public class AccountMerger {
     }
 
     /**
-     * The account keeps its profile and takes what it lacks from the merged participant, the
-     * password included, so that one that was set keeps working. The participant is then
-     * marked deleted.
+     * The account keeps its profile and takes what it lacks from the merged participant. The
+     * participant is then marked deleted.
      */
     private void mergeProfile(UUID from, UUID into, Instant now) {
         update("""
                 UPDATE users a
                    SET nickname = COALESCE(a.nickname, b.nickname),
                        profile_color = COALESCE(a.profile_color, b.profile_color),
-                       age_confirmed_at = COALESCE(a.age_confirmed_at, b.age_confirmed_at),
-                       pin_hash = NULL,
-                       pin_failed_count = 0,
-                       pin_locked_until = NULL
+                       age_confirmed_at = COALESCE(a.age_confirmed_at, b.age_confirmed_at)
                   FROM users b
                  WHERE a.id = :into AND b.id = :from
                 """, from, into);
         jdbc.sql("""
                         UPDATE users
-                           SET nickname = NULL, pin_hash = NULL, pin_failed_count = 0, pin_locked_until = NULL,
-                               status = 'deleted', deleted_at = :now
+                           SET nickname = NULL, status = 'deleted', deleted_at = :now
                          WHERE id = :from
                         """)
                 .param("now", Db.ts(now))

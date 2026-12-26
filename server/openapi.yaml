@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.10.0
+  version: 0.11.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -129,138 +129,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /v1/me/pin:
-    put:
-      operationId: setPin
-      summary: Set or change the caller's 6-digit password
-      description: >
-        One repeated digit (000000) or a straight run (123456, 654321) is refused with 400
-        VALIDATION, here and on join.
-        A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao
-        removes an existing password.
-        Changing an existing password disconnects the caller's other browsers at once (their
-        refresh and access tokens stop working). The calling browser stays signed in. Setting the first one disconnects
-        nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PinRequest'
-      responses:
-        '204':
-          description: Stored.
-        '400':
-          $ref: '#/components/responses/Validation'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-    delete:
-      operationId: removePin
-      summary: Remove the caller's password
-      description: >
-        Disconnects the caller's other browsers, like a change. Also 204 when there was none.
-      responses:
-        '204':
-          description: Removed.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /v1/invites/{code}/members-with-pin:
-    parameters:
-      - $ref: '#/components/parameters/InviteCode'
-    get:
-      operationId: listMembersWithPin
-      summary: The room's current members who can be recovered ("전에 참여했어요")
-      description: >
-        Current members who set a password and are not linked to Kakao. A participant linked
-        to Kakao comes back with Kakao and cannot be recovered with the password.
-      security: []
-      responses:
-        '200':
-          description: Members with a password, in the order they joined. May be empty.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PinMemberList'
-        '404':
-          description: Unknown code, or the room is gone (`NOT_FOUND`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '410':
-          description: The invite expired or was replaced (`INVITE_INVALID`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-
-  /v1/invites/{code}/recover:
-    parameters:
-      - $ref: '#/components/parameters/InviteCode'
-    post:
-      operationId: recoverSession
-      summary: A new session for a member of the invite's room who knows their password
-      description: >
-        After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes,
-        with the correct password too. A success starts that count again. Also, after 10 wrong
-        passwords within 24 hours of the first of them, successes in between included, it is
-        refused until those 24 hours are over (`RECOVERY_BLOCKED`). A success does not clear
-        that count; only the member changing or removing the password does.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RecoverRequest'
-      responses:
-        '200':
-          description: Session, shaped like the join answer; the refresh cookie is set.
-          headers:
-            Set-Cookie:
-              $ref: '#/components/headers/RefreshCookie'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JoinResponse'
-        '400':
-          $ref: '#/components/responses/Validation'
-        '401':
-          description: >
-            `UNAUTHORIZED`. One answer for a wrong password, an unknown `userId`, a member
-            without a password, and someone who is not a current member of this room.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Unknown code, or the room is gone (`NOT_FOUND`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '410':
-          description: The invite expired or was replaced (`INVITE_INVALID`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: >
-            `RATE_LIMITED`: either this member is locked (the message says in how many minutes
-            to try again) or too many calls came from this address.
-            `RECOVERY_BLOCKED`: this member reached the day's limit of wrong passwords; do not
-            offer another try today.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
   /v1/me/kakao:
     post:
       operationId: linkKakao
@@ -351,7 +219,7 @@ paths:
                 $ref: '#/components/schemas/Error'
     delete:
       operationId: withdraw
-      summary: Withdraw. Access and refresh tokens and the password stop working immediately.
+      summary: Withdraw. Access and refresh tokens stop working immediately.
       description: >
         Refused with 409 `SUBSCRIPTION_ACTIVE` while the caller pays a room's subscription
         that is not cancelled (see `GET /v1/me/subscriptions`). Otherwise takes out every photo
@@ -920,8 +788,8 @@ paths:
       description: >
         Creates the participant, joins the invite's room and starts a session in one step.
         Nothing is created when it is refused. A caller who already has a session uses
-        `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for
-        coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits).
+        `POST /v1/invites/{code}/accept` instead. A guest who loses the browser's data cannot
+        be recovered; entering with Kakao (see `acceptInvite`) is the way to come back.
         Current members of a room cannot share a nickname (see `Nickname`): 409
         `NICKNAME_TAKEN`. Only this call tells whether a name is taken; there is no lookup.
       security: []
@@ -967,13 +835,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: >
-            Too many calls from this address, or (with a `pin`) too many passwords being
-            processed at once (`RATE_LIMITED`); try again shortly.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/RateLimited'
 
   /v1/invites/{code}/accept:
     parameters:
@@ -986,6 +848,10 @@ paths:
         (`PATCH /v1/me` with `ageConfirmed`) first. Entering (not for someone already a
         member) is refused with 409 `NICKNAME_TAKEN` when a current member has the caller's
         nickname; change it with `PATCH /v1/me` and call again.
+        Entering with Kakao: `POST /v1/auth/kakao`, then `PATCH /v1/me` (`nickname`,
+        `profileColor`, `ageConfirmed`) when the user lacks them, then this call.
+        A nickname is not required to enter: a member who has none is listed with a null
+        `nickname` and collides with nobody, so the web page sets it before this call.
       responses:
         '200':
           description: The joined room.
@@ -1762,7 +1628,6 @@ components:
             - SUBSCRIPTION_ACTIVE
             - PAYMENT_AMOUNT_MISMATCH
             - REFUND_NOT_ALLOWED
-            - RECOVERY_BLOCKED
             - REFRESH_RETRY
             - FREE_ROOM_DAILY_LIMIT
             - RATE_LIMITED
@@ -1815,51 +1680,6 @@ components:
         user:
           $ref: '#/components/schemas/User'
 
-    Pin:
-      type: string
-      pattern: '^[0-9]{6}$'
-      description: Exactly 6 ASCII digits.
-
-    PinRequest:
-      type: object
-      required: [pin]
-      properties:
-        pin:
-          $ref: '#/components/schemas/Pin'
-
-    RecoverRequest:
-      type: object
-      required: [userId, pin]
-      properties:
-        userId:
-          type: string
-          format: uuid
-          description: A `PinMember.id`.
-        pin:
-          $ref: '#/components/schemas/Pin'
-
-    PinMember:
-      type: object
-      required: [id, nickname, profileColor]
-      properties:
-        id:
-          type: string
-          format: uuid
-        nickname:
-          type: [string, 'null']
-        profileColor:
-          type: [string, 'null']
-          description: '`#RRGGBB`'
-
-    PinMemberList:
-      type: object
-      required: [members]
-      properties:
-        members:
-          type: array
-          items:
-            $ref: '#/components/schemas/PinMember'
-
     Nickname:
       type: string
       minLength: 1
@@ -1884,8 +1704,6 @@ components:
         ageConfirmed:
           type: boolean
           const: true
-        pin:
-          $ref: '#/components/schemas/Pin'
 
     JoinResponse:
       type: object
@@ -1900,7 +1718,7 @@ components:
 
     User:
       type: object
-      required: [id, nickname, profileColor, ageConfirmed, kakaoLinked, hasPin]
+      required: [id, nickname, profileColor, ageConfirmed, kakaoLinked]
       properties:
         id:
           type: string
@@ -1915,9 +1733,6 @@ components:
         kakaoLinked:
           type: boolean
           description: A Kakao account is linked; needed to create a room.
-        hasPin:
-          type: boolean
-          description: A password for coming back on another device is set. It cannot be read back.
 
     UpdateMeRequest:
       type: object

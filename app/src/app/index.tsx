@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import type { Room } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
-import { invitedCode, startKakaoLogin } from '../auth/kakao';
+import { startKakaoLogin } from '../auth/kakao';
 import { clearNext, peekNext } from '../auth/next';
 import { gatheringCaption } from '../gathering/label';
 import { Alert } from '../ui/alert';
@@ -62,37 +62,19 @@ function RoomList({ kakaoLinked }: { kakaoLinked: boolean }) {
   const queryClient = useQueryClient();
   const askForName = () => (kakaoLinked ? router.push('/new-room') : askForKakao());
 
-  // A Kakao login that started on an invite link ends in that room.
-  const [joining, setJoining] = useState(() => invitedCode(peekNext()) !== null);
+  // Continue what was asked for before leaving for Kakao.
   useEffect(() => {
     const next = peekNext();
     clearNext();
     if (next === 'settings') router.push('/settings');
-    // Continue what was asked for before leaving for Kakao.
     if (next === 'createRoom' && kakaoLinked) router.push('/new-room');
-    const invite = invitedCode(next);
-    if (!invite) return;
-    api.acceptInvite(invite).then(
-      (room) => {
-        setJoining(false);
-        void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-        router.push(`/rooms/${room.id}`);
-      },
-      // The invite screen says why (expired, full) and offers the tap again.
-      () => {
-        setJoining(false);
-        router.push(`/i/${invite}`);
-      },
-    );
-  }, [router, queryClient, kakaoLinked]);
+  }, [router, kakaoLinked]);
 
   const rooms = useQuery({ queryKey: ['rooms'], queryFn: api.listRooms });
   useRefetchOnFocus(() => {
     void rooms.refetch();
     void queryClient.invalidateQueries({ queryKey: ['gatherings'] });
   });
-
-  if (joining) return <Loading />;
 
   return (
     <Screen>

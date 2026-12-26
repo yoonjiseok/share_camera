@@ -29,7 +29,6 @@ public enum ErrorCode {
     SUBSCRIPTION_ACTIVE(HttpStatus.CONFLICT),
     PAYMENT_AMOUNT_MISMATCH(HttpStatus.CONFLICT),
     REFUND_NOT_ALLOWED(HttpStatus.CONFLICT),
-    RECOVERY_BLOCKED(HttpStatus.TOO_MANY_REQUESTS),
     /** The refresh token was exchanged a moment ago; the same request succeeds shortly. */
     REFRESH_RETRY(HttpStatus.UNAUTHORIZED),
     FREE_ROOM_DAILY_LIMIT(HttpStatus.CONFLICT),

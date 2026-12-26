@@ -214,7 +214,7 @@ public class SessionService {
     }
 
     /**
-     * Rotations, logouts and password changes of one user take turns, so that none of them
+     * Rotations and logouts of one user take turns, so that none of them
      * misses a token another is just issuing.
      */
     private void lockOwner(String tokenHash) {
@@ -228,17 +228,15 @@ public class SessionService {
                 .listOfRows();
     }
 
-    /** Disconnects every browser of the user except the given session's (all, when null). */
+    /** Disconnects every browser of the user. */
     @Transactional
-    public void revokeOthers(UUID userId, UUID keepSession) {
+    public void revokeAll(UUID userId) {
         jdbc.sql("""
                         UPDATE refresh_tokens SET revoked_at = :now
                          WHERE user_id = :userId AND revoked_at IS NULL
-                           AND session_id IS DISTINCT FROM CAST(:keep AS uuid)
                         """)
                 .param("now", Db.ts(Db.now()))
                 .param("userId", userId)
-                .param("keep", keepSession == null ? null : keepSession.toString(), java.sql.Types.VARCHAR)
                 .update();
     }
 

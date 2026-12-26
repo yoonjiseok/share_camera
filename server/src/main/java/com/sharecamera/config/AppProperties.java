@@ -11,7 +11,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("app")
 public record AppProperties(
         Auth auth,
-        Pin pin,
         Room room,
         Moderation moderation,
         Invite invite,
@@ -52,25 +51,6 @@ public record AppProperties(
 
     /** Retrying provider unlink calls that failed at withdrawal. */
     public record Unlink(Duration retryInterval, Duration giveUpAfter) {}
-
-    /**
-     * The 6-digit password.
-     *
-     * @param iterations PBKDF2 rounds for new hashes; stored hashes keep their own
-     * @param maxFailures wrong passwords in a row after which recovery is locked
-     * @param maxFailuresPerWindow wrong passwords within {@code failureWindow}, counted from
-     *     its first one, after which recovery is refused until the window is over
-     * @param maxConcurrentHashes password hashes computed at the same time
-     * @param hashWait how long a call waits for a free place before it is refused
-     */
-    public record Pin(
-            int iterations,
-            int maxFailures,
-            Duration lockout,
-            int maxFailuresPerWindow,
-            Duration failureWindow,
-            int maxConcurrentHashes,
-            Duration hashWait) {}
 
     /**
      * Member caps of free and subscribed rooms; a prepaid room's follows its tier.
@@ -168,7 +148,7 @@ public record AppProperties(
      *     client's address to X-Forwarded-For
      */
     public record RateLimit(
-            boolean trustedProxy, Rule guestJoin, Rule recovery, Rule recoveryMembers, Rule kakaoLogin, Rule uploadStart, Rule report, Rule setPin) {}
+            boolean trustedProxy, Rule guestJoin, Rule kakaoLogin, Rule uploadStart, Rule report) {}
 
     /** At most {@code max} calls per key in each window. */
     public record Rule(int max, Duration window) {}

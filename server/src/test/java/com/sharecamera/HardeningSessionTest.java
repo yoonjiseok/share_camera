@@ -2,6 +2,7 @@ package com.sharecamera;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sharecamera.auth.SessionService;
 import com.sharecamera.photo.DailyPhotoJobs;
 import java.time.Instant;
 import java.util.List;
@@ -14,17 +15,18 @@ import org.springframework.mock.web.MockHttpServletResponse;
 /** Sessions around Kakao link and merge, logout and refresh-token reuse. */
 class HardeningSessionTest extends HardeningSupport {
 
-    private static final String PIN = "482915";
+    @Autowired
+    private SessionService sessionService;
 
     @Autowired
     private DailyPhotoJobs dailyJobs;
 
     @Test
-    void aRecoveredSessionEndsWhenTheOwnerLinksKakao() throws Exception {
+    void anotherBrowsersSessionEndsWhenTheOwnerLinksKakao() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         Session victim = newGuest("하객", roomId, owner);
-        Session intruder = recoverAs(victim, createInvite(owner, roomId));
+        Session intruder = anotherBrowser(victim);
 
         Session linked = session(link(victim, uniqueProviderUserId()));
 
@@ -40,7 +42,7 @@ class HardeningSessionTest extends HardeningSupport {
         String kakaoId = uniqueProviderUserId();
         Session account = login(kakaoId);
         Session victim = newGuest("하객", roomId, owner);
-        Session intruder = recoverAs(victim, createInvite(owner, roomId));
+        Session intruder = anotherBrowser(victim);
 
         Session merged = session(link(victim, kakaoId));
 
@@ -229,28 +231,13 @@ class HardeningSessionTest extends HardeningSupport {
     }
 
     @Test
-    void changingThePasswordCutsTheOtherBrowsersAtOnceAndKeepsTheCallers() throws Exception {
-        Session owner = newUser("방장");
-        String roomId = createRoom(owner, "우리 방");
-        Session mine = newGuest("하객", roomId, owner);
-        Session other = recoverAs(mine, createInvite(owner, roomId));
-        assertThat(get("/v1/me", other.accessToken()).status()).isEqualTo(200);
-
-        assertThat(put("/v1/me/pin", mine.accessToken(), Map.of("pin", "739154")).status()).isEqualTo(204);
-
-        assertError(get("/v1/me", other.accessToken()), 401, "UNAUTHORIZED");
-        assertThat(get("/v1/me", mine.accessToken()).status()).isEqualTo(200);
-        assertThat(refresh(mine.refreshToken()).getStatus()).isEqualTo(200);
-    }
-
-    @Test
     void linkingKakaoCutsEveryEarlierAccessToken() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String kakaoId = uniqueProviderUserId();
         Session account = login(kakaoId);
         Session guest = newGuest("하객", roomId, owner);
-        Session other = recoverAs(guest, createInvite(owner, roomId));
+        Session other = anotherBrowser(guest);
 
         Session merged = session(link(guest, kakaoId));
 
@@ -268,15 +255,10 @@ class HardeningSessionTest extends HardeningSupport {
                 .update();
     }
 
-    private Session recoverAs(Session member, String code) throws Exception {
-        assertThat(put("/v1/me/pin", member.accessToken(), Map.of("pin", PIN)).status())
-                .isEqualTo(204);
-        return session(exchange(
-                HttpMethod.POST,
-                "/v1/invites/" + code + "/recover",
-                Map.of("userId", member.userId(), "pin", PIN),
-                Map.of(),
-                null));
+    /** A second session of the same participant, as a copied one would be. */
+    private Session anotherBrowser(Session member) {
+        SessionService.Session issued = sessionService.issue(uuid(member.userId()));
+        return new Session(issued.accessToken(), issued.refreshToken(), member.userId(), false);
     }
 
     private MockHttpServletResponse link(Session user, String kakaoId) throws Exception {

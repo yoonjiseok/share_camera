@@ -11,9 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.CookieValue;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -35,14 +33,6 @@ public class AuthController {
 
     public record KakaoLinkResponse(String accessToken, UserResponse user, boolean merged) {}
 
-    public record PinRequest(String pin) {
-        /** Keeps the password out of any log that prints the request. */
-        @Override
-        public String toString() {
-            return "PinRequest[pin=***]";
-        }
-    }
-
     /**
      * Required on the two calls that act on the cookie alone. A page of another origin cannot
      * send a custom header without a CORS preflight, which only configured origins pass.
@@ -54,16 +44,13 @@ public class AuthController {
     private final RefreshCookie cookie;
     private final UserService userService;
     private final RateLimiter rateLimiter;
-    private final PinService pins;
 
     public AuthController(
             AuthService authService,
             SessionService sessions,
             RefreshCookie cookie,
             UserService userService,
-            RateLimiter rateLimiter,
-            PinService pins) {
-        this.pins = pins;
+            RateLimiter rateLimiter) {
         this.authService = authService;
         this.sessions = sessions;
         this.cookie = cookie;
@@ -91,25 +78,6 @@ public class AuthController {
         cookie.set(response, link.session().refreshToken());
         return new KakaoLinkResponse(
                 link.session().accessToken(), userService.get(link.session().userId()), link.merged());
-    }
-
-    /** Sets or changes the caller's 6-digit password. */
-    @PutMapping("/v1/me/pin")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void setPin(
-            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
-            @RequestAttribute(name = AuthInterceptor.SESSION_ID, required = false) UUID sessionId,
-            @RequestBody PinRequest request) {
-        rateLimiter.setPin(userId);
-        pins.set(userId, request.pin(), sessionId);
-    }
-
-    @DeleteMapping("/v1/me/pin")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removePin(
-            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
-            @RequestAttribute(name = AuthInterceptor.SESSION_ID, required = false) UUID sessionId) {
-        pins.remove(userId, sessionId);
     }
 
     /** A failure leaves the cookie alone: another tab may just have received a new one. */

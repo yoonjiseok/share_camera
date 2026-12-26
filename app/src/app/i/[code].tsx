@@ -1,26 +1,25 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { api } from '../../api';
-import { ApiError, errorMessage, serverMessage } from '../../api/errors';
+import { ApiError, errorMessage } from '../../api/errors';
 import { isProfileComplete, useAuth } from '../../auth/AuthContext';
-import { cleanNickname, isNicknameTaken } from '../../auth/nickname';
-import { pinProblem } from '../../auth/pin';
-import { SessionNicknameTaken } from '../../invite/enter';
+import { inviteNext, startKakaoLogin } from '../../auth/kakao';
+import { cleanNickname } from '../../auth/nickname';
+import { type GuestStep, isGone, nextGuestStep, refusal } from '../../invite/entry';
+import { acceptsOnReturn, clearKakaoReturn, peekKakaoReturn } from '../../invite/kakaoReturn';
 import { isInviteCode } from '../../invite/link';
 import { AgeCheck } from '../../ui/AgeCheck';
 import { Button, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
 import { LegalLinks } from '../../ui/LegalLinks';
-import { PinField } from '../../ui/PinField';
 import { ProfileFields } from '../../ui/ProfileFields';
-import { Recover } from '../../ui/Recover';
 import { SameName } from '../../ui/SameName';
-import { GUTTER, spacing, type } from '../../ui/theme';
+import { colors, GUTTER, spacing, type } from '../../ui/theme';
 
-// The invite link and QR, {site}/i/{code}. With a session one tap joins; without one, a
-// nickname, a colour and the age confirmation on this same screen.
+// The invite link and QR, {site}/i/{code}. With a session one tap joins. Without one: Kakao,
+// or (after a warning) a nickname, a colour and the age confirmation on this same screen.
 export default function InviteScreen() {
   const params = useLocalSearchParams<{ code: string }>();
   const code = isInviteCode(params.code) ? params.code : null;
@@ -35,11 +34,14 @@ export default function InviteScreen() {
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [pin, setPinValue] = useState('');
-  // "전에 참여했어요": only offered without a session.
-  const [returning, setReturning] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  // Only used without a session.
+  const [step, setStep] = useState<GuestStep>('choose');
+  // Set when this screen is opened again after the Kakao login it started.
+  const [returned] = useState(() => (code ? peekKakaoReturn(code) : null));
+  // Back from Kakao with a finished profile: in without another tap.
+  const [autoAccept] = useState(() => acceptsOnReturn(returned, user !== null && isProfileComplete(user)));
+  const [busy, setBusy] = useState(autoAccept);
+  const [failure, setFailure] = useState<string | null>(returned?.failure ?? null);
   const [gone, setGone] = useState(false);
   // The room's creator kicked this participant: no form and no button to try again.
   const [kicked, setKicked] = useState(false);
@@ -69,10 +71,26 @@ export default function InviteScreen() {
   const trimmed = cleanNickname(nickname);
   const canSubmit = !showForm || Boolean(trimmed && profileColor && ageConfirmed);
 
+  function refused(error: unknown, accepting: boolean) {
+    const reason = refusal(error, accepting);
+    if (reason.type === 'sameName') {
+      setSameName(true);
+      setNicknameError(reason.message);
+    } else if (reason.type === 'nickname') setNicknameError(reason.message);
+    else if (reason.type === 'gone') setGone(true);
+    else if (reason.type === 'kicked') {
+      setKicked(true);
+      void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+    } else {
+      // The server has no confirmation for this participant: ask on the form.
+      if (reason.type === 'ageNeeded') setNeedsProfile(true);
+      setFailure(reason.message);
+    }
+    setBusy(false);
+  }
+
   async function enter() {
     if (!code || !canSubmit || busy) return;
-    const problem = !user && pin ? pinProblem(pin) : null;
-    if (problem) return setFailure(problem);
     setBusy(true);
     setFailure(null);
     setNicknameError(null);
@@ -80,7 +98,7 @@ export default function InviteScreen() {
     let accepting = false;
     try {
       if (!user && profileColor) {
-        const body = { nickname: trimmed, profileColor, ageConfirmed: true as const, ...(pin ? { pin } : {}) };
+        const body = { nickname: trimmed, profileColor, ageConfirmed: true as const };
         setJoinedRoomId((await join(code, body)).id);
       } else {
         if (showForm && profileColor) await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
@@ -91,6 +109,20 @@ export default function InviteScreen() {
       refused(error, accepting);
     }
   }
+
+  const handledReturn = useRef(false);
+  useEffect(() => {
+    if (!returned || handledReturn.current) return;
+    handledReturn.current = true;
+    clearKakaoReturn();
+    if (!autoAccept) return;
+    api.acceptInvite(returned.code).then(
+      (room) => setJoinedRoomId(room.id),
+      (error: unknown) => refused(error, true),
+    );
+    // Runs once, with what the screen opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // From the "같은 이름" step: the new name first, which changes it in every room, then in.
   async function renameAndEnter(name: string) {
@@ -106,23 +138,6 @@ export default function InviteScreen() {
     } catch (error) {
       refused(error, accepting);
     }
-  }
-
-  function refused(error: unknown, accepting: boolean) {
-    if (error instanceof SessionNicknameTaken) setSameName(true);
-    else if (isNicknameTaken(error)) {
-      if (accepting) setSameName(true);
-      setNicknameError(errorMessage(error));
-    } else if (isGone(error)) setGone(true);
-    else if (error instanceof ApiError && error.code === 'KICKED_FROM_ROOM') {
-      setKicked(true);
-      void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-    } else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
-      // The server has no confirmation for this participant: ask on the form.
-      setNeedsProfile(true);
-      setFailure(errorMessage(error));
-    } else setFailure(joinFailure(error));
-    setBusy(false);
   }
 
   const goHome = () => router.replace('/');
@@ -151,18 +166,6 @@ export default function InviteScreen() {
           <Button title="닫기" variant="outline" size="md" onPress={goHome} style={{ marginTop: spacing.lg }} />
         </EmptyState>
       </Screen>
-    );
-  }
-
-  if (returning && !user && code !== null) {
-    return (
-      <Recover
-        code={code}
-        roomName={preview.data.roomName ?? ''}
-        onBack={() => setReturning(false)}
-        onJoined={setJoinedRoomId}
-        onGone={() => setGone(true)}
-      />
     );
   }
 
@@ -195,6 +198,36 @@ export default function InviteScreen() {
     </Text>
   );
 
+  if (!user && step !== 'form' && code !== null) {
+    const kakao = () => startKakaoLogin(inviteNext(code));
+    return (
+      <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
+        <View style={{ flex: 1, justifyContent: 'center' }}>{heading}</View>
+        <View style={{ gap: spacing.sm }}>
+          {notice}
+          {step === 'choose' ? (
+            <>
+              <Button title="카카오로 들어가기" onPress={kakao} />
+              <Text style={[type.small, { textAlign: 'center' }]}>다른 기기에서도 내 사진을 찾을 수 있어요</Text>
+              <Button title="로그인 없이 들어가기" variant="text" size="sm" onPress={() => setStep(nextGuestStep)} />
+            </>
+          ) : (
+            <>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[type.body, { color: colors.grey, textAlign: 'center', marginBottom: spacing.sm }]}>
+                이 브라우저의 기록을 지우거나 다른 기기에서 열면 다시 찾을 수 없어요. 올린 사진도 직접 뺄 수 없게 돼요.
+              </Text>
+              <Button title="카카오로 들어가기" onPress={kakao} />
+              <Button title="그래도 들어가기" variant="outline" onPress={() => setStep(nextGuestStep)} />
+            </>
+          )}
+          <LegalLinks />
+        </View>
+      </Screen>
+    );
+  }
+
   if (!showForm) {
     return (
       <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
@@ -224,43 +257,14 @@ export default function InviteScreen() {
           onChangeColor={setProfileColor}
           nicknameError={nicknameError}
         />
-        {!user && (
-          <View style={{ gap: spacing.xs, marginTop: -spacing.sm }}>
-            <Text style={type.label}>비밀번호 (선택)</Text>
-            <PinField
-              label="비밀번호 6자리 (선택)"
-              placeholder="비밀번호 6자리 (선택)"
-              value={pin}
-              onChange={(value) => {
-                setPinValue(value);
-                setFailure(null);
-              }}
-            />
-            <Text style={type.small}>다른 기기에서 이어서 쓸 때 필요해요</Text>
-          </View>
-        )}
         <AgeCheck checked={ageConfirmed} onToggle={() => setAgeConfirmed((value) => !value)} />
         <View style={{ flex: 1 }} />
         <View style={{ gap: spacing.sm }}>
           {notice}
           <Button title="들어가기" disabled={!canSubmit} loading={busy} onPress={() => void enter()} />
-          {!user && <Button title="전에 참여했어요" variant="text" size="sm" onPress={() => setReturning(true)} />}
           <LegalLinks />
         </View>
       </ScrollView>
     </Screen>
   );
-}
-
-function isGone(error: unknown): boolean {
-  return error instanceof ApiError && (error.code === 'NOT_FOUND' || error.code === 'INVITE_INVALID');
-}
-
-function joinFailure(error: unknown): string {
-  if (error instanceof ApiError && error.code === 'ROOM_FULL') {
-    return '방 인원이 가득 찼어요. 방을 만든 사람에게 알려 주세요.';
-  }
-  // Which rule a password broke, or what to wait for, is in the server's sentence.
-  if (error instanceof ApiError && (error.code === 'VALIDATION' || error.code === 'RATE_LIMITED')) return serverMessage(error);
-  return errorMessage(error);
 }

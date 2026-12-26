@@ -10,7 +10,6 @@ export type KakaoLoginResponse = Schemas['KakaoLoginResponse'];
 export type KakaoLinkResponse = Schemas['KakaoLinkResponse'];
 export type JoinRequest = Schemas['JoinRequest'];
 export type JoinResponse = Schemas['JoinResponse'];
-export type PinMember = Schemas['PinMemberList']['members'][number];
 export type User = Schemas['User'];
 export type Room = Schemas['Room'];
 export type Member = Schemas['Member'];

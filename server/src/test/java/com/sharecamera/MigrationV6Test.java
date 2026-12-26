@@ -11,7 +11,7 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 
-/** V6, V7 and V8 on a database that already has rows in every table they change. */
+/** V6 to the latest on a database that already has rows in every table they change. */
 class MigrationV6Test {
 
     @Test
@@ -71,6 +71,8 @@ class MigrationV6Test {
         flyway(url, "7").migrate();
         try (Connection connection = connect(url);
                 Statement db = connection.createStatement()) {
+            // Dropped again by V16, values and all.
+            db.execute("UPDATE users SET pin_hash = 'dummy', pin_failed_count = 2");
             // Per-person model: room b is covered through its member's active subscription,
             // room c only has an expired one.
             db.execute("""
@@ -122,9 +124,9 @@ class MigrationV6Test {
                      WHERE table_name = 'users' AND column_name = 'recovery_token_hash'
                     """)).isEqualTo("0");
             assertThat(text(db, """
-                    SELECT count(*) FROM users
-                     WHERE pin_hash IS NULL AND pin_failed_count = 0 AND pin_locked_until IS NULL
-                    """)).isEqualTo("2");
+                    SELECT count(*) FROM information_schema.columns
+                     WHERE table_name = 'users' AND starts_with(column_name, 'pin_')
+                    """)).isEqualTo("0");
             // Every existing browser token is its own session.
             assertThat(text(db, "SELECT count(*) FROM refresh_tokens WHERE session_id = id")).isEqualTo("2");
         }

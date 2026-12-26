@@ -34,7 +34,6 @@ class AuthTest extends IntegrationTest {
         assertThat(me.body().get("profileColor").isNull()).isTrue();
         assertThat(me.body().get("ageConfirmed").asBoolean()).isFalse();
         assertThat(me.body().get("kakaoLinked").asBoolean()).isTrue();
-        assertThat(me.body().get("hasPin").asBoolean()).isFalse();
     }
 
     @Test
@@ -181,16 +180,11 @@ class AuthTest extends IntegrationTest {
     }
 
     @Test
-    void withdrawErasesIdentityTokensAndPasswordAndBlanksNickname() throws Exception {
+    void withdrawErasesIdentityAndTokensAndBlanksNickname() throws Exception {
         String kakaoUserId = uniqueProviderUserId();
         Session session = login(kakaoUserId);
         patch("/v1/me", session.accessToken(), Map.of("nickname", "민지", "ageConfirmed", true));
         String roomId = createRoom(session, "탈퇴 테스트");
-        // Written directly: a participant linked to Kakao cannot set a password through the API.
-        jdbc.sql("UPDATE users SET pin_hash = 'x', pin_failed_count = 3, pin_locked_until = now() WHERE id = :id")
-                .param("id", UUID.fromString(session.userId()))
-                .update();
-        String code = createInvite(session, roomId);
 
         MockHttpServletResponse response = exchange(
                 HttpMethod.DELETE, "/v1/me", null, Map.of("Authorization", "Bearer " + session.accessToken()), null);
@@ -202,7 +196,7 @@ class AuthTest extends IntegrationTest {
         assertThat(count("SELECT count(*) FROM refresh_tokens WHERE user_id = :id", userId)).isZero();
         assertThat(count(
                         "SELECT count(*) FROM users WHERE id = :id AND status = 'deleted'"
-                                + " AND nickname IS NULL AND pin_hash IS NULL AND pin_failed_count = 0 AND pin_locked_until IS NULL AND deleted_at IS NOT NULL",
+                                + " AND nickname IS NULL AND deleted_at IS NOT NULL",
                         userId))
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM room_members WHERE user_id = :id AND left_at IS NULL", userId))
@@ -212,10 +206,6 @@ class AuthTest extends IntegrationTest {
 
         assertError(get("/v1/me", session.accessToken()), 401, "UNAUTHORIZED");
         assertError(asResponse(refresh(session.refreshToken())), 401, "UNAUTHORIZED");
-        assertError(
-                post("/v1/invites/" + code + "/recover", null, Map.of("userId", session.userId(), "pin", "482915")),
-                401,
-                "UNAUTHORIZED");
         // The same Kakao account can start over as a new user.
         assertThat(login(kakaoUserId).userId()).isNotEqualTo(session.userId());
     }

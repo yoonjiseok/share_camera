@@ -238,25 +238,6 @@ class NicknameTest extends HardeningSupport {
     // ---- ways that do not check
 
     @Test
-    void recoveringWithAPasswordDoesNotCheckTheName() throws Exception {
-        Room room = room();
-        Session twin = session(exchange(
-                HttpMethod.POST,
-                "/v1/invites/" + room.code() + "/join",
-                Map.of("nickname", "지수", "profileColor", "#3366FF", "ageConfirmed", true, "pin", "482915"),
-                Map.of(),
-                null));
-        forceNickname(twin, "방장");
-
-        assertThat(post(
-                                "/v1/invites/" + room.code() + "/recover",
-                                null,
-                                Map.of("userId", twin.userId(), "pin", "482915"))
-                        .status())
-                .isEqualTo(200);
-    }
-
-    @Test
     void aKakaoMergeThatPutsTwoOfTheSameNameIntoARoomGoesThrough() throws Exception {
         Room room = room();
         String kakaoId = uniqueProviderUserId();

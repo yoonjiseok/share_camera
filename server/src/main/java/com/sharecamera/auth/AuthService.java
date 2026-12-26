@@ -12,7 +12,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** The ways into a participant other than joining: Kakao login and Kakao link. See also {@link PinService}. */
+/** The ways into a participant other than joining as a guest: Kakao login and Kakao link. */
 @Service
 public class AuthService {
 
@@ -95,15 +95,15 @@ public class AuthService {
             }
             // ON CONFLICT waits for a concurrent link of the same account before deciding.
             if (insertIdentity(userId, kakaoUserId)) {
-                // Whoever else is signed in as this participant (the password) is signed out.
-                sessions.revokeOthers(userId, null);
+                // Whoever else holds a session of this participant is signed out.
+                sessions.revokeAll(userId);
                 return new KakaoLink(sessions.issue(userId), false);
             }
             // Gone: the account that had it was withdrawn a moment ago.
             UUID target = findByKakao(kakaoUserId).orElseThrow(AccountMerger::accountGone);
             merger.merge(userId, target, Db.now());
-            sessions.revokeOthers(userId, null);
-            sessions.revokeOthers(target, null);
+            sessions.revokeAll(userId);
+            sessions.revokeAll(target);
             return new KakaoLink(sessions.issue(target), true);
         });
     }
@@ -122,7 +122,7 @@ public class AuthService {
     /** @return false when the Kakao account already belongs to someone */
     private boolean insertIdentity(UUID userId, String kakaoUserId) {
         Instant now = Db.now();
-        boolean inserted = jdbc.sql("""
+        return jdbc.sql("""
                         INSERT INTO auth_identities (id, user_id, provider, provider_user_id, created_at)
                         VALUES (:id, :userId, :provider, :providerUserId, :now)
                         ON CONFLICT (provider, provider_user_id) DO NOTHING
@@ -134,13 +134,6 @@ public class AuthService {
                         .param("now", Db.ts(now))
                         .update()
                 == 1;
-        if (inserted) {
-            // From now on the participant comes back with Kakao: the short password goes.
-            jdbc.sql("UPDATE users SET pin_hash = NULL, pin_failed_count = 0, pin_locked_until = NULL WHERE id = :id")
-                    .param("id", userId)
-                    .update();
-        }
-        return inserted;
     }
 
     private Optional<UUID> findByKakao(String kakaoUserId) {

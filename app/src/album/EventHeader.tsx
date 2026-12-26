@@ -14,7 +14,6 @@ import { photoCountText } from '../plan/wording';
 import { NewLinkSuggestion } from '../room/NewLinkSuggestion';
 import { Alert } from '../ui/alert';
 import { Avatar, Banner, Button, Chevron, Row, Sheet, SheetItem } from '../ui/components';
-import { PinHint } from '../ui/PinHint';
 import { ShareRoomButton } from '../ui/ShareRoomButton';
 import { colors, GUTTER, spacing, type } from '../ui/theme';
 
@@ -130,7 +129,6 @@ export function EventHeader({
         </View>
       )}
       {room.inviteLinkPredatesKick && <NewLinkSuggestion roomId={room.id} />}
-      <PinHint />
 
       <Sheet visible={date !== null} title="행사 날짜 바꾸기" onClose={() => setDate(null)}>
         <Text style={[type.caption, { marginBottom: spacing.lg }]}>

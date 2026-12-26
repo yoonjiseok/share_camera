@@ -121,8 +121,7 @@ public class UserService {
     public UserResponse get(UUID userId) {
         return jdbc.sql("""
                         SELECT u.id, u.nickname, u.profile_color, u.age_confirmed_at IS NOT NULL AS age_confirmed,
-                               EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = u.id) AS kakao_linked,
-                               u.pin_hash IS NOT NULL AS has_pin
+                               EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = u.id) AS kakao_linked
                           FROM users u
                          WHERE u.id = :id AND u.status = 'active'
                         """)
@@ -132,8 +131,7 @@ public class UserService {
                         rs.getString("nickname"),
                         rs.getString("profile_color"),
                         rs.getBoolean("age_confirmed"),
-                        rs.getBoolean("kakao_linked"),
-                        rs.getBoolean("has_pin")))
+                        rs.getBoolean("kakao_linked")))
                 .optional()
                 .orElseThrow(() -> new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요."));
     }
@@ -196,8 +194,8 @@ public class UserService {
 
     /**
      * Withdrawal (CLAUDE.md "탈퇴"): take out every photo the user uploaded (their files are
-     * queued for deletion), erase the Kakao identity, the browser tokens and the password,
-     * blank the nickname.
+     * queued for deletion), erase the Kakao identity and the browser tokens, blank the
+     * nickname.
      * Whoever pays a room's subscription has to cancel it first. A cancelled one stays with
      * the room until its paid period ends.
      *
@@ -208,7 +206,7 @@ public class UserService {
     @Transactional
     public void withdraw(UUID userId) {
         Instant at = Db.now();
-        // Users first, as everywhere: a recovery or token rotation in flight finishes before.
+        // Users first, as everywhere: a token rotation in flight finishes before.
         jdbc.sql("SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE").param("id", userId).query().listOfRows();
         boolean paying = jdbc.sql("""
                         SELECT count(*) FROM subscriptions
@@ -232,8 +230,7 @@ public class UserService {
         jdbc.sql("DELETE FROM refresh_tokens WHERE user_id = :id").param("id", userId).update();
         jdbc.sql("""
                         UPDATE users
-                           SET nickname = NULL, pin_hash = NULL, pin_failed_count = 0, pin_locked_until = NULL,
-                               status = 'deleted', deleted_at = :now
+                           SET nickname = NULL, status = 'deleted', deleted_at = :now
                          WHERE id = :id
                         """)
                 .param("now", now)

@@ -5,6 +5,7 @@ import { ApiError, errorMessage } from '../../api/errors';
 import { useAuth } from '../../auth/AuthContext';
 import { invitedCode, type KakaoCallback, kakaoRedirectUri, readCallback } from '../../auth/kakao';
 import { setNext } from '../../auth/next';
+import { KAKAO_CANCELLED, returnToInvite } from '../../invite/kakaoReturn';
 import { Alert } from '../../ui/alert';
 import { Button, EmptyState, Loading, Screen } from '../../ui/components';
 import { spacing } from '../../ui/theme';
@@ -54,28 +55,30 @@ export default function KakaoCallbackScreen() {
   }, []);
 
   // Leave the callback address (and its code) once the screens behind it are available.
+  // A login that started on an invite ends on that invite, which also says what went wrong.
   const signedIn = state.status === 'signedIn';
-  // Someone who left from an invite link goes back to it when the login did not happen.
-  const invite = callback.type === 'invalid' ? null : invitedCode(callback.next);
-  const leave = () => router.replace(invite ? `/i/${invite}` : '/');
+  const next = callback.type === 'invalid' ? null : callback.next;
+  const failed = typeof outcome === 'object' ? outcome.failed : null;
   useEffect(() => {
-    if (callback.type === 'cancelled') leave();
-    else if (outcome === 'done' && signedIn) router.replace(needsOnboarding ? '/onboarding' : '/');
-    // `leave` only reads the callback, which never changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callback, outcome, signedIn, needsOnboarding, router]);
+    const done = outcome === 'done' && signedIn;
+    const reason = callback.type === 'cancelled' ? KAKAO_CANCELLED : failed;
+    if (!done && reason === null) return;
+    const invite = next && returnToInvite(next, reason);
+    if (invite) router.replace(invite);
+    else if (callback.type === 'cancelled') router.replace('/');
+    else if (done) router.replace(needsOnboarding ? '/onboarding' : '/');
+  }, [callback, outcome, failed, next, signedIn, needsOnboarding, router]);
 
   const problem =
     callback.type === 'invalid'
       ? '이 창에서 시작한 로그인이 아니에요. 처음부터 다시 시도해 주세요.'
-      : typeof outcome === 'object'
-        ? outcome.failed
-        : null;
-  if (problem === null) return <Loading />;
+      : failed;
+  // With an invite to go back to, the reason is shown there.
+  if (problem === null || (next && invitedCode(next))) return <Loading />;
   return (
     <Screen>
       <EmptyState title="로그인하지 못했어요" message={problem}>
-        <Button title="닫기" variant="outline" size="md" onPress={leave} style={{ marginTop: spacing.lg }} />
+        <Button title="닫기" variant="outline" size="md" onPress={() => router.replace('/')} style={{ marginTop: spacing.lg }} />
       </EmptyState>
     </Screen>
   );

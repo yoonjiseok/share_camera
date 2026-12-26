@@ -40,7 +40,6 @@ const MESSAGES: Record<ApiError['code'], string> = {
   REFUND_NOT_ALLOWED: '지금은 환불할 수 없는 결제예요.',
   EVENT_DATE_LOCKED: '사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요.',
   SUBSCRIPTION_ACTIVE: '결제 중인 방이 있어요. 구독을 먼저 해지해 주세요.',
-  RECOVERY_BLOCKED: '비밀번호를 너무 많이 틀렸어요. 내일 다시 시도해 주세요.',
   REFRESH_RETRY: '연결이 잠시 불안정해요. 조금 뒤에 다시 시도해 주세요.',
   FREE_ROOM_DAILY_LIMIT: '무료 방은 하루에 모임을 한 번만 시작할 수 있어요.',
   RATE_LIMITED: '요청이 잠시 몰렸어요. 조금 뒤에 다시 시도해 주세요.',
@@ -55,8 +54,8 @@ export function isRoomClosed(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && error.code === 'FORBIDDEN';
 }
 
-// For answers where the server's own sentence says more than the code: which password rule,
-// how long a lock lasts.
+// For answers where the server's own sentence says more than the code: which rule was
+// broken, how long to wait.
 export function serverMessage(error: unknown): string {
   if (error instanceof ApiError && error.message !== error.code) return error.message;
   return errorMessage(error);
@@ -65,6 +64,6 @@ export function serverMessage(error: unknown): string {
 export function errorMessage(error: unknown): string {
   // The server's body limit: its code is VALIDATION, which would blame what was typed.
   if (error instanceof ApiError && error.status === 413) return '보내는 내용이 너무 커요.';
-  if (error instanceof ApiError) return MESSAGES[error.code] ?? MESSAGES.UNKNOWN;
+  if (error instanceof ApiError) return (MESSAGES as Record<string, string>)[error.code] ?? MESSAGES.UNKNOWN;
   return MESSAGES.UNKNOWN;
 }

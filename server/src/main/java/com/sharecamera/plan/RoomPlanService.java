@@ -465,8 +465,7 @@ public class RoomPlanService {
 
     /**
      * A prepaid room's link is valid until its photos are deleted: after the upload period people
-     * still come in to look and download, or to come back with their password. Replaced links
-     * stay dead.
+     * still come in to look and download. Replaced links stay dead.
      */
     private void moveInvites(UUID roomId, Instant expiresAt, Instant now) {
         jdbc.sql("""

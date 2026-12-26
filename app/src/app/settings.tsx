@@ -26,7 +26,6 @@ import {
 import { legalLinks } from '../ui/LegalLinks';
 import { dayOf } from '../plan/dates';
 import { useCancelSubscription } from '../plan/useCancelSubscription';
-import { PinPrompt } from '../ui/PinPrompt';
 import { ProfileFields } from '../ui/ProfileFields';
 import { GUTTER, spacing, type } from '../ui/theme';
 import { useBack } from '../ui/useBack';
@@ -37,7 +36,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const back = useBack('/');
   const queryClient = useQueryClient();
-  const { state, updateProfile, removePin, signOut, deleteAccount } = useAuth();
+  const { state, updateProfile, signOut, deleteAccount } = useAuth();
   const user = state.status === 'signedIn' ? state.user : null;
   const queued = useUploadQueue().items;
   const waiting = queued.length;
@@ -50,8 +49,7 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [choosingPin, setChoosingPin] = useState(false);
-  const [offeringPin, setOfferingPin] = useState(false);
+  const [offeringKakao, setOfferingKakao] = useState(false);
 
   const blocks = useQuery({ queryKey: ['blocks'], queryFn: api.listBlocks });
   // Rooms the caller pays for, and which of them they are still in.
@@ -94,29 +92,12 @@ export default function SettingsScreen() {
   }
 
   function confirmLogout() {
-    // Without Kakao or a password there is no way back to this participant: offer one first.
-    if (user && !user.kakaoLinked && !user.hasPin) return setOfferingPin(true);
-    const notes = [
-      user && !user.kakaoLinked
-        ? '방의 초대 링크를 열고 \'전에 참여했어요\'를 누른 뒤 비밀번호를 넣으면 다시 돌아올 수 있어요.'
-        : null,
-      unsent,
-    ].filter(Boolean);
-    Alert.alert('로그아웃할까요?', notes.join('\n') || undefined, [
+    // Without Kakao there is no way back to this participant: offer to connect it first.
+    if (user && !user.kakaoLinked) return setOfferingKakao(true);
+    Alert.alert('로그아웃할까요?', unsent ?? undefined, [
       { text: '취소', style: 'cancel' },
       ...keepFirst,
       { text: '로그아웃', onPress: logout },
-    ]);
-  }
-
-  function confirmRemovePin() {
-    Alert.alert('비밀번호를 지울까요?', '다른 기기에서는 로그아웃되고, 비밀번호로 돌아올 수 없게 돼요.', [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '지우기',
-        style: 'destructive',
-        onPress: () => void removePin().catch((error) => Alert.alert('비밀번호를 지우지 못했어요', serverMessage(error))),
-      },
     ]);
   }
 
@@ -183,37 +164,10 @@ export default function SettingsScreen() {
           ) : (
             <View style={{ gap: spacing.sm, paddingVertical: spacing.sm }}>
               <Button title="카카오 연결" variant="outline" size="md" onPress={() => startKakaoLogin('settings')} />
-              <Text style={type.caption}>
-                기기를 바꿔도 이어서 쓸 수 있어요{user?.hasPin ? '. 연결하면 비밀번호는 없어져요' : ''}
-              </Text>
+              <Text style={type.caption}>카카오를 연결하면 다른 기기에서도 내 방과 사진을 찾을 수 있어요</Text>
             </View>
           )}
         </Section>
-
-        {user && !user.kakaoLinked && (
-          <>
-            <SectionTitle>비밀번호</SectionTitle>
-            <Section>
-              <Row last>
-                <Text style={[type.body, { flex: 1 }]}>{user.hasPin ? '정해 뒀어요' : '아직 없어요'}</Text>
-                <Button
-                  title={user.hasPin ? '바꾸기' : '정하기'}
-                  label={user.hasPin ? '비밀번호 바꾸기' : '비밀번호 정하기'}
-                  variant="outline"
-                  size="sm"
-                  onPress={() => setChoosingPin(true)}
-                />
-                {user.hasPin && (
-                  <Button title="지우기" label="비밀번호 지우기" variant="text" size="sm" onPress={confirmRemovePin} />
-                )}
-              </Row>
-              <Text style={[type.caption, { paddingTop: spacing.xs }]}>
-                다른 기기에서 이어서 쓸 때 필요해요.
-                {user.hasPin ? ' 바꾸거나 지우면 다른 기기에서는 로그아웃돼요.' : ''}
-              </Text>
-            </Section>
-          </>
-        )}
 
         {subscriptions.length > 0 && (
           <>
@@ -348,18 +302,17 @@ export default function SettingsScreen() {
             />
           ))}
       </Sheet>
-      <PinPrompt visible={choosingPin} onClose={() => setChoosingPin(false)} />
-      <Sheet visible={offeringPin} title="로그아웃하면 돌아올 수 없어요" onClose={() => setOfferingPin(false)}>
+      <Sheet visible={offeringKakao} title="로그아웃하면 돌아올 수 없어요" onClose={() => setOfferingKakao(false)}>
         <Text style={[type.caption, { marginBottom: spacing.sm }]}>
-          비밀번호나 카카오 연결이 없으면 지금의 나로 다시 들어올 수 없고, 내가 올린 사진도 뺄 수 없게 돼요.
+          카카오를 연결하지 않으면 지금의 나로 다시 들어올 수 없고, 내가 올린 사진도 뺄 수 없게 돼요.
           {unsent ? ` ${unsent}` : ''}
         </Text>
         <SheetItem
-          title="비밀번호 먼저 정하기"
+          title="카카오 먼저 연결하기"
           icon="lock"
           onPress={() => {
-            setOfferingPin(false);
-            setChoosingPin(true);
+            setOfferingKakao(false);
+            startKakaoLogin('settings');
           }}
         />
         {camera.length > 0 && (
@@ -373,7 +326,7 @@ export default function SettingsScreen() {
           title="그냥 로그아웃"
           danger
           onPress={() => {
-            setOfferingPin(false);
+            setOfferingKakao(false);
             logout();
           }}
         />

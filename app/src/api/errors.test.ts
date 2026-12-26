@@ -1,7 +1,7 @@
 import { ApiError, serverMessage } from './errors';
 
 it("shows the server's sentence when it sent one", () => {
-  const locked = new ApiError(429, 'RATE_LIMITED', '비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 시도해 주세요.');
+  const locked = new ApiError(429, 'RATE_LIMITED', '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.');
   expect(serverMessage(locked)).toBe(locked.message);
 });
 

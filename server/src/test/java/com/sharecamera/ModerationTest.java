@@ -387,32 +387,6 @@ class ModerationTest extends HardeningSupport {
                 post("/v1/invites/" + code + "/accept", room.guest().accessToken(), null), 403, "KICKED_FROM_ROOM");
     }
 
-    @Test
-    void passwordRecoveryNeitherListsNorAcceptsAKickedParticipant() throws Exception {
-        Session creator = newUser("방장");
-        String roomId = createRoom(creator, "우리 방");
-        String code = createInvite(creator, roomId);
-        Session guest = session(exchange(
-                org.springframework.http.HttpMethod.POST,
-                "/v1/invites/" + code + "/join",
-                Map.of("nickname", "하객", "profileColor", "#3366FF", "ageConfirmed", true, "pin", "482913"),
-                Map.of(),
-                null));
-        assertThat(get("/v1/invites/" + code + "/members-with-pin", null).body().get("members")).hasSize(1);
-
-        kick(creator, roomId, guest.userId(), false);
-
-        assertThat(get("/v1/invites/" + code + "/members-with-pin", null).body().get("members")).isEmpty();
-        Response recovery =
-                post("/v1/invites/" + code + "/recover", null, Map.of("userId", guest.userId(), "pin", "482913"));
-        Response wrong = post(
-                "/v1/invites/" + code + "/recover",
-                null,
-                Map.of("userId", UUID.randomUUID().toString(), "pin", "482913"));
-        assertError(recovery, 401, "UNAUTHORIZED");
-        assertThat(recovery.body()).isEqualTo(wrong.body());
-    }
-
     // ---- Kakao merge
 
     private MockHttpServletResponse link(Session who, String kakaoId) throws Exception {

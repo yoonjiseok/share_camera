@@ -23,7 +23,6 @@ import type {
   Photo,
   PhotoPage,
   PhotoSort,
-  PinMember,
   Plans,
   PrepaidTier,
   Room,
@@ -78,17 +77,6 @@ export const api = {
   // Join without a login: creates the participant and the session in one step.
   joinAsGuest: (code: string, body: JoinRequest) =>
     starting(client.request<JoinResponse>('POST', `/v1/invites/${id(code)}/join`, { body, auth: false })),
-
-  // Coming back on another device: who can, and proving it with the password. The password
-  // goes in the body only.
-  listMembersWithPin: (code: string) =>
-    client.request<{ members: PinMember[] }>('GET', `/v1/invites/${id(code)}/members-with-pin`, { auth: false }),
-  recover: (code: string, userId: string, pin: string) =>
-    starting(
-      client.request<JoinResponse>('POST', `/v1/invites/${id(code)}/recover`, { body: { userId, pin }, auth: false }),
-    ),
-  setPin: (pin: string) => client.request<void>('PUT', '/v1/me/pin', { body: { pin } }),
-  removePin: () => client.request<void>('DELETE', '/v1/me/pin'),
 
   getMe: () => client.request<User>('GET', '/v1/me'),
   updateMe: (body: UpdateMeRequest) => client.request<User>('PATCH', '/v1/me', { body }),

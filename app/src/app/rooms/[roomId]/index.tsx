@@ -37,7 +37,6 @@ import {
 } from '../../../ui/components';
 import { formatDate, formatTime } from '../../../ui/format';
 import { COVER_PHOTO_COUNT, CoverStrip } from '../../../ui/PhotoThumb';
-import { PinHint } from '../../../ui/PinHint';
 import { colors, GUTTER, spacing, type } from '../../../ui/theme';
 import { ShareRoomButton } from '../../../ui/ShareRoomButton';
 import { useBack } from '../../../ui/useBack';
@@ -193,7 +192,6 @@ export default function RoomScreen() {
         )}
 
         {room.data.inviteLinkPredatesKick && <NewLinkSuggestion roomId={roomId} />}
-        <PinHint />
         <UploadNotice />
 
         {summary?.state === 'near' && openGathering && (

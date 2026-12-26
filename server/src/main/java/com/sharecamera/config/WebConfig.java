@@ -20,9 +20,9 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        // Public endpoints: the ways into a session (guest join, Kakao login, password recovery and
-        // the cookie calls), the prices and numbers of the plans, and the invite preview. "/v1/invites/*" matches only the single-segment
-        // preview path, not ".../accept".
+        // Public endpoints: the ways into a session (guest join, Kakao login and the cookie calls),
+        // the prices and numbers of the plans, and the invite preview. "/v1/invites/*" matches only
+        // the single-segment preview path, not ".../accept".
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/v1/**")
                 .excludePathPatterns(
@@ -31,9 +31,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/v1/auth/refresh",
                         "/v1/auth/logout",
                         "/v1/invites/*",
-                        "/v1/invites/*/join",
-                        "/v1/invites/*/members-with-pin",
-                        "/v1/invites/*/recover");
+                        "/v1/invites/*/join");
     }
 
     /**

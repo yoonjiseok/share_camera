@@ -18,7 +18,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class AuthInterceptor implements HandlerInterceptor {
 
     public static final String USER_ID = "userId";
-    public static final String SESSION_ID = "sessionId";
     private static final String BEARER = "Bearer ";
 
     private final TokenService tokenService;
@@ -47,7 +46,6 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
         }
         request.setAttribute(USER_ID, userId);
-        request.setAttribute(SESSION_ID, token.sessionId());
         return true;
     }
 }

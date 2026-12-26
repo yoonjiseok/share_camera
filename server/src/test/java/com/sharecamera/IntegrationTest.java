@@ -121,8 +121,6 @@ public abstract class IntegrationTest {
         registry.add("app.auth.kakao.client-id", () -> "test-dummy-client-id");
         registry.add("app.invite.base-url", () -> "https://invite.test");
         registry.add("app.scheduling.enabled", () -> "false");
-        // Cheap password hashing; the real count is the default in application.yml.
-        registry.add("app.pin.iterations", () -> "1000");
         registry.add("app.storage.endpoint", IntegrationTest::storageEndpoint);
         registry.add("app.storage.region", () -> "us-east-1");
         registry.add("app.storage.bucket", () -> BUCKET);

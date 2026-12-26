@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -14,8 +13,6 @@ import org.springframework.http.MediaType;
 
 @TestPropertySource(properties = {
     "app.rate-limit.guest-join.max=2",
-    "app.rate-limit.recovery.max=2",
-    "app.rate-limit.recovery-members.max=2",
     "app.rate-limit.upload-start.max=2",
     "app.rate-limit.report.max=2",
     "app.rate-limit.kakao-login.max=5"
@@ -36,22 +33,6 @@ class RateLimitTest extends IntegrationTest {
 
         clock.set(clock.instant().plus(Duration.ofMinutes(11)));
         assertThat(joinFrom("10.0.0.1", null, code)).isEqualTo(200);
-    }
-
-    @Test
-    void recoveryAndItsMemberListAreLimitedSeparately() throws Exception {
-        Session owner = newUser("방장");
-        String code = createInvite(owner, createRoom(owner, "우리 방"));
-        Map<String, String> body = Map.of("userId", UUID.randomUUID().toString(), "pin", "000000");
-        String recover = "/v1/invites/" + code + "/recover";
-        String members = "/v1/invites/" + code + "/members-with-pin";
-
-        assertError(post(recover, null, body), 401, "UNAUTHORIZED");
-        assertError(post(recover, null, body), 401, "UNAUTHORIZED");
-        assertError(post(recover, null, body), 429, "RATE_LIMITED");
-        assertThat(get(members, null).status()).isEqualTo(200);
-        assertThat(get(members, null).status()).isEqualTo(200);
-        assertError(get(members, null), 429, "RATE_LIMITED");
     }
 
     @Test

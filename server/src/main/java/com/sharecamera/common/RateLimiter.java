@@ -35,14 +35,6 @@ public class RateLimiter {
         check("join:" + clientAddress(request), config.guestJoin());
     }
 
-    public void recovery(HttpServletRequest request) {
-        check("recovery:" + clientAddress(request), config.recovery());
-    }
-
-    public void recoveryMembers(HttpServletRequest request) {
-        check("recovery-members:" + clientAddress(request), config.recoveryMembers());
-    }
-
     public void kakaoLogin(HttpServletRequest request) {
         check("kakao:" + clientAddress(request), config.kakaoLogin());
     }
@@ -53,10 +45,6 @@ public class RateLimiter {
 
     public void report(UUID userId) {
         check("report:" + userId, config.report());
-    }
-
-    public void setPin(UUID userId) {
-        check("pin:" + userId, config.setPin());
     }
 
     /** Forgets every counter. */
