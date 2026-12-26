@@ -1,4 +1,13 @@
-import { ddayLabel, eventDay, koreanDay, lastUploadDay, nearCap, stillKept, windowState } from './dates';
+import {
+  ddayLabel,
+  eventDay,
+  koreanDay,
+  lastUploadDay,
+  nearCap,
+  stillKept,
+  windowState,
+  eventDateControl,
+} from './dates';
 
 const at = (iso: string) => Date.parse(iso);
 // An event on 27 December: uploads from the 26th until the end of 11 January, Korea time.
@@ -52,4 +61,10 @@ describe('stillKept', () => {
     expect(stillKept('2027-01-25T00:00:00Z', at('2027-01-25T00:00:00Z'))).toBeNull();
     expect(stillKept(null)).toBeNull();
   });
+});
+
+it('offers to move the event only while it can, and tells its creator why it cannot', () => {
+  expect(eventDateControl(true, true)).toBe('change');
+  expect(eventDateControl(true, false)).toBe('fixed');
+  expect(eventDateControl(false, false)).toBe('none');
 });

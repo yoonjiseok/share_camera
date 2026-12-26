@@ -30,7 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
  * until the end of the 15th day after it (Korean dates), photos kept 90 days more. Safety
  * caps: 10,000 photos per room, 300 per participant.
  */
-class PrepaidRoomTest extends IntegrationTest {
+class PrepaidRoomTest extends HardeningSupport {
 
     @Autowired
     DailyPhotoJobs dailyJobs;
@@ -187,7 +187,7 @@ class PrepaidRoomTest extends IntegrationTest {
     }
 
     @Test
-    void theCreatorMovesTheEventUntilTheDayBeforeIt() throws Exception {
+    void theCreatorMovesTheEventWhileNoPhotoWasUploaded() throws Exception {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
         String roomId = createRoom(owner, "결혼식");
@@ -211,16 +211,129 @@ class PrepaidRoomTest extends IntegrationTest {
         assertThat(get("/v1/rooms/" + roomId + "/invite", owner.accessToken()).body().get("code").asText())
                 .isEqualTo(code);
 
-        // On the event day it is fixed.
+        // The event day itself is not the limit: only a photo is.
         assertThat(put(path, owner.accessToken(), Map.of("eventDate", seoulDay(0).toString())).status())
                 .isEqualTo(200);
-        assertError(put(path, owner.accessToken(), Map.of("eventDate", moved.toString())), 409, "EVENT_DATE_LOCKED");
+        assertThat(put(path, owner.accessToken(), Map.of("eventDate", moved.toString())).status())
+                .isEqualTo(200);
 
         String freeRoom = createRoom(owner, "무료 방");
         assertError(
                 put("/v1/rooms/" + freeRoom + "/event-date", owner.accessToken(), Map.of("eventDate", moved.toString())),
                 409,
                 "PLAN_CHANGE_NOT_ALLOWED");
+    }
+
+    @Test
+    void theFirstCompletedPhotoFixesTheEventDate() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        // A photo from before the room was prepaid does not count.
+        seedReadyPhotos(startGathering(owner, roomId), owner, 1);
+        prepay(roomId, "small", seoulDay(0));
+        String path = "/v1/rooms/" + roomId + "/event-date";
+        String event = eventGathering(roomId);
+        // Neither does an upload that was never completed, waiting or taken out again.
+        uploadFilesOnly(owner, event);
+        String dropped = uploadFilesOnly(owner, event);
+        assertThat(delete("/v1/photos/" + dropped, owner.accessToken(), null).status()).isEqualTo(204);
+        assertThat(room(owner, roomId).get("prepaid").get("canChangeEventDate").asBoolean()).isTrue();
+        assertThat(put(path, owner.accessToken(), Map.of("eventDate", seoulDay(0).toString())).status())
+                .isEqualTo(200);
+
+        String photoId = uploadPhoto(owner, event).get("id").asText();
+
+        assertThat(room(owner, roomId).get("prepaid").get("canChangeEventDate").asBoolean()).isFalse();
+        Response refused = put(path, owner.accessToken(), Map.of("eventDate", seoulDay(30).toString()));
+        assertError(refused, 409, "EVENT_DATE_LOCKED");
+        assertThat(refused.body().get("message").asText()).isEqualTo("사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요");
+        assertThat(room(owner, roomId).get("prepaid").get("eventDate").asText()).isEqualTo(seoulDay(0).toString());
+
+        // Taking the photo out does not open it again.
+        assertThat(delete("/v1/photos/" + photoId, owner.accessToken(), null).status()).isEqualTo(204);
+        assertThat(room(owner, roomId).get("prepaid").get("canChangeEventDate").asBoolean()).isFalse();
+        assertError(
+                put(path, owner.accessToken(), Map.of("eventDate", seoulDay(30).toString())), 409, "EVENT_DATE_LOCKED");
+    }
+
+    @Test
+    void movingAnEventThatPassedWithoutPhotosOpensItAgain() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        prepay(roomId, "small", seoulDay(0));
+        String event = eventGathering(roomId);
+        planService.moveEventDateForPreview(uuid(owner.userId()), uuid(roomId), seoulDay(-30), Instant.now());
+        gatheringService.closeFinishedEvents(Instant.now());
+        assertThat(gatheringStatus(event)).isEqualTo("closed");
+
+        Response changed = put(
+                "/v1/rooms/" + roomId + "/event-date", owner.accessToken(), Map.of("eventDate", seoulDay(0).toString()));
+
+        assertThat(changed.status()).isEqualTo(200);
+        assertThat(gatheringStatus(event)).isEqualTo("open");
+        uploadPhoto(owner, event);
+    }
+
+    @Test
+    void aDateChangeWaitingForACompletionSeesItsPhoto() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        // The day before: uploads are open already.
+        prepay(roomId, "small", seoulDay(1));
+        String photoId = uploadFilesOnly(owner, eventGathering(roomId));
+
+        // What a completion does while it holds the room.
+        Response changed = whileLocked(
+                "SELECT id FROM rooms WHERE id = :id FOR NO KEY UPDATE",
+                uuid(roomId),
+                () -> put(
+                        "/v1/rooms/" + roomId + "/event-date",
+                        owner.accessToken(),
+                        Map.of("eventDate", seoulDay(30).toString())),
+                () -> jdbc.sql("UPDATE photos SET status = 'ready', uploaded_at = now() WHERE id = :id")
+                        .param("id", uuid(photoId))
+                        .update());
+
+        assertError(changed, 409, "EVENT_DATE_LOCKED");
+        assertThat(room(owner, roomId).get("prepaid").get("eventDate").asText()).isEqualTo(seoulDay(1).toString());
+    }
+
+    @Test
+    void aCompletionAndADateChangeCannotBothWin() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            Session owner = newUser("방장");
+            String roomId = createRoom(owner, "결혼식");
+            // The day before: uploads are open already.
+            prepay(roomId, "small", seoulDay(1));
+            String photoId = uploadFilesOnly(owner, eventGathering(roomId));
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch go = new CountDownLatch(1);
+            // A head start of the completion that grows by round, so that either side gets to win.
+            long headStart = round * 25L;
+            Future<Response> completed = pool.submit(() -> {
+                go.await();
+                return post("/v1/photos/" + photoId + "/complete", owner.accessToken(), null);
+            });
+            Future<Response> changed = pool.submit(() -> {
+                go.await();
+                sleep(headStart);
+                return put(
+                        "/v1/rooms/" + roomId + "/event-date",
+                        owner.accessToken(),
+                        Map.of("eventDate", seoulDay(30).toString()));
+            });
+            go.countDown();
+
+            if (changed.get().status() == 200) {
+                assertError(completed.get(), 409, "UPLOAD_NOT_OPEN_YET");
+                assertThat(photoStatus(photoId)).isEqualTo("pending");
+            } else {
+                assertError(changed.get(), 409, "EVENT_DATE_LOCKED");
+                assertThat(completed.get().status()).isEqualTo(200);
+                assertThat(photoStatus(photoId)).isEqualTo("ready");
+            }
+            pool.shutdown();
+        }
     }
 
     @Test
@@ -433,9 +546,8 @@ class PrepaidRoomTest extends IntegrationTest {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "결혼식");
         UUID id = UUID.fromString(roomId);
+        String photoId = uploadPhoto(owner, startGathering(owner, roomId)).get("id").asText();
         prepay(roomId, "small", seoulDay(5));
-        setWindow(roomId, "-1 hour", "1 hour");
-        String photoId = uploadPhoto(owner, eventGathering(roomId)).get("id").asText();
         Instant oldKeepUntil = seoulDay(5 + 16).atStartOfDay(TestClock.SEOUL).toInstant().plus(Duration.ofDays(90));
 
         planService.changeEventDate(UUID.fromString(owner.userId()), id, seoulDay(60), Instant.now());

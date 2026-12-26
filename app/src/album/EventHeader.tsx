@@ -4,11 +4,11 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 
 import { api } from '../api';
-import { serverMessage } from '../api/errors';
+import { ApiError, serverMessage } from '../api/errors';
 import type { Gathering, PrepaidState, RoomDetail } from '../api/types';
 import { gatheringCaption } from '../gathering/label';
 import { DateField } from '../plan/DateField';
-import { dayOf, ddayLabel, eventDay, koreanDay, lastUploadDay, nearCap, windowState } from '../plan/dates';
+import { dayOf, ddayLabel, EVENT_DATE_FIXED, eventDateControl, eventDay, koreanDay, lastUploadDay, nearCap, windowState } from '../plan/dates';
 import { validEventDate } from '../plan/PrepaidFields';
 import { photoCountText } from '../plan/wording';
 import { NewLinkSuggestion } from '../room/NewLinkSuggestion';
@@ -49,9 +49,17 @@ export function EventHeader({
       void queryClient.invalidateQueries({ queryKey: ['gathering', prepaid.eventGatheringId] });
       void queryClient.invalidateQueries({ queryKey: ['invite', room.id] });
     },
-    onError: (error) => Alert.alert('날짜를 바꾸지 못했어요', serverMessage(error)),
+    onError: (error) => {
+      // A photo arrived meanwhile: close the sheet and show the date as fixed.
+      if (error instanceof ApiError && error.code === 'EVENT_DATE_LOCKED') {
+        setDate(null);
+        void queryClient.invalidateQueries({ queryKey: ['room', room.id] });
+      }
+      Alert.alert('날짜를 바꾸지 못했어요', serverMessage(error));
+    },
   });
 
+  const dateControl = eventDateControl(room.createdByMe, prepaid.canChangeEventDate);
   const left = prepaid.maxPhotosPerUploader - prepaid.myPhotoCount;
 
   return (
@@ -67,7 +75,8 @@ export function EventHeader({
         <Text style={type.caption}>
           참여 {room.memberCount} / {room.maxMembers}명 · 사진 {prepaid.photoCount.toLocaleString('ko-KR')}장
         </Text>
-        {prepaid.canChangeEventDate && (
+        {dateControl === 'fixed' && <Text style={type.caption}>{EVENT_DATE_FIXED}</Text>}
+        {dateControl === 'change' && (
           <View style={{ alignItems: 'flex-start', marginLeft: -spacing.md }}>
             <Button title="행사 날짜 바꾸기" variant="text" size="sm" onPress={() => setDate(prepaid.eventDate)} />
           </View>
@@ -125,7 +134,7 @@ export function EventHeader({
 
       <Sheet visible={date !== null} title="행사 날짜 바꾸기" onClose={() => setDate(null)}>
         <Text style={[type.caption, { marginBottom: spacing.lg }]}>
-          올리는 기간과 보관 기간도 함께 옮겨져요. 행사 전날까지만 바꿀 수 있어요.
+          올리는 기간과 보관 기간도 함께 옮겨져요. 사진이 올라오기 전까지만 바꿀 수 있어요.
         </Text>
         <DateField label="행사 날짜" value={date ?? ''} min={koreanDay()} onChange={setDate} />
         <Button

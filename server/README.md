@@ -74,7 +74,15 @@ Every change of a plan is a method of `plan.RoomPlanService`:
 | `renewSubscription(room, periodEnd)` | moves the period end forward; `false` when nothing is in force |
 | `requestCancel(user, room)` | payer only; stays in force until the period end (`POST /v1/rooms/{roomId}/subscription/cancel`) |
 | `expireEndedSubscriptions()` | subscription → free once the period plus the slack is over; starts the grace |
-| `changeEventDate(creator, room, eventDate)` | prepaid, until the day before the event (`PUT /v1/rooms/{roomId}/event-date`) |
+| `changeEventDate(creator, room, eventDate)` | prepaid, while no photo of the event was completed (`PUT /v1/rooms/{roomId}/event-date`) |
+
+**Event date.** It is fixed once a row in the event gathering has `uploaded_at` (ready, or taken out since);
+pending uploads, and pending ones taken out, do not count. It is checked under the room row lock, which upload
+completion holds too, so a completion and a date change cannot both win.
+
+**Free rooms start one gathering per Korean day** (`gathering.GatheringStarts`, asked under the room lock).
+Every gathering whose `started_at` falls on that Asia/Seoul date counts, also one started while the room was
+subscribed. `RoomDetail` says so in advance (`canStartGathering`, `gatheringStartBlock`, `nextGatheringStartAt`).
 
 A prepaid room stays prepaid. `activatePrepaid`, `startSubscription` and `renewSubscription` are what a
 confirmed payment will call. Until then only the `local` profile's dev endpoints reach them: **do not put them
@@ -132,8 +140,13 @@ count can be raised for new passwords without breaking stored ones.
 
 - After 5 wrong passwords in a row, recovery of that participant is refused for 10 minutes (429), counted
   under a row lock. Existing sessions and Kakao login are not affected.
-- Known limit: anyone holding a usable invite link can keep a chosen member locked out of recovery by
-  guessing 5 times every 10 minutes. Replacing the invite link stops them.
+- After 10 wrong passwords within 24 hours, counted from the first of them, recovery of that participant is
+  refused until those 24 hours are over (429 `RECOVERY_BLOCKED`), with the correct password too. Same row lock,
+  columns `users.pin_window_started_at` / `pin_window_failed_count`. A successful recovery resets the 10-minute
+  count but **not** this one: it counts wrong passwords, whoever typed them. Changing or removing the password
+  (by someone already signed in as that participant) clears both.
+- Known limit: anyone holding a usable invite link can keep a chosen member locked out of recovery, now with 10
+  guesses a day. Replacing the invite link stops them, and the block already made lasts until its 24 hours end.
 - Known limit: the lock is per participant, so one common password tried once against every member of a big
   room is only slowed by the per-address rate limit.
 - Six digits are a million values. Someone with a copy of the database can try them all; the slow hash
@@ -165,6 +178,7 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | --- | --- | --- |
 | `app.pin.iterations` (not in `CLAUDE.md`) | `600000` | `APP_PIN_ITERATIONS` |
 | `app.pin.max-failures` / `lockout` | `5` / `10m` | `APP_PIN_MAXFAILURES` / `APP_PIN_LOCKOUT` |
+| `app.pin.max-failures-per-window` / `failure-window` | `10` / `24h` | `APP_PIN_MAXFAILURESPERWINDOW` / `APP_PIN_FAILUREWINDOW` |
 | `app.pin.max-concurrent-hashes` / `hash-wait` (429 when no place frees up in time) | `4` / `2s` | `APP_PIN_MAXCONCURRENTHASHES` / `APP_PIN_HASHWAIT` |
 | `app.auth.refresh-reuse-grace` | `10s` | `APP_AUTH_REFRESHREUSEGRACE` |
 | `app.limit.max-pending-per-uploader` / `max-pending-per-room` | `100` / `1000` | `APP_LIMIT_MAXPENDINGPERUPLOADER` / `APP_LIMIT_MAXPENDINGPERROOM` |
@@ -184,6 +198,7 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.auth.access-token-ttl` | `30m` | `APP_AUTH_ACCESSTOKENTTL` |
 | `app.auth.refresh-token-ttl` | `365d` | `APP_AUTH_REFRESHTOKENTTL` |
 | `app.limit.free-photos-per-gathering` | `100` | `APP_LIMIT_FREEPHOTOSPERGATHERING` |
+| `app.limit.free-gathering-starts-per-day` (Korean days) | `1` | `APP_LIMIT_FREEGATHERINGSTARTSPERDAY` |
 | `app.limit.locked-retention` | `30d` | `APP_LIMIT_LOCKEDRETENTION` |
 | `app.limit.free-retention` | `30d` | `APP_LIMIT_FREERETENTION` |
 | `app.limit.deletion-notice` | `3d` | `APP_LIMIT_DELETIONNOTICE` |

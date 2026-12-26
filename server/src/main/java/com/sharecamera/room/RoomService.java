@@ -7,6 +7,7 @@ import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.gathering.GatheringResponse;
+import com.sharecamera.gathering.GatheringStarts;
 import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
@@ -61,12 +62,19 @@ public class RoomService {
     private final JdbcClient jdbc;
     private final UserService userService;
     private final RoomPlans plans;
+    private final GatheringStarts gatheringStarts;
     private final AppProperties.Limit limits;
     private final AppProperties.Prepaid prepaidConfig;
     private final Duration grace;
     private final int memberPreviewSize;
 
-    public RoomService(JdbcClient jdbc, UserService userService, RoomPlans plans, AppProperties properties) {
+    public RoomService(
+            JdbcClient jdbc,
+            UserService userService,
+            RoomPlans plans,
+            GatheringStarts gatheringStarts,
+            AppProperties properties) {
+        this.gatheringStarts = gatheringStarts;
         this.jdbc = jdbc;
         this.userService = userService;
         this.plans = plans;
@@ -140,6 +148,17 @@ public class RoomService {
         boolean createdByMe = isCreator(roomId, userId);
         boolean free = terms.free();
         Instant coverageEndedAt = terms.coverageEndedAt();
+        // The same checks, in the same order, as starting a gathering.
+        ErrorCode startBlock = null;
+        Instant nextStartAt = null;
+        if (terms.prepaid()) {
+            startBlock = ErrorCode.PREPAID_GATHERING_FIXED;
+        } else if (openGathering != null) {
+            startBlock = ErrorCode.GATHERING_ALREADY_OPEN;
+        } else if (free) {
+            nextStartAt = gatheringStarts.blockedUntil(roomId);
+            startBlock = nextStartAt == null ? null : ErrorCode.FREE_ROOM_DAILY_LIMIT;
+        }
         return new RoomDetailResponse(
                 room.id(),
                 room.name(),
@@ -160,7 +179,10 @@ public class RoomService {
                 room.plan().equals(RoomPlans.SUBSCRIPTION) ? subscription(roomId, userId) : null,
                 coverageEndedAt,
                 coverageEndedAt == null ? null : coverageEndedAt.plus(grace),
-                createdByMe && inviteLinkPredatesKick(roomId));
+                createdByMe && inviteLinkPredatesKick(roomId),
+                startBlock == null,
+                startBlock == null ? null : startBlock.name(),
+                nextStartAt);
     }
 
     /**
@@ -264,7 +286,7 @@ public class RoomService {
                 terms.uploadUntil(),
                 terms.keepUntil(),
                 eventGatheringId,
-                createdByMe && RoomPlans.today(Db.now()).isBefore(terms.eventDate()),
+                createdByMe && !plans.eventHasPhotos(roomId),
                 photoCount,
                 prepaidConfig.maxPhotos(),
                 myPhotoCount,

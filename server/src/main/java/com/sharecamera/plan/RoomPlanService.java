@@ -111,18 +111,20 @@ public class RoomPlanService {
     }
 
     /**
-     * The creator moves the event, until the day before it (Korea time). The upload period,
-     * the retention and the room's links move with it.
+     * The creator moves the event, as long as no photo of it was completed. The upload period,
+     * the retention and the room's links move with it; an event that had already closed without
+     * a photo opens again.
      */
     @Transactional
     public void changeEventDate(UUID userId, UUID roomId, LocalDate eventDate, Instant now) {
+        // Completing an upload holds the room lock too, so one of the two sees the other.
         lockAsCreator(userId, roomId);
-        RoomPlans.Terms terms = requirePrepaid(roomId);
-        if (!RoomPlans.today(now).isBefore(terms.eventDate())) {
-            throw new ApiException(ErrorCode.EVENT_DATE_LOCKED, "행사 날짜는 행사 전날까지만 바꿀 수 있어요.");
+        requirePrepaid(roomId);
+        if (plans.eventHasPhotos(roomId)) {
+            throw new ApiException(ErrorCode.EVENT_DATE_LOCKED, "사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요");
         }
         requireNotPast(eventDate, now);
-        applyEventDate(roomId, eventDate, now);
+        reopenEvent(roomId, applyEventDate(roomId, eventDate, now), now);
     }
 
     /**
@@ -135,15 +137,7 @@ public class RoomPlanService {
         lockAsCreator(userId, roomId);
         requirePrepaid(roomId);
         requireSaneDate(eventDate);
-        RoomPlans.Window window = applyEventDate(roomId, eventDate, now);
-        if (window.uploadUntil().isAfter(now)) {
-            jdbc.sql("""
-                            UPDATE gatherings SET status = 'open', ended_at = NULL
-                             WHERE room_id = :roomId AND is_event
-                            """)
-                    .param("roomId", roomId)
-                    .update();
-        }
+        reopenEvent(roomId, applyEventDate(roomId, eventDate, now), now);
     }
 
     /**
@@ -362,6 +356,15 @@ public class RoomPlanService {
                 .update();
         moveInvites(roomId, window.keepUntil(), now);
         return window;
+    }
+
+    /** The event gathering is open while the upload period is not over. */
+    private void reopenEvent(UUID roomId, RoomPlans.Window window, Instant now) {
+        if (window.uploadUntil().isAfter(now)) {
+            jdbc.sql("UPDATE gatherings SET status = 'open', ended_at = NULL WHERE room_id = :roomId AND is_event")
+                    .param("roomId", roomId)
+                    .update();
+        }
     }
 
     /**

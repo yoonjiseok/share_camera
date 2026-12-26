@@ -27,12 +27,19 @@ public class PinService {
     /** A participant offered on the "전에 참여했어요" screen. */
     public record PinMember(UUID id, String nickname, String profileColor) {}
 
-    private record Stored(String hash, int failedCount, Instant lockedUntil) {}
+    /**
+     * @param failedCount wrong passwords in a row, cleared by a success
+     * @param windowStartedAt the first wrong password of the current window; null before any
+     * @param windowFailedCount wrong passwords since then, successes in between included
+     */
+    private record Stored(
+            String hash, int failedCount, Instant lockedUntil, Instant windowStartedAt, int windowFailedCount) {}
 
     private enum Outcome {
         OK,
         WRONG,
-        LOCKED
+        LOCKED,
+        BLOCKED
     }
 
     private record Attempt(Outcome outcome, SessionService.Session session, Instant lockedUntil) {}
@@ -141,7 +148,11 @@ public class PinService {
     }
 
     private void store(UUID userId, String hash) {
-        jdbc.sql("UPDATE users SET pin_hash = :hash, pin_failed_count = 0, pin_locked_until = NULL WHERE id = :id")
+        jdbc.sql("""
+                        UPDATE users SET pin_hash = :hash, pin_failed_count = 0, pin_locked_until = NULL,
+                               pin_window_started_at = NULL, pin_window_failed_count = 0
+                         WHERE id = :id
+                        """)
                 .param("hash", hash)
                 .param("id", userId)
                 .update();
@@ -171,7 +182,8 @@ public class PinService {
     /**
      * A new session for a current member of the room who knows their password. Every way of
      * failing answers the same, after one hash computation. After too many wrong passwords in
-     * a row the participant cannot be recovered for a while.
+     * a row the participant cannot be recovered for a while, and after too many within one
+     * window not until that window is over, whatever the password.
      */
     public SessionService.Session recover(UUID roomId, UUID userId, String pin) {
         requireValid(pin);
@@ -190,12 +202,16 @@ public class PinService {
                 throw new ApiException(
                         ErrorCode.RATE_LIMITED, "비밀번호를 여러 번 틀렸어요. " + minutes + "분 뒤에 다시 시도해 주세요.");
             }
+            case BLOCKED -> throw new ApiException(
+                    ErrorCode.RECOVERY_BLOCKED, "비밀번호를 너무 많이 틀렸어요. 내일 다시 시도해 주세요.");
         };
     }
 
     private Attempt attempt(UUID roomId, UUID userId, String pin) {
         Optional<Stored> found = jdbc.sql("""
-                        SELECT u.pin_hash, u.pin_failed_count, u.pin_locked_until FROM users u
+                        SELECT u.pin_hash, u.pin_failed_count, u.pin_locked_until,
+                               u.pin_window_started_at, u.pin_window_failed_count
+                          FROM users u
                          WHERE u.id = :userId AND u.status = 'active' AND u.pin_hash IS NOT NULL
                            AND NOT EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = u.id)
                            AND EXISTS (SELECT 1 FROM room_members m
@@ -207,7 +223,9 @@ public class PinService {
                 .query((rs, n) -> new Stored(
                         rs.getString("pin_hash"),
                         rs.getInt("pin_failed_count"),
-                        Db.instant(rs, "pin_locked_until")))
+                        Db.instant(rs, "pin_locked_until"),
+                        Db.instant(rs, "pin_window_started_at"),
+                        rs.getInt("pin_window_failed_count")))
                 .optional();
         if (found.isEmpty()) {
             hasher.matchNothing(pin);
@@ -216,24 +234,35 @@ public class PinService {
 
         Stored stored = found.get();
         Instant now = clock.instant();
+        boolean inWindow = stored.windowStartedAt() != null
+                && now.isBefore(stored.windowStartedAt().plus(config.failureWindow()));
+        if (inWindow && stored.windowFailedCount() >= config.maxFailuresPerWindow()) {
+            return new Attempt(Outcome.BLOCKED, null, null);
+        }
         if (stored.lockedUntil() != null && stored.lockedUntil().isAfter(now)) {
             return new Attempt(Outcome.LOCKED, null, stored.lockedUntil());
         }
         if (hasher.matches(pin, stored.hash())) {
-            count(userId, 0, null);
+            // The window stays: its count is of wrong passwords, whoever typed them.
+            jdbc.sql("UPDATE users SET pin_failed_count = 0, pin_locked_until = NULL WHERE id = :id")
+                    .param("id", userId)
+                    .update();
             return new Attempt(Outcome.OK, sessions.issue(userId), null);
         }
         // An expired lock gives a fresh set of tries.
         int failed = (stored.lockedUntil() == null ? stored.failedCount() : 0) + 1;
-        count(userId, failed, failed >= config.maxFailures() ? now.plus(config.lockout()) : null);
-        return new Attempt(Outcome.WRONG, null, null);
-    }
-
-    private void count(UUID userId, int failed, Instant lockedUntil) {
-        jdbc.sql("UPDATE users SET pin_failed_count = :failed, pin_locked_until = :until WHERE id = :id")
+        Instant lockedUntil = failed >= config.maxFailures() ? now.plus(config.lockout()) : null;
+        jdbc.sql("""
+                        UPDATE users SET pin_failed_count = :failed, pin_locked_until = :until,
+                               pin_window_started_at = :windowStartedAt, pin_window_failed_count = :windowFailed
+                         WHERE id = :id
+                        """)
                 .param("failed", failed)
                 .param("until", lockedUntil == null ? null : Db.ts(lockedUntil), java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("windowStartedAt", Db.ts(inWindow ? stored.windowStartedAt() : now))
+                .param("windowFailed", inWindow ? stored.windowFailedCount() + 1 : 1)
                 .param("id", userId)
                 .update();
+        return new Attempt(Outcome.WRONG, null, null);
     }
 }

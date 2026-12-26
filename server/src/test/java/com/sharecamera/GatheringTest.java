@@ -5,15 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.gathering.GatheringService;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 
-class GatheringTest extends IntegrationTest {
+class GatheringTest extends HardeningSupport {
 
     @Autowired
     GatheringService gatheringService;
@@ -61,6 +69,7 @@ class GatheringTest extends IntegrationTest {
         assertThat(first.body().get("number").asInt()).isEqualTo(1);
         Response ended = post("/v1/gatherings/" + firstId + "/end", owner.accessToken(), null);
         assertThat(ended.body().get("number").asInt()).isEqualTo(1);
+        aDayPasses(roomId);
 
         // Another room counts on its own.
         Response elsewhere = post("/v1/rooms/" + otherRoomId + "/gatherings", owner.accessToken(), Map.of());
@@ -70,6 +79,7 @@ class GatheringTest extends IntegrationTest {
         String secondId = second.body().get("id").asText();
         assertThat(second.body().get("number").asInt()).isEqualTo(2);
         post("/v1/gatherings/" + secondId + "/end", owner.accessToken(), null);
+        aDayPasses(roomId);
         Response third = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "셋째 모임"));
         assertThat(third.body().get("number").asInt()).isEqualTo(3);
 
@@ -101,6 +111,7 @@ class GatheringTest extends IntegrationTest {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String firstId = startAndEnd(owner, roomId, Map.of());
+        aDayPasses(roomId);
         String secondId = startAndEnd(owner, roomId, Map.of());
         // The gathering created second now started before the other one.
         setTimes(secondId, "2 days", null);
@@ -120,11 +131,14 @@ class GatheringTest extends IntegrationTest {
 
         Response first = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of());
         post("/v1/gatherings/" + first.body().get("id").asText() + "/end", owner.accessToken(), null);
+        aDayPasses(roomId);
         Response second = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", " "));
         post("/v1/gatherings/" + second.body().get("id").asText() + "/end", owner.accessToken(), null);
+        aDayPasses(roomId);
         // A name the user gave is used as is, and still counts as one of the room's gatherings.
         Response named = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of("name", "성수 브런치"));
         post("/v1/gatherings/" + named.body().get("id").asText() + "/end", owner.accessToken(), null);
+        aDayPasses(roomId);
         Response fourth = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), null);
 
         assertThat(first.body().get("name").asText()).isEqualTo("1번째 모임");
@@ -214,6 +228,7 @@ class GatheringTest extends IntegrationTest {
         assertThat(get("/v1/rooms/" + roomId, owner.accessToken()).body().get("openGatheringId").isNull())
                 .isTrue();
 
+        aDayPasses(roomId);
         Response second = post("/v1/rooms/" + roomId + "/gatherings", friend.accessToken(), Map.of("name", "둘째 모임"));
         assertThat(second.status()).isEqualTo(200);
 
@@ -233,6 +248,7 @@ class GatheringTest extends IntegrationTest {
                 .get("id")
                 .asText();
         post("/v1/gatherings/" + firstId + "/end", owner.accessToken(), null);
+        aDayPasses(roomId);
         String secondId = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of())
                 .body()
                 .get("id")
@@ -300,6 +316,136 @@ class GatheringTest extends IntegrationTest {
                 .query(Integer.class)
                 .single();
         assertThat(closedWithEndTime).isEqualTo(1);
+    }
+
+    @Test
+    void aFreeRoomStartsOneGatheringADay() throws Exception {
+        Session owner = newUser("방장");
+        Session friend = newUser("친구");
+        String roomId = createRoom(owner, "우리 방");
+        join(friend, roomId, owner);
+        assertStartState(owner, roomId, true, null);
+        String firstId = startGathering(owner, roomId);
+        assertStartState(owner, roomId, false, "GATHERING_ALREADY_OPEN");
+        assertError(start(friend, roomId), 409, "GATHERING_ALREADY_OPEN");
+
+        endGathering(owner, firstId);
+
+        Response refused = start(friend, roomId);
+        assertError(refused, 409, "FREE_ROOM_DAILY_LIMIT");
+        assertThat(refused.body().get("message").asText()).isEqualTo("무료 방은 하루에 모임을 한 번만 시작할 수 있어요");
+        assertThat(get("/v1/rooms/" + roomId + "/gatherings", owner.accessToken()).body().get("gatherings"))
+                .hasSize(1);
+        JsonNode room = assertStartState(owner, roomId, false, "FREE_ROOM_DAILY_LIMIT");
+        assertThat(Instant.parse(room.get("nextGatheringStartAt").asText()))
+                .isEqualTo(LocalDate.now(TestClock.SEOUL).plusDays(1).atStartOfDay(TestClock.SEOUL).toInstant());
+        // Every room has its own day.
+        assertThat(start(owner, createRoom(owner, "다른 방")).status()).isEqualTo(200);
+    }
+
+    @Test
+    void theDayIsTheKoreanCalendarDay() throws Exception {
+        Session owner = newUser("방장");
+        String before = createRoom(owner, "자정 전");
+        String after = createRoom(owner, "자정 뒤");
+        endGathering(owner, startGathering(owner, before));
+        endGathering(owner, startGathering(owner, after));
+        // Half past midnight in Seoul; in UTC still the day before.
+        clock.set(Instant.parse("2030-03-09T15:30:00Z"));
+        startedAt(before, "2030-03-09T14:59:59Z");
+        startedAt(after, "2030-03-09T15:00:00Z");
+
+        assertThat(start(owner, before).status()).isEqualTo(200);
+        assertError(start(owner, after), 409, "FREE_ROOM_DAILY_LIMIT");
+    }
+
+    @Test
+    void subscribedRoomsStartAsOftenAsTheyLikeAndTheRuleReturnsWithTheFreePlan() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        subscribe(roomId);
+        for (int i = 0; i < 3; i++) {
+            endGathering(owner, startGathering(owner, roomId));
+            assertStartState(owner, roomId, true, null);
+        }
+
+        expireSubscription(roomId);
+
+        // Today's gatherings count, whatever the room was then.
+        assertError(start(owner, roomId), 409, "FREE_ROOM_DAILY_LIMIT");
+        aDayPasses(roomId);
+        endGathering(owner, startGathering(owner, roomId));
+        assertError(start(owner, roomId), 409, "FREE_ROOM_DAILY_LIMIT");
+    }
+
+    @Test
+    void aPrepaidRoomSaysThatNothingCanBeStarted() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        prepay(roomId, "small", seoulDay(5));
+
+        JsonNode room = assertStartState(owner, roomId, false, "PREPAID_GATHERING_FIXED");
+        assertThat(room.get("nextGatheringStartAt").isNull()).isTrue();
+    }
+
+    @Test
+    void theDaysStartIsJudgedUnderTheRoomLock() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+
+        // Another start that came and went while this one waited for the room.
+        Response started = whileLocked(
+                "SELECT id FROM rooms WHERE id = :id FOR UPDATE",
+                uuid(roomId),
+                () -> start(owner, roomId),
+                () -> jdbc.sql("""
+                                INSERT INTO gatherings (id, room_id, name, status, started_at, ended_at)
+                                VALUES (:id, :roomId, '1번째 모임', 'closed', now(), now())
+                                """)
+                        .param("id", UuidV7.generate())
+                        .param("roomId", uuid(roomId))
+                        .update());
+
+        assertError(started, 409, "FREE_ROOM_DAILY_LIMIT");
+    }
+
+    @Test
+    void ofTwoStartsAtOnceOnlyOneHappens() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            Callable<Integer> call = () -> {
+                go.await();
+                return start(owner, roomId).status();
+            };
+            Future<Integer> first = pool.submit(call);
+            Future<Integer> second = pool.submit(call);
+            go.countDown();
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(200, 409);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private Response start(Session user, String roomId) throws Exception {
+        return post("/v1/rooms/" + roomId + "/gatherings", user.accessToken(), Map.of());
+    }
+
+    private JsonNode assertStartState(Session user, String roomId, boolean canStart, String block)
+            throws Exception {
+        JsonNode room = get("/v1/rooms/" + roomId, user.accessToken()).body();
+        assertThat(room.get("canStartGathering").asBoolean()).isEqualTo(canStart);
+        assertThat(room.get("gatheringStartBlock").asText(null)).isEqualTo(block);
+        return room;
+    }
+
+    private void startedAt(String roomId, String instant) {
+        jdbc.sql("UPDATE gatherings SET started_at = CAST(:at AS timestamptz) WHERE room_id = :roomId")
+                .param("at", instant)
+                .param("roomId", uuid(roomId))
+                .update();
     }
 
     private String startAndEnd(Session user, String roomId, Map<String, Object> body) throws Exception {

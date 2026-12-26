@@ -186,9 +186,11 @@ class PhotoRemovalTest extends IntegrationTest {
         String pastPhoto = uploadPhoto(owner, pastGathering).get("id").asText();
         String pastPending = startUpload(owner, pastGathering, newHash(), "camera").body().get("photo").get("id").asText();
         endGathering(owner, pastGathering);
+        aDayPasses(freeRoom);
         String recentGathering = startGathering(owner, freeRoom);
         String recentPhoto = uploadPhoto(owner, recentGathering).get("id").asText();
         endGathering(owner, recentGathering);
+        aDayPasses(freeRoom);
         String openGathering = startGathering(owner, freeRoom);
         String openPhoto = uploadPhoto(owner, openGathering).get("id").asText();
         setEndedAgo(pastGathering, "31 days");
@@ -310,6 +312,7 @@ class PhotoRemovalTest extends IntegrationTest {
         String leaversFirst = uploadPhoto(leaver, firstGathering).get("id").asText();
         String ownersFirst = uploadPhoto(owner, firstGathering).get("id").asText();
         endGathering(owner, firstGathering);
+        aDayPasses(roomId);
         String secondGathering = startGathering(owner, roomId);
         seedReadyPhotos(secondGathering, owner, 99);
         String leaversVisible = uploadPhoto(leaver, secondGathering).get("id").asText();

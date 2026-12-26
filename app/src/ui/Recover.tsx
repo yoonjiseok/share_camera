@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { api } from '../api';
-import { ApiError, errorMessage, serverMessage } from '../api/errors';
+import { ApiError, errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { inviteNext, startKakaoLogin } from '../auth/kakao';
 import { PIN_LENGTH } from '../auth/pin';
+import { recoveryFailure } from '../auth/recovery';
 import { Avatar, Button, Header, Row, Screen } from './components';
 import { Icon } from './Icon';
 import { PinField } from './PinField';
@@ -36,6 +37,8 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Members whose tries for today are used up, with the server's sentence.
+  const [blocked, setBlocked] = useState<Record<string, string>>({});
   const members = useQuery({
     queryKey: ['membersWithPin', code],
     queryFn: () => api.listMembersWithPin(code),
@@ -49,7 +52,7 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
   }, [gone, onGone]);
 
   async function submit() {
-    if (!chosen || pin.length < PIN_LENGTH || busy) return;
+    if (!chosen || blocked[chosen] || pin.length < PIN_LENGTH || busy) return;
     setBusy(true);
     setFailure(null);
     try {
@@ -57,7 +60,9 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
     } catch (error) {
       if (isGone(error)) return onGone();
       // Wrong password, or locked for a while: the choice stays, the password is typed again.
-      setFailure(serverMessage(error));
+      const result = recoveryFailure(error);
+      if (result.blocked) setBlocked((before) => ({ ...before, [chosen]: result.message }));
+      else setFailure(result.message);
       setPin('');
       setBusy(false);
     }
@@ -118,7 +123,11 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
           </View>
         )}
 
-        {chosen && (
+        {chosen && blocked[chosen] ? (
+          <Text role="alert" accessibilityLiveRegion="polite" style={[type.body, { color: colors.ink }]}>
+            {blocked[chosen]}
+          </Text>
+        ) : chosen ? (
           <View style={{ gap: spacing.md }}>
             <PinField
               key={chosen}
@@ -137,7 +146,7 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
             )}
             <Button title="다시 들어가기" disabled={pin.length < PIN_LENGTH} loading={busy} onPress={() => void submit()} />
           </View>
-        )}
+        ) : null}
 
         <View style={{ gap: spacing.sm }}>
           <Text style={[type.caption, { textAlign: 'center' }]}>카카오를 연결해 뒀다면</Text>

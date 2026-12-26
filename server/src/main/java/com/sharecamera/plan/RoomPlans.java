@@ -86,6 +86,22 @@ public class RoomPlans {
                 .single();
     }
 
+    /**
+     * The event date of a prepaid room is fixed once a photo was completed in its event
+     * gathering, taken out since or not; uploads never completed do not count. Before changing
+     * the date, ask under the room lock: a completion holds it too.
+     */
+    public boolean eventHasPhotos(UUID roomId) {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM photos p
+                                         JOIN gatherings g ON g.id = p.gathering_id
+                                        WHERE p.room_id = :roomId AND g.is_event AND p.uploaded_at IS NOT NULL)
+                        """)
+                .param("roomId", roomId)
+                .query(Boolean.class)
+                .single();
+    }
+
     /** How many members a room of this plan takes. Applies to new joins only. */
     public int memberCap(String plan, String prepaidTier) {
         return switch (plan) {

@@ -265,6 +265,7 @@ class AlbumTest extends IntegrationTest {
                 .isEqualTo(java.time.Instant.parse(closed.get("endedAt").asText()).plus(java.time.Duration.ofHours(24)));
 
         // A gathering without photos has an empty list.
+        aDayPasses(roomId);
         String emptyGathering = startGathering(owner, roomId);
         assertThat(get("/v1/gatherings/" + emptyGathering, owner.accessToken()).body().get("uploaderCounts")).isEmpty();
     }

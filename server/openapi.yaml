@@ -201,7 +201,10 @@ paths:
       summary: A new session for a member of the invite's room who knows their password
       description: >
         After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes,
-        with the correct password too. A success starts the count again.
+        with the correct password too. A success starts that count again. Also, after 10 wrong
+        passwords within 24 hours of the first of them, successes in between included, it is
+        refused until those 24 hours are over (`RECOVERY_BLOCKED`). A success does not clear
+        that count; only the member changing or removing the password does.
       security: []
       requestBody:
         required: true
@@ -243,8 +246,10 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           description: >
-            `RATE_LIMITED`. Either this member is locked (the message says in how many minutes
+            `RATE_LIMITED`: either this member is locked (the message says in how many minutes
             to try again) or too many calls came from this address.
+            `RECOVERY_BLOCKED`: this member reached the day's limit of wrong passwords; do not
+            offer another try today.
           content:
             application/json:
               schema:
@@ -726,10 +731,12 @@ paths:
       - $ref: '#/components/parameters/RoomId'
     put:
       operationId: changeEventDate
-      summary: Move a prepaid room's event. Only the creator, until the day before the event (Korea time).
+      summary: Move a prepaid room's event. Only the creator, while no photo of the event was uploaded.
       description: >
         The upload period, the keep-until date and the expiry of the room's invite link move
-        with it.
+        with it. Allowed until the first upload into the event gathering is completed (a photo
+        taken out since counts, an upload never completed does not). An event that had closed
+        without a photo opens again. The new date is today (Korea time) or later.
       requestBody:
         required: true
         content:
@@ -757,8 +764,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or it is the event day or
-            later (`EVENT_DATE_LOCKED`).
+            The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or a photo of the event was
+            already uploaded (`EVENT_DATE_LOCKED`).
           content:
             application/json:
               schema:
@@ -974,6 +981,10 @@ paths:
     post:
       operationId: startGathering
       summary: Start a gathering (any member). Requires age confirmation.
+      description: >
+        A free room starts one gathering per Korean calendar day (Asia/Seoul), counting every
+        gathering started that day, open or closed, also from when the room was subscribed.
+        Subscribed rooms are not limited. `RoomDetail.canStartGathering` tells in advance.
       requestBody:
         required: false
         content:
@@ -1001,8 +1012,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The room already has an open gathering (`GATHERING_ALREADY_OPEN`), or it is a
-            prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`).
+            The room already has an open gathering (`GATHERING_ALREADY_OPEN`), it is a
+            prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`), or it
+            is a free room that already started one today (`FREE_ROOM_DAILY_LIMIT`).
           content:
             application/json:
               schema:
@@ -1434,8 +1446,9 @@ paths:
     put:
       operationId: devMoveEventDate
       summary: >
-        LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included, to
-        look at every stage (before, during and after the upload period, deletion notice).
+        LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included and
+        photos or not, to look at every stage (before, during and after the upload period,
+        deletion notice).
       requestBody:
         required: true
         content:
@@ -1640,6 +1653,8 @@ components:
             - ALREADY_SUBSCRIBED
             - EVENT_DATE_LOCKED
             - SUBSCRIPTION_ACTIVE
+            - RECOVERY_BLOCKED
+            - FREE_ROOM_DAILY_LIMIT
             - RATE_LIMITED
             - INTERNAL
         message:
@@ -1959,6 +1974,9 @@ components:
             - subscription
             - coverageEndedAt
             - retentionUntil
+            - canStartGathering
+            - gatheringStartBlock
+            - nextGatheringStartAt
           properties:
             memberPreview:
               type: array
@@ -2028,6 +2046,19 @@ components:
                 Creator only (false for others): the usable invite link was made before a kick
                 that is still in force, so the kicked person could rejoin with it under a new
                 nickname.
+            canStartGathering:
+              type: boolean
+              description: A member may start a gathering now.
+            gatheringStartBlock:
+              type: [string, 'null']
+              enum: [GATHERING_ALREADY_OPEN, PREPAID_GATHERING_FIXED, FREE_ROOM_DAILY_LIMIT, null]
+              description: Why not, as the error code a start would answer; null if it may.
+            nextGatheringStartAt:
+              type: [string, 'null']
+              format: date-time
+              description: >
+                With `FREE_ROOM_DAILY_LIMIT`, when the next one can be started (the next
+                midnight in Korea); otherwise null.
 
     Plan:
       type: string
@@ -2078,7 +2109,7 @@ components:
           description: The gathering uploads go into. It stays the same after it closed.
         canChangeEventDate:
           type: boolean
-          description: The caller is the creator and it is before the event day.
+          description: The caller is the creator and no photo of the event was uploaded yet.
         photoCount:
           type: integer
           description: Photos of the room, earlier gatherings included.

@@ -25,6 +25,10 @@ import java.util.UUID;
  * @param retentionUntil until then the photos of a room whose subscription ended are kept
  * @param inviteLinkPredatesKick for the creator only: the usable invite link is older than a
  *     kick, so whoever was kicked may come back with it under a new nickname
+ * @param canStartGathering a member may start a gathering now
+ * @param gatheringStartBlock why not, as the error code a start would answer:
+ *     GATHERING_ALREADY_OPEN, PREPAID_GATHERING_FIXED or FREE_ROOM_DAILY_LIMIT; null if they may
+ * @param nextGatheringStartAt with FREE_ROOM_DAILY_LIMIT, when the next one can be started
  */
 public record RoomDetailResponse(
         UUID id,
@@ -46,7 +50,10 @@ public record RoomDetailResponse(
         Subscription subscription,
         Instant coverageEndedAt,
         Instant retentionUntil,
-        boolean inviteLinkPredatesKick) {
+        boolean inviteLinkPredatesKick,
+        boolean canStartGathering,
+        String gatheringStartBlock,
+        Instant nextGatheringStartAt) {
 
     /** @param photoCount the member's photos in this room */
     public record Member(

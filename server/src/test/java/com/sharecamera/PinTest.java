@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -219,29 +220,98 @@ class PinTest extends IntegrationTest {
     void parallelGuessesCannotExceedTheLimit() throws Exception {
         Room room = room();
         Session guest = joinWithPin(room.code(), "하객", PIN);
-        int guesses = 20;
-        ExecutorService pool = Executors.newFixedThreadPool(guesses);
-        try {
-            CountDownLatch go = new CountDownLatch(1);
-            List<Callable<Integer>> calls = new ArrayList<>();
-            for (int i = 0; i < guesses; i++) {
-                calls.add(() -> {
-                    go.await();
-                    return recover(room.code(), guest.userId(), WRONG).getStatus();
-                });
-            }
-            List<Future<Integer>> results = calls.stream().map(pool::submit).toList();
-            go.countDown();
-            List<Integer> statuses = new ArrayList<>();
-            for (Future<Integer> result : results) {
-                statuses.add(result.get());
-            }
-            assertThat(statuses).filteredOn(status -> status == 401).hasSize(5);
-            assertThat(statuses).filteredOn(status -> status == 429).hasSize(guesses - 5);
-        } finally {
-            pool.shutdownNow();
-        }
+        List<Integer> statuses = guessTogether(room, guest, 20);
+
+        assertThat(statuses).filteredOn(status -> status == 401).hasSize(5);
+        assertThat(statuses).filteredOn(status -> status == 429).hasSize(15);
         assertThat(failedCount(guest.userId())).isEqualTo(5);
+    }
+
+    @Test
+    void tenWrongPasswordsWithinADayBlockUntilADayAfterTheFirst() throws Exception {
+        Room room = room();
+        Session guest = joinWithPin(room.code(), "하객", PIN);
+        Session other = joinWithPin(room.code(), "다른 하객", PIN);
+        Instant first = clock.instant();
+
+        guessWrong(room, guest, 5);
+        clock.set(first.plus(Duration.ofMinutes(10)));
+        guessWrong(room, guest, 5);
+
+        // Also after the short lock is over, and even with the right password.
+        clock.set(first.plus(Duration.ofMinutes(30)));
+        MockHttpServletResponse response = recover(room.code(), guest.userId(), PIN);
+        Response blocked = asResponse(response);
+        assertError(blocked, 429, "RECOVERY_BLOCKED");
+        assertThat(blocked.body().get("message").asText()).contains("내일");
+        assertThat(response.getCookie(REFRESH_COOKIE)).isNull();
+        assertThat(recover(room.code(), other.userId(), PIN).getStatus()).isEqualTo(200);
+
+        clock.set(first.plus(Duration.ofHours(24)).minusSeconds(1));
+        assertError(asResponse(recover(room.code(), guest.userId(), PIN)), 429, "RECOVERY_BLOCKED");
+        clock.set(first.plus(Duration.ofHours(24)));
+        assertThat(recover(room.code(), guest.userId(), PIN).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void aSuccessDoesNotStartTheDaysCountAgain() throws Exception {
+        Room room = room();
+        Session guest = joinWithPin(room.code(), "하객", PIN);
+
+        for (int round = 0; round < 2; round++) {
+            guessWrong(room, guest, 4);
+            assertThat(recover(room.code(), guest.userId(), PIN).getStatus()).isEqualTo(200);
+        }
+        guessWrong(room, guest, 2);
+
+        assertError(asResponse(recover(room.code(), guest.userId(), PIN)), 429, "RECOVERY_BLOCKED");
+    }
+
+    @Test
+    void theDaysCountStartsAgainADayAfterItsFirstFailure() throws Exception {
+        Room room = room();
+        Session guest = joinWithPin(room.code(), "하객", PIN);
+        Instant first = clock.instant();
+
+        guessWrong(room, guest, 5);
+        clock.set(first.plus(Duration.ofMinutes(10)));
+        guessWrong(room, guest, 4);
+        assertThat(recover(room.code(), guest.userId(), PIN).getStatus()).isEqualTo(200);
+        clock.set(first.plus(Duration.ofHours(25)));
+        // The tenth wrong password ever, but the first of a new window.
+        guessWrong(room, guest, 4);
+
+        assertThat(recover(room.code(), guest.userId(), PIN).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void parallelGuessesCannotExceedTheDaysLimit() throws Exception {
+        Room room = room();
+        Session guest = joinWithPin(room.code(), "하객", PIN);
+        guessWrong(room, guest, 5);
+        clock.set(clock.instant().plus(Duration.ofMinutes(10)));
+        guessWrong(room, guest, 2);
+        assertThat(recover(room.code(), guest.userId(), PIN).getStatus()).isEqualTo(200);
+
+        // Seven of the day's ten are used; the short count is at zero again.
+        List<Integer> statuses = guessTogether(room, guest, 20);
+
+        assertThat(statuses).filteredOn(status -> status == 401).hasSize(3);
+        assertThat(statuses).filteredOn(status -> status == 429).hasSize(17);
+    }
+
+    @Test
+    void aNewPasswordEndsTheDaysBlock() throws Exception {
+        Room room = room();
+        Session guest = joinWithPin(room.code(), "하객", PIN);
+        guessWrong(room, guest, 5);
+        clock.set(clock.instant().plus(Duration.ofMinutes(10)));
+        guessWrong(room, guest, 5);
+
+        assertThat(put("/v1/me/pin", guest.accessToken(), Map.of("pin", "111222")).status())
+                .isEqualTo(204);
+
+        assertThat(recover(room.code(), guest.userId(), "111222").getStatus()).isEqualTo(200);
     }
 
     @Test
@@ -294,6 +364,36 @@ class PinTest extends IntegrationTest {
 
         assertError(post("/v1/me/recovery-link", user.accessToken(), null), 404, "NOT_FOUND");
         assertThat(get("/v1/me", user.accessToken()).body().has("hasRecoveryLink")).isFalse();
+    }
+
+    private void guessWrong(Room room, Session guest, int times) throws Exception {
+        for (int i = 0; i < times; i++) {
+            assertError(asResponse(recover(room.code(), guest.userId(), WRONG)), 401, "UNAUTHORIZED");
+        }
+    }
+
+    /** Statuses of wrong guesses sent at the same moment. */
+    private List<Integer> guessTogether(Room room, Session guest, int guesses) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(guesses);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Callable<Integer>> calls = new ArrayList<>();
+            for (int i = 0; i < guesses; i++) {
+                calls.add(() -> {
+                    go.await();
+                    return recover(room.code(), guest.userId(), WRONG).getStatus();
+                });
+            }
+            List<Future<Integer>> results = calls.stream().map(pool::submit).toList();
+            go.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> result : results) {
+                statuses.add(result.get());
+            }
+            return statuses;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private Room room() throws Exception {

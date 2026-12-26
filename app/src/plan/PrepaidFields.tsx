@@ -4,7 +4,7 @@ import type { Plans, PrepaidTier } from '../api/types';
 import { spacing, type } from '../ui/theme';
 import { ChoiceRow } from './ChoiceRow';
 import { DateField } from './DateField';
-import { koreanDay } from './dates';
+import { EVENT_DATE_FIXED, koreanDay } from './dates';
 
 // What an event room needs to know: how many people, and which day.
 export function PrepaidFields({
@@ -33,7 +33,10 @@ export function PrepaidFields({
           />
         ))}
       </View>
-      <DateField label="행사 날짜" value={eventDate} min={koreanDay()} onChange={onDate} />
+      <View style={{ gap: spacing.sm }}>
+        <DateField label="행사 날짜" value={eventDate} min={koreanDay()} onChange={onDate} />
+        <Text style={type.small}>{EVENT_DATE_FIXED}</Text>
+      </View>
     </View>
   );
 }

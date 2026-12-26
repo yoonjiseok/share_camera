@@ -26,6 +26,7 @@ public class GatheringService {
     private final RoomService roomService;
     private final UserService userService;
     private final RoomPlans plans;
+    private final GatheringStarts starts;
     private final Duration autoCloseAfter;
     private final Duration importWindow;
     private final int freeLimit;
@@ -36,11 +37,13 @@ public class GatheringService {
             RoomService roomService,
             UserService userService,
             RoomPlans plans,
+            GatheringStarts starts,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.userService = userService;
         this.plans = plans;
+        this.starts = starts;
         this.autoCloseAfter = properties.gathering().autoCloseAfter();
         this.importWindow = properties.gathering().importWindow();
         this.freeLimit = properties.limit().freePhotosPerGathering();
@@ -51,7 +54,6 @@ public class GatheringService {
     public GatheringResponse start(UUID userId, UUID roomId, String name) {
         userService.requireAgeConfirmed(userId);
 
-        Instant now = Db.now();
         String givenName = (name == null || name.isBlank())
                 ? null
                 : Texts.requireName(name, NAME_MAX_LENGTH, "모임 이름은 1~" + NAME_MAX_LENGTH + "자로 입력해 주세요.");
@@ -61,7 +63,8 @@ public class GatheringService {
         roomService.lockRoom(roomId);
         // Asked under the lock: someone kicked meanwhile starts nothing.
         roomService.requireMember(roomId, userId);
-        if (plans.terms(roomId).prepaid()) {
+        RoomPlans.Terms terms = plans.terms(roomId);
+        if (terms.prepaid()) {
             throw new ApiException(ErrorCode.PREPAID_GATHERING_FIXED, "선결제 방은 행사 모임 하나만 있어요.");
         }
         String gatheringName = givenName != null ? givenName : defaultName(roomId);
@@ -74,6 +77,13 @@ public class GatheringService {
         if (hasOpen) {
             throw alreadyOpen();
         }
+        if (terms.free() && starts.blockedUntil(roomId) != null) {
+            String times = starts.perDay() == 1 ? "한 번" : starts.perDay() + "번";
+            throw new ApiException(
+                    ErrorCode.FREE_ROOM_DAILY_LIMIT, "무료 방은 하루에 모임을 " + times + "만 시작할 수 있어요");
+        }
+        // Taken under the room lock: the start that waited is stamped when it happens.
+        Instant now = Db.now();
         // The room's first gathering has no photo limit.
         boolean isFirst = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId")
                         .param("roomId", roomId)

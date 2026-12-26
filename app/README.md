@@ -45,6 +45,10 @@ Title, meta tags and `lang` are in `public/index.html`.
   (`__DEV__`: `npm start`, or `expo export --dev`). In a production export the button is disabled
   ("결제 준비 중이에요") and the `/v1/dev` addresses are not in the bundle. Check after a build:
   `grep -r "/v1/dev" dist` prints nothing.
+- A free room starts one gathering a day: `RoomDetail.gatheringStartBlock` greys "모임 시작하기"
+  with one line (`src/gathering/StartGathering.tsx`), on the room and invite screens.
+- The creator can move the event date only until the first photo is uploaded
+  (`prepaid.canChangeEventDate`); afterwards the event header says why it is fixed.
 - A prepaid room's room screen is its event album (`src/album/AlbumView.tsx`). Before / during /
   after the upload period and the D-day are worked out in Korean dates (`src/plan/dates.ts`);
   this is display only, the server decides what it accepts.
@@ -87,7 +91,9 @@ Title, meta tags and `lang` are in `public/index.html`.
 - Logging out without a password or a linked Kakao account loses the participant for good.
 - The optional 6-digit password (`src/auth/pin.ts`) brings a participant back on another device:
   "전에 참여했어요" on the invite screen. It is sent only in request bodies and never stored.
-  The server locks a participant after 5 wrong tries and limits tries per client address.
+  The server locks a participant after 5 wrong tries, refuses them for the rest of a day after
+  10 (`RECOVERY_BLOCKED`: the screen then offers no further try for that member) and limits tries
+  per client address.
 
 Linking Kakao (or a merge) signs out the participant's other browsers: they keep working until
 the access token runs out (at most 30 minutes) or the page is reloaded, then show the start

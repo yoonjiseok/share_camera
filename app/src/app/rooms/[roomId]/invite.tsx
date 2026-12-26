@@ -7,6 +7,8 @@ import QRCode from 'react-native-qrcode-svg';
 import { api } from '../../../api';
 import { ApiError, errorMessage, isRoomClosed, serverMessage } from '../../../api/errors';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
+import { StartGathering } from '../../../gathering/StartGathering';
+import { dailyStartUsed } from '../../../gathering/startState';
 import { windowState } from '../../../plan/dates';
 import { NewLinkSuggestion } from '../../../room/NewLinkSuggestion';
 import { RoomClosed } from '../../../room/RoomClosed';
@@ -61,7 +63,8 @@ export default function RoomInviteScreen() {
     },
     onError: (error) => {
       if (isRoomClosed(error)) return;
-      if (error instanceof ApiError && error.code === 'GATHERING_ALREADY_OPEN') void room.refetch();
+      const stale = ['GATHERING_ALREADY_OPEN', 'FREE_ROOM_DAILY_LIMIT'];
+      if (error instanceof ApiError && stale.includes(error.code)) void room.refetch();
       Alert.alert('모임을 시작하지 못했어요', errorMessage(error));
     },
   });
@@ -199,7 +202,12 @@ export default function RoomInviteScreen() {
         ) : openGathering ? (
           <PhotoActions gatheringId={openGathering.id} onDone={() => router.replace(`/gatherings/${openGathering.id}`)} />
         ) : (
-          <Button title="모임 시작하기" loading={start.isPending} onPress={() => start.mutate()} />
+          <StartGathering
+            usedToday={dailyStartUsed(room.data)}
+            starting={start.isPending}
+            onStart={() => start.mutate()}
+            onSeePlans={() => router.push(`/rooms/${roomId}/plan`)}
+          />
         )}
       </View>
     </Screen>

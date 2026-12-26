@@ -213,6 +213,7 @@ class ModerationTest extends HardeningSupport {
     void allPhotosOfOnePersonGoInBatchesWhateverTheirState() throws Exception {
         Room room = room();
         endGathering(room.creator(), room.gatheringId());
+        aDayPasses(room.id());
         String second = startGathering(room.creator(), room.id());
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < 3; i++) {

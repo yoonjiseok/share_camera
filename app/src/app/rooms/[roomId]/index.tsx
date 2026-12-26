@@ -10,6 +10,8 @@ import { api } from '../../../api';
 import { ApiError, errorMessage, isRoomClosed } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
 import { gatheringCaption } from '../../../gathering/label';
+import { StartGathering } from '../../../gathering/StartGathering';
+import { dailyStartUsed } from '../../../gathering/startState';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { dayOf, stillKept } from '../../../plan/dates';
 import { useCancelSubscription } from '../../../plan/useCancelSubscription';
@@ -95,7 +97,9 @@ export default function RoomScreen() {
     onError: (error) => {
       if (isRoomClosed(error)) return;
       // Someone else started one first; show it.
-      if (error instanceof ApiError && error.code === 'GATHERING_ALREADY_OPEN') refreshAll();
+      // Or today's start of a free room was used meanwhile.
+      const stale = ['GATHERING_ALREADY_OPEN', 'FREE_ROOM_DAILY_LIMIT'];
+      if (error instanceof ApiError && stale.includes(error.code)) refreshAll();
       Alert.alert('모임을 시작하지 못했어요', errorMessage(error));
     },
   });
@@ -178,7 +182,11 @@ export default function RoomScreen() {
               <Text style={[type.body, { color: colors.grey }]}>모임을 시작하고 방 링크를 친구들에게 보내 주세요.</Text>
             </View>
             <View style={{ gap: spacing.sm }}>
-              <Button title="모임 시작하기" onPress={() => start.mutate()} loading={start.isPending} />
+              <StartGathering
+                usedToday={dailyStartUsed(room.data)}
+                starting={start.isPending}
+                onStart={() => start.mutate()}
+              />
               <ShareRoomButton roomId={roomId} roomName={name} />
             </View>
           </Section>

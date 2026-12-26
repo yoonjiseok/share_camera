@@ -120,7 +120,7 @@ export interface paths {
         put?: never;
         /**
          * A new session for a member of the invite's room who knows their password
-         * @description After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes, with the correct password too. A success starts the count again.
+         * @description After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes, with the correct password too. A success starts that count again. Also, after 10 wrong passwords within 24 hours of the first of them, successes in between included, it is refused until those 24 hours are over (`RECOVERY_BLOCKED`). A success does not clear that count; only the member changing or removing the password does.
          */
         post: operations["recoverSession"];
         delete?: never;
@@ -387,8 +387,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Move a prepaid room's event. Only the creator, until the day before the event (Korea time).
-         * @description The upload period, the keep-until date and the expiry of the room's invite link move with it.
+         * Move a prepaid room's event. Only the creator, while no photo of the event was uploaded.
+         * @description The upload period, the keep-until date and the expiry of the room's invite link move with it. Allowed until the first upload into the event gathering is completed (a photo taken out since counts, an upload never completed does not). An event that had closed without a photo opens again. The new date is today (Korea time) or later.
          */
         put: operations["changeEventDate"];
         post?: never;
@@ -530,7 +530,10 @@ export interface paths {
         /** The room's gatherings, newest first */
         get: operations["listGatherings"];
         put?: never;
-        /** Start a gathering (any member). Requires age confirmation. */
+        /**
+         * Start a gathering (any member). Requires age confirmation.
+         * @description A free room starts one gathering per Korean calendar day (Asia/Seoul), counting every gathering started that day, open or closed, also from when the room was subscribed. Subscribed rooms are not limited. `RoomDetail.canStartGathering` tells in advance.
+         */
         post: operations["startGathering"];
         delete?: never;
         options?: never;
@@ -765,7 +768,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included, to look at every stage (before, during and after the upload period, deletion notice). */
+        /** LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included and photos or not, to look at every stage (before, during and after the upload period, deletion notice). */
         put: operations["devMoveEventDate"];
         post?: never;
         delete?: never;
@@ -818,7 +821,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -999,6 +1002,18 @@ export interface components {
             retentionUntil: string | null;
             /** @description Creator only (false for others): the usable invite link was made before a kick that is still in force, so the kicked person could rejoin with it under a new nickname. */
             inviteLinkPredatesKick: boolean;
+            /** @description A member may start a gathering now. */
+            canStartGathering: boolean;
+            /**
+             * @description Why not, as the error code a start would answer; null if it may.
+             * @enum {string|null}
+             */
+            gatheringStartBlock: "GATHERING_ALREADY_OPEN" | "PREPAID_GATHERING_FIXED" | "FREE_ROOM_DAILY_LIMIT" | null;
+            /**
+             * Format: date-time
+             * @description With `FREE_ROOM_DAILY_LIMIT`, when the next one can be started (the next midnight in Korea); otherwise null.
+             */
+            nextGatheringStartAt: string | null;
         };
         /** @enum {string} */
         Plan: "free" | "prepaid" | "subscription";
@@ -1031,7 +1046,7 @@ export interface components {
              * @description The gathering uploads go into. It stays the same after it closed.
              */
             eventGatheringId: string;
-            /** @description The caller is the creator and it is before the event day. */
+            /** @description The caller is the creator and no photo of the event was uploaded yet. */
             canChangeEventDate: boolean;
             /** @description Photos of the room, earlier gatherings included. */
             photoCount: number;
@@ -1632,7 +1647,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `RATE_LIMITED`. Either this member is locked (the message says in how many minutes to try again) or too many calls came from this address. */
+            /** @description `RATE_LIMITED`: either this member is locked (the message says in how many minutes to try again) or too many calls came from this address. `RECOVERY_BLOCKED`: this member reached the day's limit of wrong passwords; do not offer another try today. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2251,7 +2266,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or it is the event day or later (`EVENT_DATE_LOCKED`). */
+            /** @description The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or a photo of the event was already uploaded (`EVENT_DATE_LOCKED`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2569,7 +2584,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The room already has an open gathering (`GATHERING_ALREADY_OPEN`), or it is a prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`). */
+            /** @description The room already has an open gathering (`GATHERING_ALREADY_OPEN`), it is a prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`), or it is a free room that already started one today (`FREE_ROOM_DAILY_LIMIT`). */
             409: {
                 headers: {
                     [name: string]: unknown;

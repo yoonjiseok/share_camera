@@ -44,6 +44,11 @@ app:
     # of that participant is then refused.
     max-failures: 5
     lockout: 10m
+    # Hypothesis value ("되찾기용 비밀번호"): wrong passwords within one window, successes in
+    # between included, after which recovery is refused until the window is over. The window
+    # starts at its first wrong password.
+    max-failures-per-window: 10
+    failure-window: 24h
     # Password hashes computed at once, and how long a call waits for a place before 429.
     max-concurrent-hashes: 4
     hash-wait: 2s
@@ -72,6 +77,8 @@ app:
   limit:
     # Hypothesis value: free photos per gathering, counted across the whole room.
     free-photos-per-gathering: 100
+    # Hypothesis value: gatherings a free room may start per Korean calendar day.
+    free-gathering-starts-per-day: 1
     # Hypothesis value: how long a locked photo is kept before it is removed.
     locked-retention: 30d
     # Hypothesis value: free rooms keep a gathering's photos this long after it ended.

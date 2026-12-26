@@ -56,11 +56,19 @@ public record AppProperties(
      *
      * @param iterations PBKDF2 rounds for new hashes; stored hashes keep their own
      * @param maxFailures wrong passwords in a row after which recovery is locked
+     * @param maxFailuresPerWindow wrong passwords within {@code failureWindow}, counted from
+     *     its first one, after which recovery is refused until the window is over
      * @param maxConcurrentHashes password hashes computed at the same time
      * @param hashWait how long a call waits for a free place before it is refused
      */
     public record Pin(
-            int iterations, int maxFailures, Duration lockout, int maxConcurrentHashes, Duration hashWait) {}
+            int iterations,
+            int maxFailures,
+            Duration lockout,
+            int maxFailuresPerWindow,
+            Duration failureWindow,
+            int maxConcurrentHashes,
+            Duration hashWait) {}
 
     /**
      * Member caps of free and subscribed rooms; a prepaid room's follows its tier.
@@ -102,6 +110,7 @@ public record AppProperties(
 
     public record Limit(
             int freePhotosPerGathering,
+            int freeGatheringStartsPerDay,
             Duration lockedRetention,
             Duration freeRetention,
             Duration deletionNotice,

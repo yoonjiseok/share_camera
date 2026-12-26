@@ -49,3 +49,12 @@ export function stillKept(retentionUntil: string | null | undefined, now: number
 export function nearCap(count: number, max: number): boolean {
   return max > 0 && count * 10 >= max * 9;
 }
+
+export const EVENT_DATE_FIXED = '사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요';
+
+// What the event room shows about moving the date: the control, the reason it is fixed, or
+// nothing for someone who could never move it.
+export function eventDateControl(createdByMe: boolean, canChange: boolean): 'change' | 'fixed' | 'none' {
+  if (canChange) return 'change';
+  return createdByMe ? 'fixed' : 'none';
+}

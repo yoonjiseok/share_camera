@@ -440,8 +440,20 @@ public abstract class IntegrationTest {
 
     /** The room's first gathering has no limit; this opens a second one, to which the free limit applies. */
     protected String startLimitedGathering(Session member, String roomId) throws Exception {
+        aDayPasses(roomId);
         endGathering(member, startGathering(member, roomId));
+        aDayPasses(roomId);
         return startGathering(member, roomId);
+    }
+
+    /**
+     * A free room starts one gathering per Korean day: moves the starts of the room's
+     * gatherings back a day, keeping their order, as if the next day had come.
+     */
+    protected void aDayPasses(String roomId) {
+        jdbc.sql("UPDATE gatherings SET started_at = started_at - interval '1 day' WHERE room_id = :roomId")
+                .param("roomId", UUID.fromString(roomId))
+                .update();
     }
 
     protected static String newHash() {

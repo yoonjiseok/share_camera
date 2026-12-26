@@ -19,6 +19,7 @@ class BannerTest extends IntegrationTest {
         assertThat(get("/v1/gatherings/" + first, owner.accessToken()).body().get("limitWarningAt").isNull())
                 .isTrue();
         endGathering(owner, first);
+        aDayPasses(roomId);
         String second = startGathering(owner, roomId);
 
         assertThat(get("/v1/gatherings/" + second, owner.accessToken()).body().get("limitWarningAt").asInt())
