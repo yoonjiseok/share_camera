@@ -35,9 +35,36 @@ class RefundPolicyTest {
     }
 
     @Test
+    void aGatheringStartedIsUseOfASubscriptionOnly() {
+        assertThat(reason("subscription", false, true, false, Duration.ZERO)).isEqualTo("GATHERING_STARTED");
+        assertThat(reason("prepaid", false, true, false, Duration.ZERO)).isNull();
+    }
+
+    @Test
+    void aMemberWhoJoinedIsUseOfEitherKind() {
+        for (String kind : new String[] {"prepaid", "subscription"}) {
+            assertThat(reason(kind, false, false, true, Duration.ZERO)).isEqualTo("MEMBER_JOINED");
+        }
+    }
+
+    @Test
+    void theReasonsKeepTheirOrder() {
+        assertThat(reason("subscription", true, true, true, WINDOW.plusSeconds(1))).isEqualTo("PHOTO_UPLOADED");
+        assertThat(reason("subscription", false, true, true, WINDOW.plusSeconds(1))).isEqualTo("GATHERING_STARTED");
+        assertThat(reason("subscription", false, false, true, WINDOW.plusSeconds(1))).isEqualTo("MEMBER_JOINED");
+    }
+
+    private static String reason(
+            String kind, boolean used, boolean gatheringStarted, boolean memberJoined, Duration later) {
+        RefundPolicy.Facts facts =
+                new RefundPolicy.Facts(kind, "paid", PAID, true, false, used, gatheringStarted, memberJoined);
+        return RefundPolicy.decide(facts, WINDOW, PAID.plus(later)).reason();
+    }
+
+    @Test
     void oneThatOpenedLockedPhotosCannot() {
         for (String kind : new String[] {"prepaid", "subscription"}) {
-            RefundPolicy.Facts facts = new RefundPolicy.Facts(kind, "paid", PAID, true, true, false);
+            RefundPolicy.Facts facts = new RefundPolicy.Facts(kind, "paid", PAID, true, true, false, false, false);
 
             assertThat(RefundPolicy.decide(facts, WINDOW, PAID).refundable()).isFalse();
             assertThat(RefundPolicy.decide(facts, WINDOW, PAID).reason()).isEqualTo("PHOTOS_UNLOCKED");
@@ -54,6 +81,6 @@ class RefundPolicyTest {
     private static RefundPolicy.Decision decide(
             String kind, String status, boolean inForce, boolean used, Duration later) {
         return RefundPolicy.decide(
-                new RefundPolicy.Facts(kind, status, PAID, inForce, false, used), WINDOW, PAID.plus(later));
+                new RefundPolicy.Facts(kind, status, PAID, inForce, false, used, false, false), WINDOW, PAID.plus(later));
     }
 }

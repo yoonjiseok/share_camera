@@ -1,4 +1,4 @@
-import { type DroppedPhoto, MAX_ATTEMPTS, type QueueSnapshot, type UploadItem } from './queue';
+import { type DroppedPhoto, type QueueSnapshot, type UploadItem } from './queue';
 
 // What to tell the user about the upload queue (optionally for one gathering only).
 export type UploadStatus =
@@ -20,13 +20,12 @@ const FAILURE_MESSAGES: Record<string, string> = {
   FORBIDDEN: '이 방의 멤버가 아니어서 올리지 못했어요.',
 };
 
-export function failureMessage(item: Pick<UploadItem, 'errorCode' | 'errorMessage' | 'attempts'>): string {
+export function failureMessage(item: Pick<UploadItem, 'errorCode' | 'errorMessage'>): string {
   const code = item.errorCode ?? '';
   if (item.errorMessage) return item.errorMessage;
   if (code === 'GATHERING_CLOSED') return `${DROP_MESSAGES.window}.`;
   if (code === 'DECODE') return '이 브라우저에서 열 수 없는 사진이라 올리지 못했어요.';
   if (FAILURE_MESSAGES[code]) return FAILURE_MESSAGES[code];
-  if (item.attempts >= MAX_ATTEMPTS) return '여러 번 시도했지만 올리지 못했어요. 인터넷 연결을 확인해 주세요.';
   return '사진을 올리지 못했어요.';
 }
 
@@ -35,7 +34,9 @@ export function uploadStatus(snapshot: QueueSnapshot, gatheringId?: string): Upl
   const waiting = items.filter((item) => item.status !== 'failed');
   const pending = waiting.length;
   const failed = items.filter((item) => item.status === 'failed');
-  if (pending > 0) {
+  // Retries have no end, so photos that are only waiting must not hide the ones that stopped.
+  const stuck = waiting.every((item) => item.status === 'queued' && item.attempts > 0);
+  if (pending > 0 && !(stuck && failed.length > 0 && !snapshot.paused && !snapshot.throttled)) {
     if (snapshot.paused === 'offline') return { kind: 'offline', count: pending };
     if (snapshot.throttled) return { kind: 'waiting', count: pending };
     return { kind: waiting.some((item) => item.attempts > 0) ? 'retrying' : 'uploading', count: pending };
@@ -49,7 +50,7 @@ export function uploadStatusText(status: UploadStatus): string | null {
     case 'uploading':
       return `${status.count}장을 방에 올리는 중이에요`;
     case 'retrying':
-      return `${status.count}장이 잘 안 올라가서 다시 시도하고 있어요`;
+      return `${status.count}장은 연결을 기다리는 중이에요. 잠시 뒤 다시 올려요`;
     case 'waiting':
       return `올리는 중인 사진이 많아요. ${status.count}장은 잠시 뒤에 이어서 올려요`;
     case 'offline':

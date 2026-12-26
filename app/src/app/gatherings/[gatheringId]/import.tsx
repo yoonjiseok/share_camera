@@ -9,7 +9,7 @@ import { importAvailability } from '../../../importing/deadline';
 import { pickFiles } from '../../../importing/pickFiles';
 import { dayOf, windowState } from '../../../plan/dates';
 import { RoomClosed } from '../../../room/RoomClosed';
-import { getSelection, setSelection, subscribeSelection } from '../../../importing/selection';
+import { getSelection, previewProgress, setSelection, subscribeSelection } from '../../../importing/selection';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../../ui/components';
 import { formatDateTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
@@ -182,6 +182,8 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
   const unreadable = (index: number) => tiles[index] === null;
   const chosen = files.filter((_, index) => !removed.has(index) && !unreadable(index));
   const skipped = files.filter((_, index) => unreadable(index));
+  // Nothing is sent before the user could see it.
+  const previews = previewProgress(files.length, removed, tiles);
   const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
 
   const toggle = (index: number) =>
@@ -252,7 +254,11 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
         )}
       </View>
       <View style={styles.footer}>
-        <Button title={`${chosen.length}장 올리기`} disabled={chosen.length === 0} onPress={() => onSend(chosen)} />
+        <Button
+          title={previews.ready ? `${chosen.length}장 올리기` : `사진을 불러오는 중… ${previews.done}/${previews.total}`}
+          disabled={!previews.ready || chosen.length === 0}
+          onPress={() => onSend(chosen)}
+        />
         <Button title="다시 고르기" variant="text" size="sm" onPress={onChoose} />
       </View>
     </>

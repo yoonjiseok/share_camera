@@ -2,7 +2,6 @@ package com.sharecamera.auth;
 
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
-import com.sharecamera.user.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.UUID;
@@ -11,7 +10,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.cors.CorsUtils;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-/** Requires "Authorization: Bearer <accessToken>" and exposes the user id as a request attribute. */
+/**
+ * Requires "Authorization: Bearer <accessToken>" of a session that is still going on, and
+ * exposes the user id as a request attribute.
+ */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
 
@@ -20,11 +22,11 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final String BEARER = "Bearer ";
 
     private final TokenService tokenService;
-    private final UserService userService;
+    private final SessionService sessions;
 
-    public AuthInterceptor(TokenService tokenService, UserService userService) {
+    public AuthInterceptor(TokenService tokenService, SessionService sessions) {
         this.tokenService = tokenService;
-        this.userService = userService;
+        this.sessions = sessions;
     }
 
     @Override
@@ -39,8 +41,9 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         TokenService.AccessToken token = tokenService.parseAccessToken(header.substring(BEARER.length()).trim());
         UUID userId = token.userId();
-        // A withdrawn user's access token stops working immediately, not at expiry.
-        if (!userService.isActive(userId)) {
+        // Withdrawal, logout and a disconnected browser end the access token at once, not at
+        // its expiry.
+        if (!sessions.isLive(userId, token.sessionId())) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
         }
         request.setAttribute(USER_ID, userId);

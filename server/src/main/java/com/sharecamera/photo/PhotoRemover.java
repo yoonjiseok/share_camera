@@ -226,13 +226,14 @@ public class PhotoRemover {
     /**
      * "The gathering g (of room r) is due for the free retention": closed longer ago than the
      * free retention, in a free room which, if it was subscribed before, has been free for
-     * longer than the grace period, and holding no locked photo whose shown removal date is
-     * still ahead.
+     * longer than the grace period, not within the grace of its first refund, and holding no
+     * locked photo whose shown removal date is still ahead.
      */
     private static final String PAST_FREE_RETENTION_SQL = """
             g.status = 'closed' AND g.ended_at <= :cutoff
             AND r.plan = 'free'
             AND (r.coverage_ended_at IS NULL OR r.coverage_ended_at <= :graceCutoff)
+            AND (r.refund_grace_until IS NULL OR r.refund_grace_until <= :now)
             AND NOT EXISTS (SELECT 1 FROM photos l
                              WHERE l.gathering_id = g.id AND l.status = 'ready' AND l.locked
                                AND l.lock_expires_at > :now)

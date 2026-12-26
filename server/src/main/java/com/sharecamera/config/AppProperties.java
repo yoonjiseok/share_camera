@@ -94,6 +94,7 @@ public record AppProperties(
      * @param uploadDaysAfter and close at the end of this day after it
      * @param retention how long photos are kept after the upload period
      * @param deletionNotice how long before that the banner is shown
+     * @param maxEventDaysAhead how far after today an event date may be set
      */
     public record Prepaid(
             int smallMaxMembers,
@@ -104,13 +105,17 @@ public record AppProperties(
             int uploadDaysBefore,
             int uploadDaysAfter,
             Duration retention,
-            Duration deletionNotice) {}
+            Duration deletionNotice,
+            int maxEventDaysAhead) {}
 
     /** KRW, VAT included: the prepaid tiers, and a month of a room's subscription. */
     public record Price(int prepaidSmall, int prepaidMedium, int prepaidLarge, int subscriptionMonthly) {}
 
-    /** @param subscriptionWindow how long after paying an unused subscription period can be refunded */
-    public record Refund(Duration subscriptionWindow) {}
+    /**
+     * @param subscriptionWindow how long after paying an unused subscription period can be refunded
+     * @param grace how long after a room's first refund the free retention leaves its photos
+     */
+    public record Refund(Duration subscriptionWindow, Duration grace) {}
 
     public record Invite(Duration expiry, String baseUrl) {}
 

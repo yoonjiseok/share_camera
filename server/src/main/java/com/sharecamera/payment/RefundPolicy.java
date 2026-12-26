@@ -15,6 +15,10 @@ public final class RefundPolicy {
     /** The payment opened locked photos, which stay open. */
     public static final String PHOTOS_UNLOCKED = "PHOTOS_UNLOCKED";
     public static final String PHOTO_UPLOADED = "PHOTO_UPLOADED";
+    /** A gathering was started in the room since a subscription period was paid. */
+    public static final String GATHERING_STARTED = "GATHERING_STARTED";
+    /** Someone other than the payer became a member of the room since the payment. */
+    public static final String MEMBER_JOINED = "MEMBER_JOINED";
     /** A subscription period paid longer ago than the refund window. */
     public static final String PERIOD_OVER = "PERIOD_OVER";
 
@@ -23,9 +27,19 @@ public final class RefundPolicy {
      * @param unlockedPhotos the payment opened at least one locked photo
      * @param used a photo was completed that counts as use, taken out since or not: in the event
      *     gathering (prepaid), or in the room since the payment (subscription)
+     * @param gatheringStarted subscription only: a gathering was started since the payment
+     * @param memberJoined someone other than the payer came into the room since the payment,
+     *     for the first time or again, whether or not they are still there
      */
     public record Facts(
-            String kind, String status, Instant paidAt, boolean inForce, boolean unlockedPhotos, boolean used) {}
+            String kind,
+            String status,
+            Instant paidAt,
+            boolean inForce,
+            boolean unlockedPhotos,
+            boolean used,
+            boolean gatheringStarted,
+            boolean memberJoined) {}
 
     /**
      * @param reason why not; null when refundable
@@ -48,6 +62,10 @@ public final class RefundPolicy {
             reason = PHOTOS_UNLOCKED;
         } else if (facts.used()) {
             reason = PHOTO_UPLOADED;
+        } else if (subscription && facts.gatheringStarted()) {
+            reason = GATHERING_STARTED;
+        } else if (facts.memberJoined()) {
+            reason = MEMBER_JOINED;
         } else if (deadline != null && now.isAfter(deadline)) {
             reason = PERIOD_OVER;
         }

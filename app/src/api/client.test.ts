@@ -1,4 +1,4 @@
-import { createApiClient, REFRESH_RETRY_MS } from './client';
+import { createApiClient, REFRESH_BUSY_MS, REFRESH_RETRY_MS } from './client';
 import { ApiError } from './errors';
 import type { Session, User } from './types';
 
@@ -12,10 +12,12 @@ const user: User = {
 };
 
 function json(status: number, body?: unknown): Response {
-  return { status, ok: status >= 200 && status < 300, json: async () => body } as Response;
+  const response = { status, ok: status >= 200 && status < 300, json: async () => body, clone: () => response };
+  return response as unknown as Response;
 }
 
 const unauthorized = () => json(401, { code: 'UNAUTHORIZED', message: 'expired' });
+const busy = () => json(401, { code: 'REFRESH_RETRY', message: 'soon' });
 const session = (accessToken: string): Session => ({ accessToken, user });
 
 type Call = { method: string; path: string; headers: Record<string, string>; init: RequestInit };
@@ -85,6 +87,24 @@ describe('api client session', () => {
 
     expect(wait).toHaveBeenCalledWith(REFRESH_RETRY_MS);
     expect(count('/v1/auth/refresh')).toBe(2);
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('keeps asking while the server says the token was just exchanged', async () => {
+    const { client, count, wait, onSessionEnded } = setup({ refresh: [busy, busy, busy, busy, ok('access-1')] });
+
+    await expect(client.restore()).resolves.toEqual(session('access-1'));
+
+    expect(count('/v1/auth/refresh')).toBe(5);
+    expect(wait).toHaveBeenCalledWith(REFRESH_BUSY_MS);
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('does not sign out when the exchange stays undecided', async () => {
+    const { client, onSessionEnded } = setup({ refresh: [ok('access-1'), busy] });
+    await client.restore();
+
+    await expect(client.restore()).rejects.toMatchObject({ code: 'REFRESH_RETRY' });
     expect(onSessionEnded).not.toHaveBeenCalled();
   });
 

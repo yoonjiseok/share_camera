@@ -112,7 +112,7 @@ class AuthTest extends IntegrationTest {
         // The old refresh token no longer works; the new one does. A failure leaves the cookie alone,
         // so a second tab cannot wipe the cookie the first one just received.
         MockHttpServletResponse reused = refresh(session.refreshToken());
-        assertError(asResponse(reused), 401, "UNAUTHORIZED");
+        assertError(asResponse(reused), 401, "REFRESH_RETRY");
         assertThat(reused.getCookie(REFRESH_COOKIE)).isNull();
         assertThat(refresh(next.refreshToken()).getStatus()).isEqualTo(200);
     }

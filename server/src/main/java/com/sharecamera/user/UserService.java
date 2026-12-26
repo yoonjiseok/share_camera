@@ -31,14 +31,6 @@ public class UserService {
         this.unlinkService = unlinkService;
     }
 
-    public boolean isActive(UUID userId) {
-        return jdbc.sql("SELECT count(*) FROM users WHERE id = :id AND status = 'active'")
-                        .param("id", userId)
-                        .query(Integer.class)
-                        .single()
-                > 0;
-    }
-
     /**
      * Holds off a withdrawal until the caller's transaction ends, and refuses a participant who
      * is (being) withdrawn: nothing new is made for them. Taken before any room or gathering lock.

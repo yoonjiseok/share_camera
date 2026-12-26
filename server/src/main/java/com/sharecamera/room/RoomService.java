@@ -329,8 +329,8 @@ public class RoomService {
 
     /**
      * The same rules as the daily retention jobs. Free room: a gathering's photos are due the
-     * retention after it ended, but not before the grace after the room's subscription ended
-     * nor before the removal date of a locked photo in it.
+     * retention after it ended, but not before the grace after the room's subscription ended,
+     * the end of the grace of its first refund, nor the removal date of a locked photo in it.
      * Prepaid room: everything at keep_until.
      */
     private RoomDetailResponse.PhotoDeletion photoDeletion(UUID roomId, RoomPlans.Terms terms) {
@@ -345,6 +345,7 @@ public class RoomService {
             return ready == 0 ? null : new RoomDetailResponse.PhotoDeletion(terms.keepUntil(), ready);
         }
         Instant coverageEndedAt = terms.coverageEndedAt();
+        Instant refundGraceUntil = terms.refundGraceUntil();
         record Ended(Instant endedAt, int photoCount, Instant lockedUntil) {}
         List<Ended> gatherings = jdbc.sql("""
                         SELECT g.ended_at, count(*) AS photo_count,
@@ -364,6 +365,12 @@ public class RoomService {
             Instant due = gathering.endedAt().plus(limits.freeRetention());
             if (coverageEndedAt != null && coverageEndedAt.plus(grace).isAfter(due)) {
                 due = coverageEndedAt.plus(grace);
+            }
+            // A grace that is over is before the next daily run either way.
+            if (refundGraceUntil != null
+                    && refundGraceUntil.isAfter(Db.now())
+                    && refundGraceUntil.isAfter(due)) {
+                due = refundGraceUntil;
             }
             if (gathering.lockedUntil() != null && gathering.lockedUntil().isAfter(due)) {
                 due = gathering.lockedUntil();

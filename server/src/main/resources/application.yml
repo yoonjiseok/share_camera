@@ -72,6 +72,8 @@ app:
   refund:
     # Hypothesis value: a subscription payment can be refunded this long, while unused.
     subscription-window: 7d
+    # Hypothesis value: after a room's first refund its photos are kept at least this long.
+    grace: 7d
   invite:
     # Hypothesis value: invite link expiry.
     expiry: 7d
@@ -134,6 +136,8 @@ app:
     # Hypothesis values: kept this long after the upload period; banner this long before.
     retention: 90d
     deletion-notice: 14d
+    # Hypothesis value: an event date can be at most this many days after today (Korean date).
+    max-event-days-ahead: 365
   subscription:
     # Hypothesis value ("구독이 끝난 뒤 유예"): how long a room whose subscription ended keeps
     # its existing photos before the free retention applies.

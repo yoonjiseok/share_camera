@@ -227,6 +227,8 @@ public class PaymentService {
         return switch (reason) {
             case RefundPolicy.PHOTOS_UNLOCKED -> "잠긴 사진이 풀려서 환불할 수 없어요.";
             case RefundPolicy.PHOTO_UPLOADED -> "사진이 올라온 뒤에는 환불할 수 없어요.";
+            case RefundPolicy.GATHERING_STARTED -> "모임을 시작한 뒤에는 환불할 수 없어요.";
+            case RefundPolicy.MEMBER_JOINED -> "다른 사람이 방에 들어온 뒤에는 환불할 수 없어요.";
             case RefundPolicy.PERIOD_OVER -> "환불할 수 있는 기간이 지났어요.";
             default -> "환불할 수 없는 결제예요.";
         };

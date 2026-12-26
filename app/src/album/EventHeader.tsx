@@ -8,7 +8,7 @@ import { ApiError, serverMessage } from '../api/errors';
 import type { Gathering, PrepaidState, RoomDetail } from '../api/types';
 import { gatheringCaption } from '../gathering/label';
 import { DateField } from '../plan/DateField';
-import { dayOf, ddayLabel, EVENT_DATE_FIXED, eventDateControl, eventDay, koreanDay, lastUploadDay, nearCap, windowState } from '../plan/dates';
+import { dayOf, ddayLabel, EVENT_DATE_FIXED, eventDateControl, eventDay, koreanDay, lastEventDay, lastUploadDay, nearCap, windowState } from '../plan/dates';
 import { validEventDate } from '../plan/PrepaidFields';
 import { photoCountText } from '../plan/wording';
 import { NewLinkSuggestion } from '../room/NewLinkSuggestion';
@@ -136,7 +136,7 @@ export function EventHeader({
         <Text style={[type.caption, { marginBottom: spacing.lg }]}>
           올리는 기간과 보관 기간도 함께 옮겨져요. 사진이 올라오기 전까지만 바꿀 수 있어요.
         </Text>
-        <DateField label="행사 날짜" value={date ?? ''} min={koreanDay()} onChange={setDate} />
+        <DateField label="행사 날짜" value={date ?? ''} min={koreanDay()} max={lastEventDay()} onChange={setDate} />
         <Button
           title="날짜 바꾸기"
           style={{ marginTop: spacing.lg }}

@@ -49,6 +49,8 @@ export type UploadItem = {
   photoId?: string;
   // Times the server refused the stored files and the photo was started over.
   restarts?: number;
+  // Times the browser failed to decode it. Counted apart from the network tries.
+  decodeFailures?: number;
 };
 
 // A chosen photo that was dropped because trying again cannot help. Kept until the user has
@@ -118,8 +120,8 @@ export type QueueDeps = {
 
 const BASE_DELAY_MS = 2_000;
 const MAX_DELAY_MS = 5 * 60_000;
-// After this many tries (about four minutes of delays) an upload stops and says so.
-export const MAX_ATTEMPTS = 8;
+// Waking (network or page back) brings waiting uploads forward at most this often.
+export const MIN_WAKE_SPACING_MS = 5_000;
 // Decoding or re-encoding can fail for lack of memory: tried this often before the photo is
 // treated as one the browser cannot open.
 export const DECODE_ATTEMPTS = 3;
@@ -147,6 +149,12 @@ export function isPermanentFailure(error: unknown): boolean {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 
+// Earlier versions gave up after eight transient failures. Those items go back in line.
+const LEGACY_TRIES = 8;
+const TRANSIENT_CODE = /^(NETWORK|UPLOAD_PUT|UPLOAD_INCOMPLETE|INTERNAL|UNKNOWN|UNAUTHORIZED|RATE_LIMITED|undefined|408|5\d\d)$/;
+const gaveUpEarlier = (item: UploadItem) =>
+  item.status === 'failed' && item.attempts >= LEGACY_TRIES && TRANSIENT_CODE.test(item.errorCode ?? '');
+
 const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
   GATHERING_CLOSED: 'window',
   DECODE: 'decode',
@@ -173,6 +181,8 @@ export function createUploadQueue(deps: QueueDeps) {
   // After a 429: no photo without a server row is started before this time.
   let holdUntil = 0;
   let throttles = 0;
+  // When the last attempt brought forward by waking was, or will be, made.
+  let lastWokenAt = -Infinity;
   let draining: Promise<void> | null = null;
   let again = false;
   let cancelTimer: (() => void) | null = null;
@@ -334,9 +344,8 @@ export function createUploadQueue(deps: QueueDeps) {
     if (!current) return;
     const { code, status } = error as Failure;
     const reason = DROP_REASONS[code ?? ''];
+    // Only sets how long to wait next: there is no limit on tries.
     const attempts = current.attempts + 1;
-    const again = (counted: number) =>
-      change(id, { status: 'queued', attempts: counted, nextAttemptAt: deps.now() + retryDelay(counted) });
     // The server's own sentence, when it sent one.
     const sentence = (error as Error).message !== code ? (error as Error).message : undefined;
     // Not this photo's fault: it waits, as it is, for its own participant or the connection.
@@ -357,8 +366,9 @@ export function createUploadQueue(deps: QueueDeps) {
       } else {
         await change(id, { ...fresh, restarts, status: 'queued', nextAttemptAt: deps.now() + retryDelay(restarts) });
       }
-    } else if (code === 'DECODE' && attempts < DECODE_ATTEMPTS) {
-      await again(attempts);
+    } else if (code === 'DECODE' && (current.decodeFailures ?? 0) + 1 < DECODE_ATTEMPTS) {
+      const decodeFailures = (current.decodeFailures ?? 0) + 1;
+      await change(id, { status: 'queued', decodeFailures, nextAttemptAt: deps.now() + retryDelay(decodeFailures) });
     } else if (reason) {
       const { userId, gatheringId, name } = current;
       // The server's own sentence names the date or the cap that was reached.
@@ -371,10 +381,10 @@ export function createUploadQueue(deps: QueueDeps) {
       }
     } else if (isPermanentFailure(error)) {
       await change(id, { status: 'failed', errorCode: code ?? String(status) });
-    } else if (attempts >= MAX_ATTEMPTS) {
-      await change(id, { status: 'failed', attempts, errorCode: code ?? String(status) });
     } else {
-      await again(attempts);
+      // No connection, a server error, a timeout: it waits and is tried again, for as long
+      // as it takes.
+      await change(id, { status: 'queued', attempts, nextAttemptAt: deps.now() + retryDelay(attempts) });
     }
   }
 
@@ -445,8 +455,23 @@ export function createUploadQueue(deps: QueueDeps) {
       owner = userId;
       holdUntil = 0;
       throttles = 0;
+      lastWokenAt = -Infinity;
       cancelTimer?.();
       cancelTimer = null;
+      // The page was opened again: nothing waits out an old delay.
+      for (const item of await refresh()) {
+        if (gaveUpEarlier(item)) {
+          await deps.storage.updateItem(item.id, {
+            status: 'queued',
+            attempts: 0,
+            nextAttemptAt: 0,
+            errorCode: undefined,
+            errorMessage: undefined,
+          });
+        } else if (item.status === 'queued' && item.nextAttemptAt > 0) {
+          await deps.storage.updateItem(item.id, { nextAttemptAt: 0 });
+        }
+      }
       await refresh();
     },
 
@@ -473,12 +498,20 @@ export function createUploadQueue(deps: QueueDeps) {
       void drain();
     },
 
-    // The network is back or the page is visible again: stop waiting out the backoff.
+    // The network is back or the page is visible again: stop waiting out the backoff. Events
+    // that come in quick succession are served once per MIN_WAKE_SPACING_MS.
     async wake(): Promise<void> {
-      holdUntil = 0;
+      const now = deps.now();
+      const at = Math.max(now, lastWokenAt + MIN_WAKE_SPACING_MS);
+      let moved = holdUntil > at;
+      if (moved) holdUntil = at;
       for (const item of await refresh()) {
-        if (item.status === 'queued' && item.nextAttemptAt > 0) await deps.storage.updateItem(item.id, { nextAttemptAt: 0 });
+        if (item.status === 'queued' && item.nextAttemptAt > at) {
+          await deps.storage.updateItem(item.id, { nextAttemptAt: at });
+          moved = true;
+        }
       }
+      if (moved) lastWokenAt = at;
       await refresh();
       await drain();
     },
@@ -491,6 +524,7 @@ export function createUploadQueue(deps: QueueDeps) {
             status: 'queued',
             attempts: 0,
             restarts: 0,
+            decodeFailures: 0,
             nextAttemptAt: 0,
             errorCode: undefined,
             errorMessage: undefined,

@@ -11,6 +11,10 @@ export function koreanDay(at: string | number = Date.now()): string {
   return inKorea(at).toISOString().slice(0, 10);
 }
 
+// The furthest event date the server accepts.
+export const EVENT_DATE_MAX_DAYS = 365;
+export const lastEventDay = (now: number = Date.now()) => koreanDay(now + EVENT_DATE_MAX_DAYS * DAY_MS);
+
 // "12월 27일 (일)" for an instant.
 export const dayOf = (at: string, now?: number) => gatheringDate(at, now);
 

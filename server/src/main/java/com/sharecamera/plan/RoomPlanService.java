@@ -35,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class RoomPlanService {
 
     private static final String EVENT_GATHERING_NAME = "행사";
-    private static final int LAST_YEAR = 9999;
 
     /** A subscription the caller pays for. */
     public record PaidSubscription(
@@ -46,6 +45,8 @@ public class RoomPlanService {
     private final RoomPlans plans;
     private final AppProperties.Subscription config;
     private final Duration linkExpiry;
+    private final Duration refundGrace;
+    private final int maxEventDaysAhead;
 
     public RoomPlanService(JdbcClient jdbc, RoomService roomService, RoomPlans plans, AppProperties properties) {
         this.jdbc = jdbc;
@@ -53,6 +54,8 @@ public class RoomPlanService {
         this.plans = plans;
         this.config = properties.subscription();
         this.linkExpiry = properties.invite().expiry();
+        this.refundGrace = properties.refund().grace();
+        this.maxEventDaysAhead = properties.prepaid().maxEventDaysAhead();
     }
 
     /**
@@ -142,7 +145,7 @@ public class RoomPlanService {
     public void moveEventDateForPreview(UUID userId, UUID roomId, LocalDate eventDate, Instant now) {
         lockAsCreator(userId, roomId);
         requirePrepaid(roomId);
-        requireSaneDate(eventDate);
+        requireSaneDate(eventDate, now);
         reopenEvent(roomId, applyEventDate(roomId, eventDate, now), now);
     }
 
@@ -272,7 +275,7 @@ public class RoomPlanService {
         for (UUID roomId : roomIds) {
             roomService.lockRoom(roomId);
             // Checked again under the lock: a renewal may just have arrived.
-            if (expire(roomId, cutoff, now)) {
+            if (expire(roomId, cutoff, now, true)) {
                 expired++;
             }
         }
@@ -283,13 +286,16 @@ public class RoomPlanService {
     @Transactional
     public void expireNowForPreview(UUID userId, UUID roomId, Instant now) {
         lockAsCreator(userId, roomId);
-        if (!expire(roomId, null, now)) {
+        if (!expire(roomId, null, now, true)) {
             throw new ApiException(ErrorCode.NOT_FOUND, "구독 중인 방이 아니에요.");
         }
     }
 
-    /** @param cutoff only a period that ended by then; null for any */
-    private boolean expire(UUID roomId, Instant cutoff, Instant now) {
+    /**
+     * @param cutoff only a period that ended by then; null for any
+     * @param startGrace whether the room's coverage ends now, which starts the grace
+     */
+    private boolean expire(UUID roomId, Instant cutoff, Instant now, boolean startGrace) {
         int changed = jdbc.sql("""
                         UPDATE subscriptions SET status = 'expired', updated_at = :now
                          WHERE room_id = :roomId AND status = 'active'
@@ -302,7 +308,13 @@ public class RoomPlanService {
         if (changed == 0) {
             return false;
         }
-        jdbc.sql("UPDATE rooms SET plan = 'free', coverage_ended_at = :now WHERE id = :id")
+        jdbc.sql("""
+                        UPDATE rooms
+                           SET plan = 'free',
+                               coverage_ended_at = CASE WHEN :startGrace THEN :now ELSE coverage_ended_at END
+                         WHERE id = :id
+                        """)
+                .param("startGrace", startGrace)
                 .param("now", Db.ts(now))
                 .param("id", roomId)
                 .update();
@@ -312,8 +324,8 @@ public class RoomPlanService {
     /**
      * The prepaid payment was refunded, unused: the event gathering is closed and becomes an
      * ordinary one (a later purchase opens its own), the room is free with its usual link
-     * expiry. No photo is changed: the free limit applies to new uploads only. The caller
-     * holds the room and gathering locks.
+     * expiry. No photo is changed: the free limit applies to new uploads only. The room's
+     * first refund starts a short grace. The caller holds the room and gathering locks.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void endPrepaidByRefund(UUID roomId, Instant now) {
@@ -326,15 +338,13 @@ public class RoomPlanService {
                 .param("now", Db.ts(now))
                 .param("roomId", roomId)
                 .update();
-        // The coverage end starts the same grace as after a subscription: the free retention
-        // must not delete, the night after a refund, what the plan was keeping.
+        // No coverage end: a refunded plan was not used, so no subscription grace starts.
         jdbc.sql("""
                         UPDATE rooms
                            SET plan = 'free', prepaid_tier = NULL, event_date = NULL, upload_from = NULL,
-                               upload_until = NULL, keep_until = NULL, coverage_ended_at = :now
+                               upload_until = NULL, keep_until = NULL
                          WHERE id = :id AND plan = 'prepaid'
                         """)
-                .param("now", Db.ts(now))
                 .param("id", roomId)
                 .update();
         // A free room's link lasts from when it was made. Dead links stay dead.
@@ -346,15 +356,39 @@ public class RoomPlanService {
                 .param("roomId", roomId)
                 .param("now", Db.ts(now))
                 .update();
+        startRefundGrace(roomId, now);
     }
 
     /**
      * A subscription payment was refunded: the subscription ends at once, not at its period
-     * end. No photo is changed. The caller holds the room and gathering locks.
+     * end. The subscription grace starts only when an earlier period of this subscription stays
+     * paid for (a renewal is taken back); refunding its first payment does not start it. The
+     * room's first refund of any kind starts the short refund grace. No photo is changed.
+     * The caller has marked the payment refunded and holds the room and gathering locks.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void endSubscriptionByRefund(UUID roomId, Instant now) {
-        expire(roomId, null, now);
+        boolean paidBefore = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM payments p
+                                         JOIN subscriptions s ON s.id = p.subscription_id
+                                        WHERE s.room_id = :roomId AND s.status = 'active' AND p.status = 'paid')
+                        """)
+                .param("roomId", roomId)
+                .query(Boolean.class)
+                .single();
+        expire(roomId, null, now, paidBefore);
+        startRefundGrace(roomId, now);
+    }
+
+    /**
+     * Once per room: a value already there, long past or not, stays, so that paying and
+     * refunding again cannot put off the deletion of a free room's photos.
+     */
+    private void startRefundGrace(UUID roomId, Instant now) {
+        jdbc.sql("UPDATE rooms SET refund_grace_until = :until WHERE id = :id AND refund_grace_until IS NULL")
+                .param("until", Db.ts(now.plus(refundGrace)))
+                .param("id", roomId)
+                .update();
     }
 
     /** Locks the payer and the room; refuses anyone but the room's creator. */
@@ -383,16 +417,23 @@ public class RoomPlanService {
         return terms;
     }
 
-    private static void requireNotPast(LocalDate eventDate, Instant now) {
-        requireSaneDate(eventDate);
+    private void requireNotPast(LocalDate eventDate, Instant now) {
+        requireSaneDate(eventDate, now);
         if (eventDate.isBefore(RoomPlans.today(now))) {
             throw new ApiException(ErrorCode.VALIDATION, "행사 날짜는 오늘이나 그 뒤로 정해 주세요.");
         }
     }
 
-    private static void requireSaneDate(LocalDate eventDate) {
-        if (eventDate == null || eventDate.getYear() < 1 || eventDate.getYear() > LAST_YEAR) {
+    /** A date that is there and not too far ahead; past ones are the caller's business. */
+    private void requireSaneDate(LocalDate eventDate, Instant now) {
+        if (eventDate == null || eventDate.getYear() < 1) {
             throw new ApiException(ErrorCode.VALIDATION, "행사 날짜를 정해 주세요.");
+        }
+        if (eventDate.isAfter(RoomPlans.today(now).plusDays(maxEventDaysAhead))) {
+            String span = maxEventDaysAhead % 365 == 0
+                    ? maxEventDaysAhead / 365 + "년"
+                    : maxEventDaysAhead + "일";
+            throw new ApiException(ErrorCode.VALIDATION, "행사 날짜는 " + span + " 안으로 정해 주세요.");
         }
     }
 

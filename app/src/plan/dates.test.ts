@@ -7,6 +7,7 @@ import {
   stillKept,
   windowState,
   eventDateControl,
+  lastEventDay,
 } from './dates';
 
 const at = (iso: string) => Date.parse(iso);
@@ -67,4 +68,9 @@ it('offers to move the event only while it can, and tells its creator why it can
   expect(eventDateControl(true, true)).toBe('change');
   expect(eventDateControl(true, false)).toBe('fixed');
   expect(eventDateControl(false, false)).toBe('none');
+});
+
+it('takes event dates up to 365 Korean days ahead', () => {
+  // 2026-12-27 in Korea.
+  expect(lastEventDay(Date.parse('2026-12-26T16:00:00Z'))).toBe('2027-12-27');
 });

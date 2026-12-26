@@ -1,4 +1,4 @@
-import { encodeWithin, fitWithin } from './thumbnails';
+import { encodeWithin, fitWithin, makeTile, TILE_TIMEOUT_MS } from './thumbnails';
 
 describe('fitWithin', () => {
   it('limits the longest edge and keeps the shape', () => {
@@ -34,5 +34,21 @@ describe('encodeWithin', () => {
 
   it('gives up rather than declaring something over the maximum', async () => {
     await expect(encodeWithin(encode, 0.7, 0)).rejects.toMatchObject({ code: 'DECODE' });
+  });
+});
+
+describe('makeTile', () => {
+  const original = globalThis.createImageBitmap;
+  afterEach(() => {
+    globalThis.createImageBitmap = original;
+    jest.useRealTimers();
+  });
+
+  it('gives up on a decode that never answers', async () => {
+    jest.useFakeTimers();
+    globalThis.createImageBitmap = () => new Promise<ImageBitmap>(() => {});
+    const tile = makeTile(new Blob(['x']));
+    await jest.advanceTimersByTimeAsync(TILE_TIMEOUT_MS);
+    await expect(tile).resolves.toBeNull();
   });
 });

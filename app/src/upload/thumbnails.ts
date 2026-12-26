@@ -115,8 +115,11 @@ export async function makeCopies(blob: Blob) {
   }
 }
 
-// A small picture of a chosen file for the confirm screen; null when it cannot be opened.
-export async function makeTile(blob: Blob, edge = 240): Promise<string | null> {
+// Some browsers can leave a decode unanswered: after this long the photo counts as one
+// that cannot be opened.
+export const TILE_TIMEOUT_MS = 30_000;
+
+async function drawTile(blob: Blob, edge: number): Promise<string | null> {
   try {
     const source = await decode(blob);
     const canvas = draw(source.image, fitWithin(source.width, source.height, edge));
@@ -127,4 +130,21 @@ export async function makeTile(blob: Blob, edge = 240): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// A small picture of a chosen file for the confirm screen; null when it cannot be opened.
+// Always settles.
+export function makeTile(blob: Blob, edge = 240): Promise<string | null> {
+  return new Promise((resolve) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      resolve(null);
+    }, TILE_TIMEOUT_MS);
+    void drawTile(blob, edge).then((tile) => {
+      clearTimeout(timer);
+      if (!late) resolve(tile);
+      else if (tile) URL.revokeObjectURL(tile);
+    });
+  });
 }

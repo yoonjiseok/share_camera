@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * New access token from the refresh cookie; the cookie is replaced and its lifetime starts again
-         * @description No body. A failure does not clear the cookie. When two tabs refresh at the same moment one of them gets 401; it can retry once, with the cookie the other one received. A token that was already exchanged and is presented again more than 10 seconds later ends its whole session (401 for the newer token too).
+         * @description No body. A failure does not clear the cookie. When two tabs refresh at the same moment one of them gets 401; it can retry once, with the cookie the other one received. A token that was already exchanged and is presented again more than 10 seconds later is exchanged again, as long as the token issued in its place was never used (the answer had been lost), however long ago that was; the unused one is superseded. If the newer token was used, or a superseded one is presented (again after 10 seconds), the whole session ends.
          */
         post: operations["refreshSession"];
         delete?: never;
@@ -71,7 +71,7 @@ export interface paths {
         get?: never;
         /**
          * Set or change the caller's 6-digit password
-         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers (their refresh tokens are revoked; an access token they already hold works until it expires, at most 30 minutes). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
+         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers at once (their refresh and access tokens stop working). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
          */
         put: operations["setPin"];
         post?: never;
@@ -140,7 +140,7 @@ export interface paths {
         put?: never;
         /**
          * Link a Kakao account to the caller
-         * @description When the Kakao account already belongs to another participant, the caller is merged into that one (memberships, photos, hearts, blocks, reports) and the answer is a session for it (`merged: true`); the caller's old access token stops working. Use the returned `accessToken` and `user` in every case. A new link or a merge signs out every other browser of the participants involved (their refresh tokens are revoked; an access token already held by a browser of the surviving account works until it expires, at most 30 minutes). 400 `VALIDATION` also when the account to merge into was withdrawn meanwhile.
+         * @description When the Kakao account already belongs to another participant, the caller is merged into that one (memberships, photos, hearts, blocks, reports) and the answer is a session for it (`merged: true`). Use the returned `accessToken` and `user` in every case. A new link or a merge signs out every browser of the participants involved at once, the caller's old access token included. 400 `VALIDATION` also when the account to merge into was withdrawn meanwhile.
          */
         post: operations["linkKakao"];
         delete?: never;
@@ -408,7 +408,7 @@ export interface paths {
         get?: never;
         /**
          * Move a prepaid room's event. Only the creator, while no photo of the event was uploaded.
-         * @description The upload period, the keep-until date and the expiry of the room's invite link move with it. Allowed until the first upload into the event gathering is completed (a photo taken out since counts, an upload never completed does not). An event that had closed without a photo opens again. The new date is today (Korea time) or later.
+         * @description The upload period, the keep-until date and the expiry of the room's invite link move with it. Allowed until the first upload into the event gathering is completed (a photo taken out since counts, an upload never completed does not). An event that had closed without a photo opens again. The new date is today (Korea time) or later, and at most 365 days ahead (a server setting).
          */
         put: operations["changeEventDate"];
         post?: never;
@@ -879,7 +879,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -928,7 +928,7 @@ export interface components {
         PinMemberList: {
             members: components["schemas"]["PinMember"][];
         };
-        /** @description Stored trimmed, with each run of spaces (Unicode ones included) as one space; the length is counted after that. No control characters. Two current members of one room may not have equal nicknames: compared in Unicode NFC, trimmed, spaces collapsed, ignoring case. Duplicates from before this rule, or made by a Kakao merge, stay. */
+        /** @description Stored trimmed, with each run of spaces (Unicode ones included) as one space; the length is counted after that. No control characters, no invisible format characters (Unicode Cf, the zero-width joiner of emoji sequences included) and no Hangul fillers; room and gathering names alike. Two current members of one room may not have equal nicknames: compared in Unicode NFC, trimmed, spaces collapsed, ignoring case. Duplicates from before this rule, or made by a Kakao merge, stay. */
         Nickname: string;
         JoinRequest: {
             nickname: components["schemas"]["Nickname"];
@@ -1051,7 +1051,7 @@ export interface components {
             subscription: components["schemas"]["SubscriptionState"] | null;
             /**
              * Format: date-time
-             * @description When the room's subscription ended. Null for a room that never had one and while it is subscribed or prepaid.
+             * @description When the room's subscription ended. Null for a room that never had one and while it is subscribed or prepaid. A refund of a subscription's first payment, or of a prepaid room, sets none; a refunded renewal does.
              */
             coverageEndedAt: string | null;
             /**
@@ -1096,10 +1096,10 @@ export interface components {
             refundedAt: string | null;
             refundable: boolean;
             /**
-             * @description Why it cannot be refunded; null when it can. `PHOTOS_UNLOCKED`: the payment opened at least one locked photo.
+             * @description Why it cannot be refunded; null when it can. `PHOTOS_UNLOCKED`: the payment opened at least one locked photo. `GATHERING_STARTED` (subscription only): a gathering was started since the payment. `MEMBER_JOINED`: someone other than the payer came into the room since the payment, for the first time or again, even if they left.
              * @enum {string|null}
              */
-            refundReason: "ALREADY_REFUNDED" | "NOT_IN_FORCE" | "PHOTOS_UNLOCKED" | "PHOTO_UPLOADED" | "PERIOD_OVER" | null;
+            refundReason: "ALREADY_REFUNDED" | "NOT_IN_FORCE" | "PHOTOS_UNLOCKED" | "PHOTO_UPLOADED" | "GATHERING_STARTED" | "MEMBER_JOINED" | "PERIOD_OVER" | null;
             /**
              * Format: date-time
              * @description A subscription payment's last moment for a refund; null for prepaid.
@@ -1209,7 +1209,7 @@ export interface components {
         EventDateRequest: {
             /**
              * Format: date
-             * @description Today (Korea time) or later, except on the dev endpoint.
+             * @description Today (Korea time) or later, except on the dev endpoint, and at most 365 days after today.
              */
             eventDate: string;
         };
@@ -1565,7 +1565,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionResponse"];
                 };
             };
-            /** @description No cookie, or its token is unknown, already used, revoked or expired (`UNAUTHORIZED`). */
+            /** @description No cookie, or its token is unknown, revoked or expired (`UNAUTHORIZED`). `REFRESH_RETRY`: the token was exchanged within the last few seconds (another tab, or an answer that never arrived); the session is not over, ask again every second or two. */
             401: {
                 headers: {
                     [name: string]: unknown;

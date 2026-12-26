@@ -42,11 +42,29 @@ public class DailyPhotoJobs {
         step("history purge", () -> purgeHistory(now));
     }
 
-    /** Deletes refresh tokens long dead and file deletions long done; no files are touched. */
+    /**
+     * Deletes refresh tokens long dead and file deletions long done; no files are touched.
+     * A dead refresh token stays while the session still needs it: the exchanged one whose
+     * successor was never used (a lost answer can come back any time), and a superseded one
+     * of a session still going on (presenting it must end that session).
+     */
     public int purgeHistory(Instant now) {
         Instant cutoff = now.minus(historyRetention);
-        return jdbc.sql("DELETE FROM refresh_tokens WHERE expires_at <= :cutoff OR revoked_at <= :cutoff")
+        return jdbc.sql("""
+                                DELETE FROM refresh_tokens t
+                                 WHERE t.expires_at <= :cutoff
+                                    OR (t.revoked_at <= :cutoff
+                                        AND NOT EXISTS (
+                                            SELECT 1 FROM refresh_tokens s
+                                             WHERE s.id = t.replaced_by
+                                               AND s.revoked_at IS NULL AND s.expires_at > :now)
+                                        AND NOT (t.superseded AND EXISTS (
+                                            SELECT 1 FROM refresh_tokens live
+                                             WHERE live.session_id = t.session_id
+                                               AND live.revoked_at IS NULL AND live.expires_at > :now)))
+                                """)
                         .param("cutoff", Db.ts(cutoff))
+                        .param("now", Db.ts(now))
                         .update()
                 + jdbc.sql("DELETE FROM storage_deletions WHERE done_at <= :cutoff")
                         .param("cutoff", Db.ts(cutoff))

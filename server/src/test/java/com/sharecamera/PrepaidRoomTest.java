@@ -561,6 +561,26 @@ class PrepaidRoomTest extends HardeningSupport {
         assertThat(photoStatus(photoId)).isEqualTo("removed");
     }
 
+    @Test
+    void theEventMayBeAtMostAYearAhead() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+
+        assertRefused(() -> prepay(roomId, "small", seoulDay(366)), ErrorCode.VALIDATION);
+        assertRefused(() -> prepay(roomId, "small", LocalDate.of(9999, 1, 1)), ErrorCode.VALIDATION);
+        assertThat(roomPlan(roomId)).isEqualTo("free");
+        prepay(roomId, "small", seoulDay(365));
+
+        String path = "/v1/rooms/" + roomId + "/event-date";
+        Response refused = put(path, owner.accessToken(), Map.of("eventDate", seoulDay(366).toString()));
+        assertError(refused, 400, "VALIDATION");
+        assertThat(refused.body().get("message").asText()).isEqualTo("행사 날짜는 1년 안으로 정해 주세요.");
+        assertThat(put(path, owner.accessToken(), Map.of("eventDate", seoulDay(1).toString())).status())
+                .isEqualTo(200);
+        assertThat(put(path, owner.accessToken(), Map.of("eventDate", seoulDay(365).toString())).status())
+                .isEqualTo(200);
+    }
+
     private void assertDates(JsonNode prepaid, LocalDate eventDate) {
         Instant from = eventDate.minusDays(1).atStartOfDay(TestClock.SEOUL).toInstant();
         Instant until = eventDate.plusDays(16).atStartOfDay(TestClock.SEOUL).toInstant();

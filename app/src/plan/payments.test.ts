@@ -14,6 +14,7 @@ describe('payment wording', () => {
     expect(refundSummary(plans)).toContain('5일 안에');
     expect(refundSummary(plans).split('. ')).toHaveLength(2);
     expect(refundSummary(plans)).toContain('잠긴 사진이 풀렸거나');
+    expect(refundSummary(plans)).toContain('새로 들어온 사람이 있거나');
     expect(refundWarning(plans)).toContain('사진은 잠기지 않고, 새로 올리는 사진부터 모임당 40장');
   });
 
@@ -33,8 +34,13 @@ describe('payment wording', () => {
     expect(refundNote({ ...paid, refundReason: 'PHOTOS_UNLOCKED' })).toBe('잠긴 사진이 풀려서 환불할 수 없어요');
     expect(refundNote({ ...paid, refundReason: 'PHOTO_UPLOADED' })).toContain('사진이 올라와서');
     expect(refundNote({ ...paid, refundReason: 'PERIOD_OVER' })).toContain('기간이 지났어요');
+    expect(refundNote({ ...paid, refundReason: 'GATHERING_STARTED' })).toBe('결제한 뒤 모임을 시작해서 환불할 수 없어요');
+    expect(refundNote({ ...paid, refundReason: 'MEMBER_JOINED' })).toBe(
+      '결제한 뒤 새로 들어온 사람이 있어서 환불할 수 없어요',
+    );
+    expect(refundNote({ ...paid, refundReason: 'SOMETHING_NEW' })).toBe('환불할 수 없는 결제예요');
     expect(refundNote({ ...paid, refundReason: 'NOT_IN_FORCE' })).toContain('지난 결제');
-    expect(refundNote({ ...paid, refundable: true, refundReason: null })).toBe('사진이 올라오기 전에 환불할 수 있어요');
+    expect(refundNote({ ...paid, refundable: true, refundReason: null })).toBe('방을 쓰기 전에 환불할 수 있어요');
     expect(
       refundNote({ ...paid, refundable: true, refundReason: null, refundDeadline: '2027-01-02T00:00:00Z' }, at),
     ).toContain('2027년 1월 2일');

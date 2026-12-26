@@ -143,6 +143,7 @@ public class AccountMerger {
         update("""
                 UPDATE room_members a
                    SET joined_at = LEAST(a.joined_at, b.joined_at),
+                       rejoined_at = GREATEST(a.rejoined_at, b.rejoined_at),
                        kicked_at = GREATEST(a.kicked_at, b.kicked_at),
                        left_at = CASE
                            WHEN a.kicked_at IS NULL AND b.kicked_at IS NULL

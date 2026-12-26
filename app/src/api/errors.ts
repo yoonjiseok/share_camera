@@ -41,6 +41,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   EVENT_DATE_LOCKED: '사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요.',
   SUBSCRIPTION_ACTIVE: '결제 중인 방이 있어요. 구독을 먼저 해지해 주세요.',
   RECOVERY_BLOCKED: '비밀번호를 너무 많이 틀렸어요. 내일 다시 시도해 주세요.',
+  REFRESH_RETRY: '연결이 잠시 불안정해요. 조금 뒤에 다시 시도해 주세요.',
   FREE_ROOM_DAILY_LIMIT: '무료 방은 하루에 모임을 한 번만 시작할 수 있어요.',
   RATE_LIMITED: '요청이 잠시 몰렸어요. 조금 뒤에 다시 시도해 주세요.',
   INTERNAL: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',

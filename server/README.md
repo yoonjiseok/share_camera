@@ -108,13 +108,17 @@ Table `payments` (`V12`, `V13`): one row per prepaid purchase or subscription pe
   this and the provider's cancellation stay together (cancel first, and a photo may arrive in between).
 
 A full refund only, and only before use: prepaid while no photo was ever completed in the event gathering
-(taken out ones count); a subscription period within 7 days of paying and with no photo completed in the room
-since. A payment that opened at least one locked photo counts as used and is never refunded
+(taken out ones count); a subscription period within 7 days of paying, with no photo completed and no
+gathering started in the room since. In both, nobody but the payer may have come into the room since paying
+(joined or rejoined, `room_members.joined_at` / `rejoined_at`, even if they left again). A payment that opened at least one locked photo counts as used and is never refunded
 (`PHOTOS_UNLOCKED`); the number is what the unlocking changed, in the payment's own transaction.
 Only the latest period of the subscription in force. A refund makes the room free at once (event
-gathering closed and made an ordinary one, so a later purchase opens its own; subscription expired), sets
-`coverage_ended_at` so the free retention waits the 30-day grace and gives invite links their free expiry
-again. It deletes and locks nothing; the free limit applies to new uploads.
+gathering closed and made an ordinary one, so a later purchase opens its own; subscription expired) and gives
+invite links their free expiry again. It sets `coverage_ended_at`, so that the free retention waits the 30-day
+grace, only when a renewal is refunded and an earlier period of that subscription stays paid. The first refund
+a room ever has also sets `rooms.refund_grace_until` (7 days), during which the free retention leaves its
+photos; later refunds give none, so without the 30-day grace the next daily job removes what is already past
+the free retention. A refund deletes and locks nothing; the free limit applies to new uploads.
 
 The payer sees `payment` on `GET /v1/rooms/{roomId}` and `GET /v1/me/payments`; nobody else does. Rows of a
 withdrawn participant keep amounts and the provider's payment id; nothing else in them points to the person
@@ -176,8 +180,10 @@ The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; cod
   Another site cannot send it without a CORS preflight, which only `CORS_ALLOWED_ORIGINS` pass.
 - Joining, recovering with the password and Kakao login start a new session (one per browser); only
   hashes of refresh tokens and passwords are stored.
-- Logout ends the whole session. An exchanged refresh token presented again after the reuse grace
-  ends its session. A new Kakao link or a merge revokes every refresh token of the participants
+- An access token is honoured only while its session holds a live refresh token.
+- Logout ends the whole session. An exchanged refresh token presented again after the reuse grace is
+  exchanged again while its successor is unused (a lost answer); the successor is then superseded. If the
+  successor was used, or a superseded token is presented, the session ends. A new Kakao link or a merge revokes every refresh token of the participants
   involved.
 
 ## Password recovery
@@ -199,8 +205,7 @@ count can be raised for new passwords without breaking stored ones.
   room is only slowed by the per-address rate limit.
 - Six digits are a million values. Someone with a copy of the database can try them all; the slow hash
   only makes that cost more per participant. The database and its exports must stay private.
-- Changing or removing the password disconnects the other browsers when their access token expires (30
-  minutes at most).
+- Changing or removing the password disconnects the other browsers at once.
 
 ## Rate limits
 
@@ -242,6 +247,7 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.moderation.max-photos-per-request` / `removal-batch-size` (not in `CLAUDE.md`) | `200` / `100` | `APP_MODERATION_MAXPHOTOSPERREQUEST` / `APP_MODERATION_REMOVALBATCHSIZE` |
 | `app.price.prepaid-small` / `prepaid-medium` / `prepaid-large` / `subscription-monthly` (KRW, VAT included) | `4900` / `9900` / `19900` / `2900` | `APP_PRICE_PREPAIDSMALL` / `APP_PRICE_PREPAIDMEDIUM` / `APP_PRICE_PREPAIDLARGE` / `APP_PRICE_SUBSCRIPTIONMONTHLY` |
 | `app.refund.subscription-window` | `7d` | `APP_REFUND_SUBSCRIPTIONWINDOW` |
+| `app.refund.grace` (after a room's first refund) | `7d` | `APP_REFUND_GRACE` |
 | `app.invite.expiry` | `7d` | `APP_INVITE_EXPIRY` |
 | `app.gathering.auto-close-after` | `3h` | `APP_GATHERING_AUTOCLOSEAFTER` |
 | `app.gathering.auto-close-check-interval` | `PT5M` | `APP_GATHERING_AUTOCLOSECHECKINTERVAL` |

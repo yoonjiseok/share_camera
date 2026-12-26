@@ -4,8 +4,8 @@ import {
   createUploadQueue,
   DECODE_ATTEMPTS,
   isPermanentFailure,
-  MAX_ATTEMPTS,
   MAX_RESTARTS,
+  MIN_WAKE_SPACING_MS,
   retryDelay,
   throttleDelay,
   type DroppedPhoto,
@@ -566,21 +566,153 @@ describe('camera photos are never deleted by the queue', () => {
 });
 
 describe('uploads that keep failing', () => {
-  it('end as failed with a plain reason, and can be tried again', async () => {
+  const MAX_WAIT = 5 * 60_000;
+
+  it('never become failed: they wait, at most a few minutes apart, until they get through', async () => {
     const { queue, state, calls, input, items, advance } = await ready();
-    state.putFailures = MAX_ATTEMPTS;
+    state.putFailures = 30;
     await queue.enqueue(input('a'));
     await queue.drain();
+    for (let i = 0; i < 29; i += 1) await advance(MAX_WAIT);
+
+    expect(calls.start).toHaveLength(30);
+    expect(items()).toMatchObject([{ status: 'queued', attempts: 30 }]);
     expect(uploadStatus(queue.getSnapshot())).toEqual({ kind: 'retrying', count: 1 });
-    for (let i = 0; i < MAX_ATTEMPTS + 3; i += 1) await advance(5 * 60_000);
 
-    expect(calls.start).toHaveLength(MAX_ATTEMPTS);
-    expect(items()).toMatchObject([{ status: 'failed' }]);
-    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ kind: 'failed', message: expect.stringContaining('여러 번') });
-
-    await queue.retry();
-    await queue.drain();
+    await advance(MAX_WAIT);
     expect(items()).toEqual([]);
+  });
+
+  it.each([
+    [0, 'NETWORK'],
+    [503, 'INTERNAL'],
+  ])('keep waiting after a %s %s answer', async (status, code) => {
+    const { queue, state, input, items, advance } = await ready();
+    state.startError = fail(status, code);
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    for (let i = 0; i < 20; i += 1) await advance(MAX_WAIT);
+
+    expect(items()).toMatchObject([{ status: 'queued' }]);
+  });
+
+  it('are brought forward by waking, but not more often than the minimum spacing', async () => {
+    const { queue, state, calls, input, advance } = await ready();
+    state.putFailures = 100;
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    // Several failures in, the next try is well over the spacing away.
+    for (let i = 0; i < 6; i += 1) await advance(MAX_WAIT);
+    const before = calls.start.length;
+
+    for (let i = 0; i < 20; i += 1) await queue.wake();
+    expect(calls.start).toHaveLength(before + 1);
+
+    await advance(MIN_WAKE_SPACING_MS - 1);
+    expect(calls.start).toHaveLength(before + 1);
+    // The wakes that came too soon are served once, when the spacing has passed.
+    await advance(1);
+    expect(calls.start).toHaveLength(before + 2);
+  });
+
+  it('are tried at once when the page is opened again', async () => {
+    const store = memoryStore();
+    const first = await ready(store);
+    first.state.putFailures = 1;
+    await first.queue.enqueue(first.input('a'));
+    await first.queue.drain();
+    const [stored] = [...store.items.values()];
+    store.items.set(stored.id, { ...stored, nextAttemptAt: 1_000_000 });
+
+    const reopened = setup(store);
+    await reopened.signIn();
+    await reopened.queue.drain();
+
+    expect(reopened.items()).toEqual([]);
+  });
+
+  const stoppedEarlier = (errorCode: string, attempts = 8): UploadItem => ({
+    id: 'old',
+    userId: 'u1',
+    gatheringId: 'g1',
+    source: 'camera',
+    name: 'a.heic',
+    mimeType: 'image/heic',
+    takenAt: '2026-12-25T10:00:00Z',
+    createdAt: 1,
+    originalKey: 'o',
+    status: 'failed',
+    attempts,
+    nextAttemptAt: 0,
+    errorCode,
+  });
+
+  it.each(['NETWORK', 'UPLOAD_PUT', 'UPLOAD_INCOMPLETE', 'INTERNAL', 'UNKNOWN', '502', 'undefined'])(
+    'are put back in line when an earlier version had given up on them (%s)',
+    async (errorCode) => {
+      const store = memoryStore();
+      store.items.set('old', stoppedEarlier(errorCode));
+      store.files.set('o', 'a');
+      const { queue, calls, signIn, items } = setup(store);
+      await signIn();
+      expect(items()).toMatchObject([{ status: 'queued', attempts: 0 }]);
+      await queue.drain();
+
+      expect(calls.complete).toEqual(['p-a']);
+      expect(items()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['FORBIDDEN', 0],
+    ['GATHERING_CLOSED', 0],
+    ['LOCATION', 0],
+    ['REJECTED_FILE', 0],
+    ['DECODE', 3],
+    ['UNKNOWN', 0],
+  ])('leave a refusal (%s) failed when the page is opened again', async (errorCode, attempts) => {
+    const store = memoryStore();
+    store.items.set('old', stoppedEarlier(errorCode, attempts));
+    store.files.set('o', 'a');
+    const { queue, calls, signIn, items } = setup(store);
+    await signIn();
+    await queue.drain();
+
+    expect(calls.start).toEqual([]);
+    expect(items()).toMatchObject([{ status: 'failed', errorCode }]);
+  });
+
+  it('do not use up the tries of a later decode failure', async () => {
+    const { queue, state, input, items, advance, store } = await ready();
+    state.startError = fail(503, 'INTERNAL');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    for (let i = 0; i < 5; i += 1) await advance(MAX_WAIT);
+    // The copies are lost and making them again fails once.
+    [...store.files.keys()].filter((key) => key.includes('.')).forEach((key) => store.files.delete(key));
+    const [stored] = [...store.items.values()];
+    store.items.set(stored.id, { ...stored, prepared: undefined });
+    state.startError = null;
+    state.undecodable.add('a');
+    await advance(MAX_WAIT);
+    expect(items()).toMatchObject([{ status: 'queued' }]);
+
+    state.undecodable.clear();
+    await advance(MAX_WAIT);
+    expect(items()).toEqual([]);
+  });
+
+  it('do not hide a photo that was refused', async () => {
+    const { queue, state, input, advance } = await ready();
+    state.startError = fail(403, 'FORBIDDEN');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    state.startError = fail(503, 'INTERNAL');
+    await queue.enqueue(input('b'));
+    await queue.drain();
+    await advance(MAX_WAIT);
+
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ kind: 'failed', count: 1 });
   });
 
   it('do not count attempts lost because the connection went away', async () => {
@@ -591,7 +723,7 @@ describe('uploads that keep failing', () => {
     const before = items()[0].attempts;
     // Every further try happens while the browser reports no connection.
     state.online = false;
-    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await advance(5 * 60_000);
+    for (let i = 0; i < 8; i += 1) await advance(MAX_WAIT);
     expect(items()[0]).toMatchObject({ status: 'queued', attempts: before });
   });
 });
@@ -765,7 +897,7 @@ describe('too many unfinished uploads (429)', () => {
 
     await advance(throttleDelay(1) - 1);
     expect(calls.start).toHaveLength(1);
-    for (let i = 0; i < MAX_ATTEMPTS * 2; i += 1) await advance(throttleDelay(100));
+    for (let i = 0; i < 16; i += 1) await advance(throttleDelay(100));
     expect(items().map((item) => [item.status, item.attempts])).toEqual([
       ['queued', 0],
       ['queued', 0],

@@ -67,6 +67,37 @@ class NicknameTest extends HardeningSupport {
     }
 
     @Test
+    void invisibleCharactersAreRefused() throws Exception {
+        Room room = room();
+        int users = count("users");
+
+        for (String hidden : new String[] {
+            "방\u200B장", // zero-width space
+            "방\u200C장",
+            "방\u200D장", // zero-width joiner
+            "방장\u2060",
+            "\uFEFF방장",
+            "\u202E방장",
+            "방장\u00AD",
+            "방장\u3164", // Hangul filler
+            "\u115F방장",
+            "방\u1160장",
+            "방장\uFFA0",
+            "방장\uDB40\uDC41", // a tag character
+            "\u3164",
+            "\u200B",
+            "\u3164 \u3164"
+        }) {
+            assertError(asResponse(joinRequest(room.code(), hidden)), 400, "VALIDATION");
+            assertError(patch("/v1/me", room.owner().accessToken(), Map.of("nickname", hidden)), 400, "VALIDATION");
+            assertError(post("/v1/rooms", room.owner().accessToken(), Map.of("name", hidden)), 400, "VALIDATION");
+        }
+        assertThat(count("users")).isEqualTo(users);
+        // Ordinary emoji and Hangul letters on their own are fine.
+        assertThat(joinRequest(room.code(), "\u3131\uD83D\uDE00").getStatus()).isEqualTo(200);
+    }
+
+    @Test
     void theNameIsStoredTrimmedWithSingleSpaces() throws Exception {
         Room room = room();
 

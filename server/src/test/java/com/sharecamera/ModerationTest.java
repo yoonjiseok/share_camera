@@ -471,10 +471,11 @@ class ModerationTest extends HardeningSupport {
         Session account = kakaoMember(kakaoId);
         kick(room.creator(), room.id(), room.guest().userId(), false);
 
-        session(link(room.guest(), kakaoId));
+        Session merged = session(link(room.guest(), kakaoId));
 
+        assertThat(merged.userId()).isEqualTo(account.userId());
         String code = createInvite(room.creator(), room.id());
-        assertError(post("/v1/invites/" + code + "/accept", account.accessToken(), null), 403, "KICKED_FROM_ROOM");
+        assertError(post("/v1/invites/" + code + "/accept", merged.accessToken(), null), 403, "KICKED_FROM_ROOM");
     }
 
     @Test

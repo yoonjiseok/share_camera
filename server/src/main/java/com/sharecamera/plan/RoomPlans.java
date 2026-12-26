@@ -41,7 +41,8 @@ public class RoomPlans {
             Instant uploadFrom,
             Instant uploadUntil,
             Instant keepUntil,
-            Instant coverageEndedAt) {
+            Instant coverageEndedAt,
+            Instant refundGraceUntil) {
 
         public boolean free() {
             return plan.equals(FREE);
@@ -68,7 +69,7 @@ public class RoomPlans {
     public Terms terms(UUID roomId) {
         return jdbc.sql("""
                         SELECT plan, prepaid_tier, event_date, upload_from, upload_until, keep_until,
-                               coverage_ended_at
+                               coverage_ended_at, refund_grace_until
                           FROM rooms WHERE id = :id
                         """)
                 .param("id", roomId)
@@ -81,7 +82,8 @@ public class RoomPlans {
                             Db.instant(rs, "upload_from"),
                             Db.instant(rs, "upload_until"),
                             Db.instant(rs, "keep_until"),
-                            Db.instant(rs, "coverage_ended_at"));
+                            Db.instant(rs, "coverage_ended_at"),
+                            Db.instant(rs, "refund_grace_until"));
                 })
                 .single();
     }

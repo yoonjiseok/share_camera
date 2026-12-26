@@ -33,7 +33,7 @@ public class Payments {
 
     private static final String LATEST = " ORDER BY l.paid_at DESC, l.id DESC LIMIT 1)";
 
-    // "inForce" and "used" are the facts of RefundPolicy.
+    // "inForce", "used", "gathering_started" and "member_joined" are the facts of RefundPolicy.
     private static final String SELECT = """
             SELECT p.id, p.room_id, p.payer_id, r.name, p.kind, p.prepaid_tier, p.amount, p.paid_at,
                    p.status, p.refunded_at, p.unlocked_photo_count,
@@ -58,7 +58,14 @@ public class Payments {
                        ELSE EXISTS (
                            SELECT 1 FROM photos ph
                             WHERE ph.room_id = p.room_id AND ph.uploaded_at >= p.paid_at)
-                   END AS used
+                   END AS used,
+                   p.kind = 'subscription' AND EXISTS (
+                       SELECT 1 FROM gatherings g
+                        WHERE g.room_id = p.room_id AND g.started_at >= p.paid_at) AS gathering_started,
+                   EXISTS (
+                       SELECT 1 FROM room_members m
+                        WHERE m.room_id = p.room_id AND m.user_id <> p.payer_id
+                          AND (m.joined_at >= p.paid_at OR m.rejoined_at >= p.paid_at)) AS member_joined
               FROM payments p
               JOIN rooms r ON r.id = p.room_id
             """;
@@ -121,7 +128,9 @@ public class Payments {
         RefundPolicy.Decision decision = RefundPolicy.decide(
                 new RefundPolicy.Facts(kind, status, paidAt, rs.getBoolean("in_force"),
                         rs.getInt("unlocked_photo_count") > 0,
-                        rs.getBoolean("used")),
+                        rs.getBoolean("used"),
+                        rs.getBoolean("gathering_started"),
+                        rs.getBoolean("member_joined")),
                 subscriptionWindow,
                 now);
         return new Owned(

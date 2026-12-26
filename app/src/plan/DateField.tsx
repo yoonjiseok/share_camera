@@ -8,11 +8,13 @@ export function DateField({
   label,
   value,
   min,
+  max,
   onChange,
 }: {
   label: string;
   value: string;
   min: string;
+  max?: string;
   onChange: (value: string) => void;
 }) {
   return (
@@ -23,6 +25,7 @@ export function DateField({
         aria-label={label}
         value={value}
         min={min}
+        max={max}
         onChange={(event) => onChange(event.target.value)}
         style={{
           height: 48,
@@ -38,6 +41,7 @@ export function DateField({
         }}
       />
       {value !== '' && value < min && <Text style={type.small}>오늘이나 그 뒤의 날짜를 골라 주세요.</Text>}
+      {max !== undefined && value > max && <Text style={type.small}>오늘부터 1년 안의 날짜를 골라 주세요.</Text>}
     </View>
   );
 }

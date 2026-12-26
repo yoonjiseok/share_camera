@@ -31,6 +31,9 @@ export type ApiClient = {
 // Two tabs can refresh at the same moment; the loser gets 401 and, a moment later, has the
 // cookie the winner received.
 export const REFRESH_RETRY_MS = 300;
+// `REFRESH_RETRY`: asked again until the server's grace (10 s) is certainly over.
+export const REFRESH_BUSY_MS = 1500;
+export const REFRESH_BUSY_TRIES = 10;
 // Required by the server on the cookie endpoints: another site cannot send it (CSRF).
 const CSRF_HEADER = { 'X-Requested-With': 'sharecamera' };
 
@@ -85,6 +88,16 @@ export function createApiClient({
     return (await response.json()) as T;
   }
 
+  async function isBusy(response: Response): Promise<boolean> {
+    if (response.status !== 401) return false;
+    try {
+      const data = (await response.clone().json()) as { code?: string };
+      return data.code === 'REFRESH_RETRY';
+    } catch {
+      return false;
+    }
+  }
+
   async function runRefresh(): Promise<Session | null> {
     const startedAt = generation;
     const post = () => send('POST', '/v1/auth/refresh', undefined, CSRF_HEADER);
@@ -93,6 +106,15 @@ export function createApiClient({
       await wait(REFRESH_RETRY_MS);
       response = await post();
     }
+    // The cookie's token was exchanged seconds ago and the answer may never have arrived
+    // (weak network, page closed). The server takes it again once its short grace is over.
+    for (let tries = 0; tries < REFRESH_BUSY_TRIES && (await isBusy(response)); tries++) {
+      await wait(REFRESH_BUSY_MS);
+      response = await post();
+    }
+    if (startedAt !== generation) return null;
+    // Still undecided: not a sign-out. The caller sees an error and can try again.
+    if (await isBusy(response)) throw new ApiError(401, 'REFRESH_RETRY');
     if (startedAt !== generation) return null;
     if (response.status === 401) {
       const had = accessToken !== null;

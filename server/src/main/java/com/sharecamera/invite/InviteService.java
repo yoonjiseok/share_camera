@@ -264,9 +264,13 @@ public class InviteService {
         userService.requireNicknameFree(userId, roomId);
 
         if (membership.isPresent()) {
-            jdbc.sql("UPDATE room_members SET left_at = NULL WHERE room_id = :roomId AND user_id = :userId")
+            jdbc.sql("""
+                            UPDATE room_members SET left_at = NULL, rejoined_at = :now
+                             WHERE room_id = :roomId AND user_id = :userId
+                            """)
                     .param("roomId", roomId)
                     .param("userId", userId)
+                    .param("now", Db.ts(now))
                     .update();
         } else {
             jdbc.sql("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (:roomId, :userId, :now)")

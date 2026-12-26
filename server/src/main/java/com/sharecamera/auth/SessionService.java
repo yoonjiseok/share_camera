@@ -6,6 +6,8 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.Secrets;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -18,13 +20,22 @@ import org.springframework.transaction.annotation.Transactional;
  * A browser session: a short-lived access token for the response body and a long-lived refresh
  * token that only ever travels in a cookie (see {@link RefreshCookie}). Every use replaces the
  * refresh token with one that lives the full lifetime again.
+ *
+ * <p>A browser that never received the answer of a rotation still holds the old token. As long
+ * as the token issued in its place was not used, presenting the old one again takes that
+ * successor back and issues a new one. This is safe because it cannot stay hidden: whoever
+ * replays an old token leaves the real browser holding a superseded one, and when that one is
+ * presented the whole session ends, the replayer's tokens included.
  */
 @Service
 public class SessionService {
 
     public record Session(UUID userId, String accessToken, String refreshToken) {}
 
-    private record Rotated(UUID userId, UUID sessionId) {}
+    /** The token that is being replaced. */
+    private record Claimed(UUID id, UUID userId, UUID sessionId) {}
+
+    private record Issued(UUID id, Session session) {}
 
     private final JdbcClient jdbc;
     private final TokenService tokenService;
@@ -41,30 +52,35 @@ public class SessionService {
     /** A session for one more browser. */
     @Transactional
     public Session issue(UUID userId) {
-        return issue(userId, UuidV7.generate());
+        return issue(userId, UuidV7.generate()).session();
     }
 
-    private Session issue(UUID userId, UUID sessionId) {
+    private Issued issue(UUID userId, UUID sessionId) {
         Instant now = Db.now();
         String refreshToken = Secrets.generate();
+        UUID id = UuidV7.generate();
         jdbc.sql("""
                         INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, expires_at, created_at)
                         VALUES (:id, :userId, :sessionId, :hash, :expiresAt, :now)
                         """)
-                .param("id", UuidV7.generate())
+                .param("id", id)
                 .param("userId", userId)
                 .param("sessionId", sessionId)
                 .param("hash", Secrets.hash(refreshToken))
                 .param("expiresAt", Db.ts(now.plus(refreshTokenTtl)))
                 .param("now", Db.ts(now))
                 .update();
-        return new Session(userId, tokenService.issueAccessToken(userId, sessionId), refreshToken);
+        return new Issued(id, new Session(userId, tokenService.issueAccessToken(userId, sessionId), refreshToken));
     }
 
     /**
-     * Rotation: the presented refresh token is revoked and a new pair is issued. A token that was
-     * already exchanged, presented again after the grace, ends its session: two parties hold it.
-     * The refusal does not roll that back.
+     * Rotation: the presented refresh token is revoked and a new pair is issued.
+     *
+     * <p>Presented again after the grace, it gets a new pair once more if its successor is
+     * still unused (the answer was lost, see the class comment); if the successor was used, or
+     * the presented token was itself superseded, two parties hold the session and it ends.
+     * Within the grace it is refused and nothing changes: most likely a second tab, which
+     * tries again with the cookie the first one received. The refusal does not roll back.
      */
     @Transactional(noRollbackFor = ApiException.class)
     public Session rotate(String refreshToken) {
@@ -74,8 +90,9 @@ public class SessionService {
         String hash = Secrets.hash(refreshToken);
         lockOwner(hash);
         Instant now = Db.now();
+        Instant graceEnd = now.minus(reuseGrace);
         // Single statement so the same refresh token cannot be used twice concurrently.
-        Optional<Rotated> rotated = jdbc.sql("""
+        Optional<Claimed> claimed = jdbc.sql("""
                         UPDATE refresh_tokens t
                            SET revoked_at = :now, rotated = true
                           FROM users u
@@ -83,28 +100,99 @@ public class SessionService {
                            AND t.revoked_at IS NULL
                            AND t.expires_at > :now
                            AND u.id = t.user_id AND u.status = 'active'
-                        RETURNING t.user_id, t.session_id
+                        RETURNING t.id, t.user_id, t.session_id
                         """)
                 .param("now", Db.ts(now))
                 .param("hash", hash)
-                .query((rs, n) -> new Rotated(Db.uuid(rs, "user_id"), Db.uuid(rs, "session_id")))
-                .optional();
-        if (rotated.isEmpty()) {
-            // Within the grace it is most likely a second tab: refused, and it tries again.
+                .query((rs, n) -> claimed(rs))
+                .optional()
+                .or(() -> takeBackSuccessor(hash, now, graceEnd));
+        if (claimed.isEmpty()) {
             jdbc.sql("""
                             UPDATE refresh_tokens SET revoked_at = :now
                              WHERE revoked_at IS NULL
                                AND session_id = (SELECT session_id FROM refresh_tokens
-                                                  WHERE token_hash = :hash AND rotated AND revoked_at < :graceEnd)
+                                                  WHERE token_hash = :hash AND (rotated OR superseded)
+                                                    AND revoked_at < :graceEnd)
                             """)
                     .param("now", Db.ts(now))
                     .param("hash", hash)
-                    .param("graceEnd", Db.ts(now.minus(reuseGrace)))
+                    .param("graceEnd", Db.ts(graceEnd))
                     .update();
+            // Exchanged moments ago: nothing is decided yet. The browser asks again, with the
+            // cookie another tab received or, once the grace is over, for a second exchange.
+            boolean justExchanged = jdbc.sql("""
+                            SELECT EXISTS (SELECT 1 FROM refresh_tokens
+                                            WHERE token_hash = :hash AND rotated
+                                              AND revoked_at >= :graceEnd AND expires_at > :now)
+                            """)
+                    .param("hash", hash)
+                    .param("graceEnd", Db.ts(graceEnd))
+                    .param("now", Db.ts(now))
+                    .query(Boolean.class)
+                    .single();
+            if (justExchanged) {
+                throw new ApiException(ErrorCode.REFRESH_RETRY, "잠시 뒤 다시 시도해 주세요.");
+            }
             throw loginAgain();
         }
-        Rotated token = rotated.get();
-        return issue(token.userId(), token.sessionId());
+        Claimed old = claimed.get();
+        Issued next = issue(old.userId(), old.sessionId());
+        // The grace counts from the latest exchange of the old token.
+        jdbc.sql("UPDATE refresh_tokens SET replaced_by = :next, revoked_at = :now WHERE id = :id")
+                .param("next", next.id())
+                .param("now", Db.ts(now))
+                .param("id", old.id())
+                .update();
+        return next.session();
+    }
+
+    /**
+     * For an already exchanged token whose successor was never used and is still good: marks
+     * the successor superseded and answers the exchanged token, to be replaced again.
+     */
+    private Optional<Claimed> takeBackSuccessor(String hash, Instant now, Instant graceEnd) {
+        return jdbc.sql("""
+                        UPDATE refresh_tokens s
+                           SET revoked_at = :now, superseded = true
+                          FROM refresh_tokens t, users u
+                         WHERE t.token_hash = :hash AND t.rotated AND t.revoked_at < :graceEnd
+                           AND t.expires_at > :now
+                           AND s.id = t.replaced_by AND s.revoked_at IS NULL AND s.expires_at > :now
+                           AND u.id = t.user_id AND u.status = 'active'
+                        RETURNING t.id, t.user_id, t.session_id
+                        """)
+                .param("now", Db.ts(now))
+                .param("hash", hash)
+                .param("graceEnd", Db.ts(graceEnd))
+                .query((rs, n) -> claimed(rs))
+                .optional();
+    }
+
+    private static Claimed claimed(ResultSet rs) throws SQLException {
+        return new Claimed(Db.uuid(rs, "id"), Db.uuid(rs, "user_id"), Db.uuid(rs, "session_id"));
+    }
+
+    /**
+     * Whether an access token of this session is still to be honoured: the user is active and
+     * the session holds a refresh token that is neither revoked nor expired.
+     */
+    public boolean isLive(UUID userId, UUID sessionId) {
+        if (sessionId == null) {
+            return false;
+        }
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM refresh_tokens t
+                                         JOIN users u ON u.id = t.user_id
+                                        WHERE t.session_id = :sessionId AND t.user_id = :userId
+                                          AND t.revoked_at IS NULL AND t.expires_at > :now
+                                          AND u.status = 'active')
+                        """)
+                .param("sessionId", sessionId)
+                .param("userId", userId)
+                .param("now", Db.ts(Db.now()))
+                .query(Boolean.class)
+                .single();
     }
 
     /** Logout: ends the token's whole session. An unknown or missing token changes nothing. */
