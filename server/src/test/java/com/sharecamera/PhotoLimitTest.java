@@ -183,7 +183,7 @@ class PhotoLimitTest extends IntegrationTest {
     }
 
     @Test
-    void subscribingUnlocksEveryLockedPhotoOfTheRoomAndLiftsTheLimit() throws Exception {
+    void subscribingTheRoomUnlocksEveryLockedPhotoOfItAndLiftsTheLimit() throws Exception {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
         String roomId = createRoom(owner, "우리 방");
@@ -198,7 +198,7 @@ class PhotoLimitTest extends IntegrationTest {
         seedReadyPhotos(otherGatheringId, stranger, 100);
         String lockedElsewhere = uploadPhoto(stranger, otherGatheringId).get("id").asText();
 
-        subscribe(friend, roomId);
+        subscribe(roomId);
 
         assertThat(photoLocked(lockedOne)).isFalse();
         assertThat(photoLocked(lockedTwo)).isFalse();

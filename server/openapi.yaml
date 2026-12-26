@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.5.0
+  version: 0.6.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
-    photos, hearts, reports, blocks and subscriptions (per person; a room is a subscribed
-    room while one of its current members has an active subscription).
+    photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
+    or `subscription`; payment belongs to the room and its creator pays. No payment provider
+    is connected yet: no public endpoint makes a room prepaid or subscribed (only the
+    `/v1/dev` endpoints of a `local` server do).
     All bodies are JSON with camelCase names. Timestamps are ISO-8601 UTC strings.
 
     Session: calls that start a session return a short-lived `accessToken` in the body
@@ -322,7 +324,9 @@ paths:
       operationId: withdraw
       summary: Withdraw. Access and refresh tokens and the password stop working immediately.
       description: >
-        Takes out every photo the caller uploaded, leaves all rooms, erases the Kakao
+        Refused with 409 `SUBSCRIPTION_ACTIVE` while the caller pays a room's subscription
+        that is not cancelled (see `GET /v1/me/subscriptions`). Otherwise takes out every photo
+        the caller uploaded, leaves all rooms, erases the Kakao
         identity and clears the refresh cookie. Also unlinks the Kakao account when the
         server has the admin key; that call never fails this request and is retried in the
         background.
@@ -331,25 +335,46 @@ paths:
           description: Withdrawn.
         '401':
           $ref: '#/components/responses/Unauthorized'
-
-  /v1/me/subscription:
-    get:
-      operationId: getMySubscription
-      summary: The caller's own subscription and the numbers to show on the paywall
-      responses:
-        '200':
-          description: The caller's subscription.
+        '409':
+          description: A subscription the caller pays has to be cancelled first (`SUBSCRIPTION_ACTIVE`).
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MySubscription'
+                $ref: '#/components/schemas/Error'
+
+  /v1/plans:
+    get:
+      operationId: getPlans
+      summary: The numbers of each plan (caps, periods). There are no prices yet.
+      responses:
+        '200':
+          description: The plans.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plans'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/me/subscriptions:
+    get:
+      operationId: listMySubscriptions
+      summary: >
+        The subscriptions in force that the caller pays for, rooms they have left included
+      responses:
+        '200':
+          description: Subscriptions, oldest first. May be empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaidSubscriptionList'
         '401':
           $ref: '#/components/responses/Unauthorized'
 
   /v1/rooms:
     post:
       operationId: createRoom
-      summary: Create a room. Requires a linked Kakao account and age confirmation.
+      summary: Create a free room. Requires a linked Kakao account and age confirmation.
       requestBody:
         required: true
         content:
@@ -429,25 +454,79 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /v1/rooms/{roomId}/subscription:
+  /v1/rooms/{roomId}/subscription/cancel:
     parameters:
       - $ref: '#/components/parameters/RoomId'
-    get:
-      operationId: getRoomSubscription
-      summary: Whether the room is a subscribed room, thanks to whom, and the numbers to show
+    post:
+      operationId: cancelRoomSubscription
+      summary: Cancel the room's subscription ("해지"). Only the payer, member or not.
+      description: >
+        No body. The subscription stays in force until `currentPeriodEnd`, then the room
+        becomes free. Calling it again changes nothing. Cancelling cannot be undone here.
       responses:
         '200':
-          description: The room's coverage.
+          description: The cancelled subscription.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RoomCoverage'
+                $ref: '#/components/schemas/PaidSubscription'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Not the payer, or not a member of the room (`FORBIDDEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such room, or it has no subscription in force (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/rooms/{roomId}/event-date:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    put:
+      operationId: changeEventDate
+      summary: Move a prepaid room's event. Only the creator, until the day before the event (Korea time).
+      description: >
+        The upload period, the keep-until date and the expiry of the room's invite link move
+        with it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventDateRequest'
+      responses:
+        '200':
+          description: The room with its new dates.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not a member, or not the creator (`FORBIDDEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: >
+            The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or it is the event day or
+            later (`EVENT_DATE_LOCKED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/rooms/{roomId}/leave:
     parameters:
@@ -455,8 +534,7 @@ paths:
     post:
       operationId: leaveRoom
       summary: >
-        Leave the room. When the caller was the room's last subscriber, the room stops
-        being a subscribed room (`coverageEndedAt` is set).
+        Leave the room. The room's plan stays, also when the payer leaves.
       responses:
         '204':
           description: Left the room.
@@ -486,12 +564,22 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '410':
+          description: A prepaid room whose photos were deleted has no new links (`INVITE_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/rooms/{roomId}/invites:
     parameters:
       - $ref: '#/components/parameters/RoomId'
     post:
       operationId: createInvite
+      description: >
+        A prepaid room's link is valid until its photos are deleted (keep-until); after that none can be
+        made (410 `INVITE_INVALID`, also from `GET /v1/rooms/{roomId}/invite`). Other rooms'
+        links last 7 days.
       summary: Create a new invite; the room's previous invite stops working
       responses:
         '200':
@@ -506,6 +594,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '410':
+          description: A prepaid room whose photos were deleted has no new links (`INVITE_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/invites/{code}:
     parameters:
@@ -564,7 +658,9 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The room is at its member limit (`ROOM_FULL`).
+          description: >
+            The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30,
+            prepaid 50 / 150 / 300 by tier.
           content:
             application/json:
               schema:
@@ -602,7 +698,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: The room is at its member limit (`ROOM_FULL`).
+          description: >
+            The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30,
+            prepaid 50 / 150 / 300 by tier.
           content:
             application/json:
               schema:
@@ -646,7 +744,9 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The room already has an open gathering (`GATHERING_ALREADY_OPEN`).
+          description: >
+            The room already has an open gathering (`GATHERING_ALREADY_OPEN`), or it is a
+            prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`).
           content:
             application/json:
               schema:
@@ -694,6 +794,9 @@ paths:
     post:
       operationId: endGathering
       summary: End a gathering (any member). Ending a closed gathering returns it unchanged.
+      description: >
+        A prepaid room's event gathering cannot be ended by a member; it closes when the
+        upload period ends.
       responses:
         '200':
           description: The closed gathering.
@@ -707,6 +810,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: It is a prepaid room's event gathering (`PREPAID_GATHERING_FIXED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/gatherings/{gatheringId}/photos:
     parameters:
@@ -749,9 +858,14 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The gathering is not accepting this upload (`GATHERING_CLOSED`). An open
-            gathering accepts uploads; a closed one accepts them until its `importDeadline`
-            (24 hours after it closed), whatever `source` and `takenAt` are.
+            The upload is not accepted, whatever `source` and `takenAt` are.
+            Free and subscribed rooms: an open gathering accepts uploads; a closed one until
+            its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`.
+            Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and
+            `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only
+            into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is
+            also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`,
+            `ROOM_PHOTO_CAP`).
           content:
             application/json:
               schema:
@@ -835,7 +949,11 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: At least one of the three files is not in the storage yet (`UPLOAD_INCOMPLETE`).
+          description: >
+            The files are not all there (`UPLOAD_INCOMPLETE`). In a prepaid room also: outside
+            the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety
+            cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out
+            and its files are deleted.
           content:
             application/json:
               schema:
@@ -1000,60 +1118,129 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
-  /v1/webhooks/revenuecat:
+  /v1/dev/rooms/{roomId}/prepaid:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
     post:
-      operationId: revenueCatWebhook
+      operationId: devActivatePrepaid
       summary: >
-        Called by RevenueCat, not by the web page. Authenticated by the `Authorization`
-        header value configured in RevenueCat (a shared secret), not by a bearer token.
-      security:
-        - revenueCatWebhookAuth: []
+        LOCAL PREVIEW ONLY (404 without the `local` profile). Makes the caller's free room
+        prepaid without a payment. Creator only.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              description: RevenueCat webhook body (`api_version`, `event`).
+              $ref: '#/components/schemas/DevPrepaidRequest'
       responses:
         '200':
-          description: Stored. Also returned for events that were already processed or need no action.
+          description: The room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
         '400':
           $ref: '#/components/responses/Validation'
         '401':
-          description: Missing or wrong shared secret (`UNAUTHORIZED`).
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The room is prepaid or subscribed already (`PLAN_CHANGE_NOT_ALLOWED`).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /v1/dev/me/subscription:
-    post:
-      operationId: devSetMySubscription
+  /v1/dev/rooms/{roomId}/prepaid/event-date:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    put:
+      operationId: devMoveEventDate
       summary: >
-        LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile
-        `local`; on any other server this path answers 404. Switches the caller's own
-        subscription on (30 days) or off (expired at once), through the same code paths
-        as a store purchase and a store expiration.
+        LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included, to
+        look at every stage (before, during and after the upload period, deletion notice).
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DevSubscriptionRequest'
+              $ref: '#/components/schemas/EventDateRequest'
       responses:
         '200':
-          description: The caller's subscription after the switch.
+          description: The room.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MySubscription'
+                $ref: '#/components/schemas/RoomDetail'
         '400':
           $ref: '#/components/responses/Validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/dev/rooms/{roomId}/subscription:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: devStartSubscription
+      summary: >
+        LOCAL PREVIEW ONLY. Subscribes the caller's free room for 30 days without a payment.
+        No body. Creator only.
+      responses:
+        '200':
+          description: The room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Already subscribed (`ALREADY_SUBSCRIBED`) or prepaid (`PLAN_CHANGE_NOT_ALLOWED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/dev/rooms/{roomId}/subscription/expire:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: devExpireSubscription
+      summary: LOCAL PREVIEW ONLY. Ends the room's subscription now. No body. Creator only.
+      responses:
+        '200':
+          description: The room, free again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such room, or no subscription in force (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
 components:
   securitySchemes:
@@ -1065,11 +1252,6 @@ components:
       type: apiKey
       in: cookie
       name: refresh_token
-    revenueCatWebhookAuth:
-      type: apiKey
-      in: header
-      name: Authorization
-      description: The exact header value configured for the webhook in RevenueCat.
 
   headers:
     RefreshCookie:
@@ -1174,6 +1356,15 @@ components:
             - UPLOAD_INCOMPLETE
             - KAKAO_REQUIRED
             - KAKAO_ALREADY_LINKED
+            - UPLOAD_NOT_OPEN_YET
+            - UPLOAD_PERIOD_OVER
+            - ROOM_PHOTO_CAP
+            - UPLOADER_PHOTO_CAP
+            - PREPAID_GATHERING_FIXED
+            - PLAN_CHANGE_NOT_ALLOWED
+            - ALREADY_SUBSCRIBED
+            - EVENT_DATE_LOCKED
+            - SUBSCRIPTION_ACTIVE
             - RATE_LIMITED
             - INTERNAL
         message:
@@ -1346,7 +1537,7 @@ components:
 
     Room:
       type: object
-      required: [id, name, memberCount, maxMembers, openGatheringId, createdAt, subscribed]
+      required: [id, name, memberCount, maxMembers, openGatheringId, createdAt, plan]
       properties:
         id:
           type: string
@@ -1357,17 +1548,17 @@ components:
           type: integer
         maxMembers:
           type: integer
+          description: >
+            Member cap of the room's plan (and prepaid tier). Applies to new joins only, so
+            it can be below `memberCount`.
         openGatheringId:
           type: [string, 'null']
           format: uuid
         createdAt:
           type: string
           format: date-time
-        subscribed:
-          type: boolean
-          description: >
-            True while the room is a subscribed room: at least one current member has an
-            active subscription. No photo limit, no locking, photos are kept.
+        plan:
+          $ref: '#/components/schemas/Plan'
 
     RoomList:
       type: object
@@ -1398,7 +1589,19 @@ components:
       allOf:
         - $ref: '#/components/schemas/Room'
         - type: object
-          required: [members, openGathering, lockedPhotos, photoDeletion, deletionNoticeDays]
+          required:
+            - members
+            - openGathering
+            - lockedPhotos
+            - photoDeletion
+            - deletionNoticeDays
+            - createdByMe
+            - canActivatePrepaid
+            - canStartSubscription
+            - prepaid
+            - subscription
+            - coverageEndedAt
+            - retentionUntil
           properties:
             members:
               type: array
@@ -1416,16 +1619,220 @@ components:
                 - type: 'null'
             photoDeletion:
               description: >
-                The next photos the free retention will delete (banner "사진 삭제 예정"): each
+                The next photos that will be deleted (banner "사진 삭제 예정"). Free room: each
                 ended gathering is due at `endedAt` + 30 days, but not before
-                `coverageEndedAt` + 30 days; this is the earliest of those. Null in a subscribed room and while no ended
-                gathering has photos.
+                `coverageEndedAt` + 30 days; this is the earliest of those. Prepaid room: all
+                photos at `prepaid.keepUntil`. Null in a subscribed room and while there are
+                no photos to delete.
               oneOf:
                 - $ref: '#/components/schemas/PhotoDeletion'
                 - type: 'null'
             deletionNoticeDays:
               type: integer
-              description: Show the deletion banner from this many days before `photoDeletion.at`.
+              description: >
+                Show the deletion banner from this many days before `photoDeletion.at`
+                (3 for a free room, 14 for a prepaid one).
+            createdByMe:
+              type: boolean
+              description: The caller made the room and is the one who pays for it.
+            canActivatePrepaid:
+              type: boolean
+              description: The caller may make this room prepaid (creator of a free room).
+            canStartSubscription:
+              type: boolean
+              description: The caller may subscribe this room (creator of a free room).
+            prepaid:
+              description: Null unless `plan` is `prepaid`.
+              oneOf:
+                - $ref: '#/components/schemas/PrepaidState'
+                - type: 'null'
+            subscription:
+              description: Null unless `plan` is `subscription`.
+              oneOf:
+                - $ref: '#/components/schemas/SubscriptionState'
+                - type: 'null'
+            coverageEndedAt:
+              type: [string, 'null']
+              format: date-time
+              description: >
+                When the room's subscription ended. Null for a room that never had one and
+                while it is subscribed or prepaid.
+            retentionUntil:
+              type: [string, 'null']
+              format: date-time
+              description: >
+                `coverageEndedAt` + 30 days: until then the existing photos stay
+                downloadable; after it the free retention applies.
+
+    Plan:
+      type: string
+      enum: [free, prepaid, subscription]
+
+    PrepaidTier:
+      type: string
+      enum: [small, medium, large]
+
+    PrepaidState:
+      type: object
+      required:
+        - tier
+        - eventDate
+        - uploadFrom
+        - uploadUntil
+        - keepUntil
+        - eventGatheringId
+        - canChangeEventDate
+        - photoCount
+        - maxPhotos
+        - myPhotoCount
+        - maxPhotosPerUploader
+      properties:
+        tier:
+          $ref: '#/components/schemas/PrepaidTier'
+        eventDate:
+          type: string
+          format: date
+          description: Korean calendar date of the event.
+        uploadFrom:
+          type: string
+          format: date-time
+          description: Uploads are accepted from here (start of the day before the event, Korea time).
+        uploadUntil:
+          type: string
+          format: date-time
+          description: >
+            Uploads are accepted before this instant (the end of the 15th day after the event,
+            Korea time, written as the following midnight).
+        keepUntil:
+          type: string
+          format: date-time
+          description: Photos are deleted from here.
+        eventGatheringId:
+          type: string
+          format: uuid
+          description: The gathering uploads go into. It stays the same after it closed.
+        canChangeEventDate:
+          type: boolean
+          description: The caller is the creator and it is before the event day.
+        photoCount:
+          type: integer
+          description: Photos of the room, earlier gatherings included.
+        maxPhotos:
+          type: integer
+        myPhotoCount:
+          type: integer
+        maxPhotosPerUploader:
+          type: integer
+
+    SubscriptionState:
+      type: object
+      required: [currentPeriodEnd, cancelRequestedAt, paidByMe]
+      properties:
+        currentPeriodEnd:
+          type: string
+          format: date-time
+        cancelRequestedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Set once the payer cancelled; the room is free after `currentPeriodEnd`.
+        paidByMe:
+          type: boolean
+          description: The caller pays it and may cancel it.
+
+    PaidSubscription:
+      type: object
+      required: [roomId, roomName, currentPeriodEnd, cancelRequestedAt]
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        currentPeriodEnd:
+          type: string
+          format: date-time
+        cancelRequestedAt:
+          type: [string, 'null']
+          format: date-time
+
+    PaidSubscriptionList:
+      type: object
+      required: [subscriptions]
+      properties:
+        subscriptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaidSubscription'
+
+    Plans:
+      type: object
+      required: [free, prepaid, subscription]
+      properties:
+        free:
+          type: object
+          required: [maxMembers, photosPerGathering, photoRetentionDays, lockRetentionDays]
+          properties:
+            maxMembers:
+              type: integer
+            photosPerGathering:
+              type: integer
+              description: Not applied to the room's first gathering.
+            photoRetentionDays:
+              type: integer
+            lockRetentionDays:
+              type: integer
+        prepaid:
+          type: object
+          required: [tiers, maxPhotos, maxPhotosPerUploader, uploadDaysBefore, uploadDaysAfter, keepDays]
+          properties:
+            tiers:
+              type: array
+              items:
+                type: object
+                required: [tier, maxMembers]
+                properties:
+                  tier:
+                    $ref: '#/components/schemas/PrepaidTier'
+                  maxMembers:
+                    type: integer
+            maxPhotos:
+              type: integer
+            maxPhotosPerUploader:
+              type: integer
+            uploadDaysBefore:
+              type: integer
+            uploadDaysAfter:
+              type: integer
+            keepDays:
+              type: integer
+              description: Days after the upload period during which photos are kept.
+        subscription:
+          type: object
+          required: [maxMembers, graceDays]
+          properties:
+            maxMembers:
+              type: integer
+            graceDays:
+              type: integer
+
+    EventDateRequest:
+      type: object
+      required: [eventDate]
+      properties:
+        eventDate:
+          type: string
+          format: date
+          description: Today (Korea time) or later, except on the dev endpoint.
+
+    DevPrepaidRequest:
+      type: object
+      required: [tier, eventDate]
+      properties:
+        tier:
+          $ref: '#/components/schemas/PrepaidTier'
+        eventDate:
+          type: string
+          format: date
 
     LockedPhotos:
       type: object
@@ -1532,8 +1939,8 @@ components:
             photoLimit:
               type: [integer, 'null']
               description: >
-                Free photo limit that applies to new uploads of this gathering. Null only
-                while the room is a subscribed room or the gathering is exempt.
+                Free photo limit that applies to new uploads of this gathering. Null when the
+                room is prepaid or subscribed, or the gathering is exempt.
             limitWarningAt:
               type: [integer, 'null']
               description: >
@@ -1553,7 +1960,8 @@ components:
               format: date-time
               description: >
                 When uploads into the closed gathering stop being accepted (`endedAt` plus
-                the import window). Null while the gathering is open.
+                24 hours; in a prepaid room `uploadUntil` for the event gathering and
+                `endedAt` for earlier ones). Null while the gathering is open.
             uploaderCounts:
               type: array
               description: >
@@ -1686,7 +2094,7 @@ components:
         lockExpiresAt:
           type: [string, 'null']
           format: date-time
-          description: When a locked photo will be removed unless the room subscribes.
+          description: When a locked photo will be removed unless the room is paid for.
         heartCount:
           type: integer
         hearted:
@@ -1771,90 +2179,3 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BlockedUser'
-
-    MySubscription:
-      type: object
-      description: The caller's own subscription. A subscription belongs to a person.
-      required: [status, currentPeriodEnd, priceKrw, freeRetentionDays, lockRetentionDays, graceDays]
-      properties:
-        status:
-          type: string
-          enum: [none, active, expired]
-          description: >
-            `none`: never subscribed. `active`: paid period running; every room the caller
-            is a member of is a subscribed room. `expired`: the paid period is over.
-        currentPeriodEnd:
-          type: [string, 'null']
-          format: date-time
-          description: End of the current (or last) paid period. Null for `none`.
-        priceKrw:
-          type: integer
-          description: Monthly price to show, in won.
-        freeRetentionDays:
-          type: integer
-          description: Days a room that is not subscribed keeps a gathering's photos after it ended.
-        lockRetentionDays:
-          type: integer
-          description: Days a locked photo is kept before it is deleted.
-        graceDays:
-          type: integer
-          description: >
-            Days after a room stopped being a subscribed room during which its existing
-            photos are still kept.
-
-    RoomCoverage:
-      type: object
-      description: Whether a room is a subscribed room, and thanks to whom.
-      required:
-        - subscribed
-        - coveredByMe
-        - subscriberIds
-        - coverageEndedAt
-        - retentionUntil
-        - priceKrw
-        - freeRetentionDays
-        - lockRetentionDays
-        - graceDays
-      properties:
-        subscribed:
-          type: boolean
-          description: At least one current member has an active subscription. Same as `Room.subscribed`.
-        coveredByMe:
-          type: boolean
-          description: The caller is one of those members.
-        subscriberIds:
-          type: array
-          description: The current members with an active subscription, in the order they joined.
-          items:
-            type: string
-            format: uuid
-        coverageEndedAt:
-          type: [string, 'null']
-          format: date-time
-          description: >
-            When the room stopped being a subscribed room (the last subscriber's period
-            ended, or they left or withdrew). Null while subscribed and for a room that
-            never was.
-        retentionUntil:
-          type: [string, 'null']
-          format: date-time
-          description: >
-            `coverageEndedAt` plus `graceDays`: until then the room's existing photos are
-            kept as before; after it the free retention applies. Null when
-            `coverageEndedAt` is null.
-        priceKrw:
-          type: integer
-          description: Monthly price to show, in won.
-        freeRetentionDays:
-          type: integer
-        lockRetentionDays:
-          type: integer
-        graceDays:
-          type: integer
-
-    DevSubscriptionRequest:
-      type: object
-      required: [active]
-      properties:
-        active:
-          type: boolean

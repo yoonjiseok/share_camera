@@ -2,16 +2,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AlbumView } from '../../../album/AlbumView';
 import { deletionNotice, pastLockedNotice } from '../../../album/banners';
 import { limitSummary } from '../../../album/limit';
 import { saveMany } from '../../../album/save';
 import { api } from '../../../api';
 import { ApiError, errorMessage } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
-import { useAuth } from '../../../auth/AuthContext';
-import { coveredBy, daysText } from '../../../billing/coverage';
 import { gatheringCaption } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
+import { dayOf, stillKept } from '../../../plan/dates';
+import { useCancelSubscription } from '../../../plan/useCancelSubscription';
+import { usePlans } from '../../../plan/usePlans';
 import { Alert } from '../../../ui/alert';
 import {
   Avatar,
@@ -45,13 +47,10 @@ export default function RoomScreen() {
   const back = useBack('/');
   const queryClient = useQueryClient();
   const { confirmEnd, ending } = useEndGathering();
-  const { state } = useAuth();
-  const myId = state.status === 'signedIn' ? state.user.id : '';
+  const plans = usePlans();
+  const { confirmCancel, cancelling } = useCancelSubscription();
 
   const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId) });
-  // Who covers the room and until when its photos are kept. Extra information: the room
-  // still shows without it.
-  const coverage = useQuery({ queryKey: ['coverage', roomId], queryFn: () => api.getRoomCoverage(roomId) });
   const gatherings = useQuery({
     queryKey: ['gatherings', roomId],
     queryFn: () => api.listGatherings(roomId),
@@ -66,7 +65,6 @@ export default function RoomScreen() {
   const reload = () => {
     void room.refetch();
     void gatherings.refetch();
-    void coverage.refetch();
     if (openId) void openDetail.refetch();
   };
   useRefetchOnFocus(reload);
@@ -95,16 +93,18 @@ export default function RoomScreen() {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, members, memberCount, openGathering, subscribed } = room.data;
+  const { name, members, memberCount, openGathering, plan, prepaid, subscription, createdByMe } = room.data;
+  // An event room is its album: one gathering, nothing to start or end.
+  if (prepaid) return <AlbumView gatheringId={prepaid.eventGatheringId} asRoom />;
   const past = (gatherings.data?.gatherings ?? [])
     .filter((gathering) => gathering.status === 'closed')
     // Newest first.
     .sort((a, b) => b.number - a.number);
   const summary = openDetail.data ? limitSummary(openDetail.data) : null;
-  const paywall = `/paywall?roomId=${roomId}` as const;
-  const lockDays = daysText(coverage.data?.lockRetentionDays);
-  // Set when the room stopped being a subscribed room: existing photos are kept until then.
-  const keptUntil = !subscribed ? (coverage.data?.retentionUntil ?? null) : null;
+  const planStep = `/rooms/${roomId}/plan` as const;
+  const lockDays = plans.data?.free.lockRetentionDays;
+  // Set after the room's subscription ended: existing photos are kept until then.
+  const keptUntil = stillKept(room.data.retentionUntil);
 
   // Held back until the open gathering's own count is known, so it is not counted twice.
   const pastLocked =
@@ -115,7 +115,7 @@ export default function RoomScreen() {
     <Screen>
       <Header
         title={name}
-        subtitle={`${memberCount}명${subscribed ? ' · 구독 방' : ''}`}
+        subtitle={`${memberCount}명${plan === 'subscription' ? ' · 구독 방' : ''}`}
         onBack={back}
         right={<IconButton name="settings" label="방 설정" onPress={() => router.push(`/rooms/${roomId}/manage`)} />}
       />
@@ -180,8 +180,8 @@ export default function RoomScreen() {
               tone="neutral"
               title={`한도 임박 · ${summary.countLabel}`}
               message="한도를 넘은 사진은 친구들에게 잠겨 보여요"
-              action="구독 보기"
-              onAction={() => router.push(`${paywall}&gatheringId=${openGathering.id}`)}
+              action="방 종류 보기"
+              onAction={() => router.push(planStep)}
             />
           </View>
         )}
@@ -190,9 +190,9 @@ export default function RoomScreen() {
           <View style={{ marginBottom: spacing.sm }}>
             <Banner
               title={`무료 ${summary.limit}장을 넘었어요`}
-              message={`${summary.lockedCount}장이 잠겨 있어요${lockDays ? ` · ${lockDays} 안에 구독하면 풀려요` : ''}`}
+              message={`${summary.lockedCount}장이 잠겨 있어요${lockDays ? ` · ${lockDays}일 안에 방 종류를 바꾸면 풀려요` : ''}`}
               action="전부 보기"
-              onAction={() => router.push(`${paywall}&gatheringId=${openGathering.id}`)}
+              onAction={() => router.push(planStep)}
             />
           </View>
         )}
@@ -201,9 +201,9 @@ export default function RoomScreen() {
           <View style={{ marginBottom: spacing.sm }}>
             <Banner
               title={`지난 모임 사진 ${pastLocked.count}장이 잠겨 있어요`}
-              message={`${formatDate(pastLocked.expiresAt)}부터 지워져요. 그 전에 구독하면 모두 풀려요`}
-              action="구독 보기"
-              onAction={() => router.push(paywall)}
+              message={`${formatDate(pastLocked.expiresAt)}부터 지워져요. 그 전에 방 종류를 바꾸면 모두 풀려요`}
+              action="방 종류 보기"
+              onAction={() => router.push(planStep)}
             />
           </View>
         )}
@@ -212,9 +212,9 @@ export default function RoomScreen() {
           <View style={{ marginBottom: spacing.sm }}>
             <Banner
               title={`사진 ${deletion.photoCount}장이 곧 지워져요`}
-              message={`${formatDate(deletion.at)}부터 지워져요. 그 전에 내려받거나 구독해 주세요`}
-              action="구독 보기"
-              onAction={() => router.push(paywall)}
+              message={`${formatDate(deletion.at)}부터 지워져요. 그 전에 내려받거나 방 종류를 바꿔 주세요`}
+              action="방 종류 보기"
+              onAction={() => router.push(planStep)}
             />
           </View>
         )}
@@ -241,28 +241,36 @@ export default function RoomScreen() {
           </Row>
         </Section>
 
-        {subscribed ? (
+        {subscription ? (
           <Banner
             tone="neutral"
-            title="구독 방이에요"
-            message={`${coverage.data ? coveredBy(coverage.data, members, myId) : '멤버의 구독'}으로 장수 제한 없이 계속 보관해요`}
-            action="구독 보기"
-            onAction={() => router.push(paywall)}
+            title={
+              subscription.cancelRequestedAt
+                ? `구독을 해지했어요 · ${dayOf(subscription.currentPeriodEnd)}까지`
+                : `구독 방 · ${dayOf(subscription.currentPeriodEnd)}까지`
+            }
+            message={`${subscription.paidByMe ? '내가 결제 중이에요. ' : '방 만든 사람이 결제 중이에요. '}${
+              subscription.cancelRequestedAt
+                ? '그 뒤에는 무료 방이 돼요'
+                : '구독하는 동안 장수 제한 없이 계속 보관해요'
+            }`}
+            action={subscription.paidByMe && !subscription.cancelRequestedAt && !cancelling ? '구독 해지' : undefined}
+            onAction={() => confirmCancel(roomId, subscription.currentPeriodEnd)}
           />
         ) : keptUntil ? (
           <Banner
-            title="지금은 구독 방이 아니에요"
-            message={`지금까지 모은 사진은 ${formatDate(keptUntil)}까지 보관돼요. 새 사진에는 무료 한도가 적용돼요`}
-            action="구독 보기"
-            onAction={() => router.push(paywall)}
+            title="구독이 끝나 무료 방이에요"
+            message={`지금까지 모은 사진은 ${dayOf(keptUntil)}까지 보관돼요. 새 사진에는 무료 한도가 적용돼요`}
+            action="방 종류 보기"
+            onAction={() => router.push(planStep)}
           />
         ) : (
           <Banner
             tone="neutral"
             title="무료로 쓰는 중이에요"
-            message="멤버 한 명만 구독해도 장수 제한 없이 계속 보관해요"
-            action="구독 보기"
-            onAction={() => router.push(paywall)}
+            message={createdByMe ? '행사나 정기 모임에 맞게 바꿀 수 있어요' : '방 종류는 방을 만든 사람이 바꿀 수 있어요'}
+            action={createdByMe ? '방 종류 바꾸기' : '방 종류 보기'}
+            onAction={() => router.push(planStep)}
           />
         )}
 

@@ -7,7 +7,6 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.photo.DailyPhotoJobs;
 import com.sharecamera.photo.PhotoRemover;
 import com.sharecamera.storage.StorageDeletionJob;
-import com.sharecamera.subscription.SubscriptionService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -31,9 +30,6 @@ class PhotoRemovalTest extends IntegrationTest {
 
     @Autowired
     StorageDeletionJob storageDeletionJob;
-
-    @Autowired
-    SubscriptionService subscriptionService;
 
     @Test
     void onlyTheUploaderCanTakeAPhotoOut() throws Exception {
@@ -168,8 +164,8 @@ class PhotoRemovalTest extends IntegrationTest {
         setLockExpiry(locked, now.minus(Duration.ofDays(1)));
         assertThat(remover.findExpiredLocked(now)).contains(UUID.fromString(locked));
 
-        // The room subscribes between "find" and "remove".
-        subscribe(owner, roomId);
+        // The room is paid for between "find" and "remove".
+        subscribe(roomId);
 
         assertThat(remover.removeExpiredLocked(UUID.fromString(locked), now)).isFalse();
         assertThat(photoStatus(locked)).isEqualTo("ready");
@@ -199,43 +195,40 @@ class PhotoRemovalTest extends IntegrationTest {
         setEndedAgo(recentGathering, "29 days");
         setStartedAgo(openGathering, "40 days");
 
-        // Subscribed room (a member subscribes; it need not be the uploader): old gatherings are kept.
-        Session subscriber = newUser("구독자");
+        // Subscribed room: old gatherings are kept.
         Session roomOwner = newUser("구독 방 방장");
         String activePhoto = oldPhotoInNewRoom(roomOwner);
-        join(subscriber, roomOf(activePhoto), roomOwner);
-        subscribe(subscriber, roomOf(activePhoto));
+        subscribe(roomOf(activePhoto));
 
-        // Room that stopped being subscribed less than 30 days ago: still kept (grace).
-        Session other = newUser("다른 구독자");
+        // Room whose subscription ended less than 30 days ago: still kept (grace).
+        Session other = newUser("끝난 지 얼마 안 된 방장");
         String gracePhoto = oldPhotoInNewRoom(other);
-        String graceRef = subscribe(other, roomOf(gracePhoto));
-        setPeriodEndAgo(graceRef, "2 hours");
-        subscriptionService.runTransitions(Instant.now());
-        assertThat(subscriptionStatus(other)).isEqualTo("expired");
+        subscribe(roomOf(gracePhoto));
+        expireSubscription(roomOf(gracePhoto));
+        assertThat(roomPlan(roomOf(gracePhoto))).isEqualTo("free");
         assertThat(coverageEndedAt(roomOf(gracePhoto))).isNotNull();
         setCoverageEndedAgo(roomOf(gracePhoto), "29 days");
 
-        // Room that stopped being subscribed more than 30 days ago: the free rules apply again.
-        Session third = newUser("만료된 구독자");
+        // Room whose subscription ended more than 30 days ago: the free rules apply again.
+        Session third = newUser("만료된 방장");
         String expiredPhoto = oldPhotoInNewRoom(third);
-        String expiredRef = subscribe(third, roomOf(expiredPhoto));
-        setPeriodEndAgo(expiredRef, "2 hours");
-        subscriptionService.runTransitions(Instant.now());
+        subscribe(roomOf(expiredPhoto));
+        expireSubscription(roomOf(expiredPhoto));
         setCoverageEndedAgo(roomOf(expiredPhoto), "31 days");
 
-        // Room whose only subscriber left it 31 days ago: the same.
+        // The payer left the subscribed room: the subscription stays with the room.
         Session stays = newUser("남은 멤버");
-        Session leaver = newUser("나간 구독자");
-        String leftPhoto = oldPhotoInNewRoom(stays);
-        join(leaver, roomOf(leftPhoto), stays);
-        subscribe(leaver, roomOf(leftPhoto));
-        assertThat(post("/v1/rooms/" + roomOf(leftPhoto) + "/leave", leaver.accessToken(), null).status()).isEqualTo(204);
-        String leftRecentlyPhoto = oldPhotoInNewRoom(stays);
-        join(leaver, roomOf(leftRecentlyPhoto), stays);
-        assertThat(post("/v1/rooms/" + roomOf(leftRecentlyPhoto) + "/leave", leaver.accessToken(), null).status())
+        Session payer = newUser("나간 결제자");
+        String payerLeftPhoto = oldPhotoInNewRoom(payer);
+        join(stays, roomOf(payerLeftPhoto), payer);
+        subscribe(roomOf(payerLeftPhoto));
+        assertThat(post("/v1/rooms/" + roomOf(payerLeftPhoto) + "/leave", payer.accessToken(), null).status())
                 .isEqualTo(204);
-        setCoverageEndedAgo(roomOf(leftPhoto), "31 days");
+
+        // Prepaid room: the free retention never applies, however old the gathering is.
+        Session host = newUser("행사 방장");
+        String prepaidPhoto = oldPhotoInNewRoom(host);
+        prepay(roomOf(prepaidPhoto), "small", seoulDay(0));
 
         dailyJobs.removePhotosPastFreeRetention(Instant.now());
 
@@ -243,14 +236,14 @@ class PhotoRemovalTest extends IntegrationTest {
         assertThat(photoStatus(pastPending)).isEqualTo("removed");
         assertThat(queuedDeletions(pastPhoto)).isEqualTo(3);
         assertThat(photoStatus(expiredPhoto)).isEqualTo("removed");
-        assertThat(photoStatus(leftPhoto)).isEqualTo("removed");
-        assertThat(photoStatus(leftRecentlyPhoto)).isEqualTo("ready");
+        assertThat(photoStatus(payerLeftPhoto)).isEqualTo("ready");
+        assertThat(photoStatus(prepaidPhoto)).isEqualTo("ready");
         assertThat(photoStatus(recentPhoto)).isEqualTo("ready");
         assertThat(photoStatus(openPhoto)).isEqualTo("ready");
         assertThat(photoStatus(activePhoto)).isEqualTo("ready");
         assertThat(photoStatus(gracePhoto)).isEqualTo("ready");
         assertThat(queuedDeletions(recentPhoto) + queuedDeletions(openPhoto) + queuedDeletions(activePhoto)
-                        + queuedDeletions(gracePhoto))
+                        + queuedDeletions(gracePhoto) + queuedDeletions(payerLeftPhoto) + queuedDeletions(prepaidPhoto))
                 .isZero();
         assertThat(get("/v1/gatherings/" + pastGathering, owner.accessToken()).body().get("photoCount").asInt())
                 .isZero();
@@ -267,7 +260,7 @@ class PhotoRemovalTest extends IntegrationTest {
         Instant now = Instant.now();
         assertThat(remover.findGatheringsPastFreeRetention(now)).contains(gatheringId);
 
-        subscribe(owner, roomOf(photoId));
+        subscribe(roomOf(photoId));
 
         assertThat(remover.removeGatheringPastFreeRetention(gatheringId, now)).isZero();
         assertThat(photoStatus(photoId)).isEqualTo("ready");

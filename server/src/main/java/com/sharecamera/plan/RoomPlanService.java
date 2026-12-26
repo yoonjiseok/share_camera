@@ -1,0 +1,399 @@
+package com.sharecamera.plan;
+
+import com.sharecamera.common.ApiException;
+import com.sharecamera.common.Db;
+import com.sharecamera.common.ErrorCode;
+import com.sharecamera.common.UuidV7;
+import com.sharecamera.config.AppProperties;
+import com.sharecamera.room.RoomService;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Every change of a room's plan (CLAUDE.md "선결제", "구독 시작", "구독 갱신", "구독 종료").
+ *
+ * <p>No payment provider is chosen yet. {@link #activatePrepaid}, {@link #startSubscription}
+ * and {@link #renewSubscription} are what a confirmed payment will call; until then only the
+ * {@code local} profile's dev controller reaches them. Never expose them on a public endpoint
+ * without that confirmation.
+ *
+ * <p>Transitions: free to prepaid, free to subscription, subscription to free (the paid
+ * period is over). A prepaid room stays prepaid. A subscribed room cannot become prepaid
+ * until its subscription ended.
+ *
+ * <p>Lock order everywhere: user row, room row, gathering rows. Upload completion holds the
+ * room row too, so a plan never changes under a photo that is being judged.
+ */
+@Service
+public class RoomPlanService {
+
+    private static final String EVENT_GATHERING_NAME = "행사";
+    private static final int LAST_YEAR = 9999;
+
+    /** A subscription the caller pays for. */
+    public record PaidSubscription(
+            UUID roomId, String roomName, Instant currentPeriodEnd, Instant cancelRequestedAt) {}
+
+    private final JdbcClient jdbc;
+    private final RoomService roomService;
+    private final RoomPlans plans;
+    private final AppProperties.Subscription config;
+
+    public RoomPlanService(JdbcClient jdbc, RoomService roomService, RoomPlans plans, AppProperties properties) {
+        this.jdbc = jdbc;
+        this.roomService = roomService;
+        this.plans = plans;
+        this.config = properties.subscription();
+    }
+
+    /**
+     * The room becomes a prepaid room for one event: an open gathering is closed, the event
+     * gathering is opened, every locked photo is unlocked and the room's links stay usable
+     * until the upload period ends.
+     *
+     * @param payerId the room's creator
+     */
+    @Transactional
+    public void activatePrepaid(UUID payerId, UUID roomId, String tier, LocalDate eventDate, Instant now) {
+        lockAsCreator(payerId, roomId);
+        RoomPlans.Terms terms = plans.terms(roomId);
+        if (terms.prepaid()) {
+            throw notAllowed("이미 선결제한 방이에요.");
+        }
+        if (!terms.free()) {
+            throw notAllowed("구독 중인 방은 선결제 방으로 바꿀 수 없어요. 구독이 끝난 뒤에 바꿔 주세요.");
+        }
+        if (tier == null) {
+            throw new ApiException(ErrorCode.VALIDATION, "인원 단계를 골라 주세요.");
+        }
+        plans.tierCap(tier);
+        requireNotPast(eventDate, now);
+
+        lockGatherings(roomId);
+        jdbc.sql("""
+                        UPDATE gatherings SET status = 'closed', ended_at = :now
+                         WHERE room_id = :roomId AND status = 'open'
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .update();
+        RoomPlans.Window window = plans.window(eventDate);
+        jdbc.sql("""
+                        UPDATE rooms
+                           SET plan = 'prepaid', prepaid_tier = :tier, event_date = :eventDate,
+                               upload_from = :from, upload_until = :until, keep_until = :keep,
+                               coverage_ended_at = NULL
+                         WHERE id = :id
+                        """)
+                .param("tier", tier)
+                .param("eventDate", eventDate)
+                .param("from", Db.ts(window.uploadFrom()))
+                .param("until", Db.ts(window.uploadUntil()))
+                .param("keep", Db.ts(window.keepUntil()))
+                .param("id", roomId)
+                .update();
+        jdbc.sql("""
+                        INSERT INTO gatherings (id, room_id, name, status, limit_exempt, is_event, started_at, photo_count)
+                        VALUES (:id, :roomId, :name, 'open', false, true, :now, 0)
+                        """)
+                .param("id", UuidV7.generate())
+                .param("roomId", roomId)
+                .param("name", EVENT_GATHERING_NAME)
+                .param("now", Db.ts(now))
+                .update();
+        unlockAll(roomId);
+        moveInvites(roomId, window.keepUntil(), now);
+    }
+
+    /**
+     * The creator moves the event, until the day before it (Korea time). The upload period,
+     * the retention and the room's links move with it.
+     */
+    @Transactional
+    public void changeEventDate(UUID userId, UUID roomId, LocalDate eventDate, Instant now) {
+        lockAsCreator(userId, roomId);
+        RoomPlans.Terms terms = requirePrepaid(roomId);
+        if (!RoomPlans.today(now).isBefore(terms.eventDate())) {
+            throw new ApiException(ErrorCode.EVENT_DATE_LOCKED, "행사 날짜는 행사 전날까지만 바꿀 수 있어요.");
+        }
+        requireNotPast(eventDate, now);
+        applyEventDate(roomId, eventDate, now);
+    }
+
+    /**
+     * Local preview and tests only: puts the event on any date, past ones included, so that
+     * every stage of a prepaid room can be looked at. The event gathering is reopened when
+     * the upload period is not over any more.
+     */
+    @Transactional
+    public void moveEventDateForPreview(UUID userId, UUID roomId, LocalDate eventDate, Instant now) {
+        lockAsCreator(userId, roomId);
+        requirePrepaid(roomId);
+        requireSaneDate(eventDate);
+        RoomPlans.Window window = applyEventDate(roomId, eventDate, now);
+        if (window.uploadUntil().isAfter(now)) {
+            jdbc.sql("""
+                            UPDATE gatherings SET status = 'open', ended_at = NULL
+                             WHERE room_id = :roomId AND is_event
+                            """)
+                    .param("roomId", roomId)
+                    .update();
+        }
+    }
+
+    /**
+     * The first period of a room's subscription was paid: every locked photo is unlocked and
+     * the room has no photo limit while it is subscribed.
+     *
+     * @param payerId the room's creator
+     */
+    @Transactional
+    public void startSubscription(UUID payerId, UUID roomId, Instant periodEnd, Instant now) {
+        lockAsCreator(payerId, roomId);
+        RoomPlans.Terms terms = plans.terms(roomId);
+        if (terms.prepaid()) {
+            throw notAllowed("선결제한 방은 구독 방으로 바꿀 수 없어요.");
+        }
+        if (!terms.free()) {
+            throw new ApiException(ErrorCode.ALREADY_SUBSCRIBED, "이미 구독 중인 방이에요.");
+        }
+        lockGatherings(roomId);
+        jdbc.sql("""
+                        INSERT INTO subscriptions (id, room_id, payer_id, status, current_period_end,
+                                                   created_at, updated_at)
+                        VALUES (:id, :roomId, :payerId, 'active', :periodEnd, :now, :now)
+                        """)
+                .param("id", UuidV7.generate())
+                .param("roomId", roomId)
+                .param("payerId", payerId)
+                .param("periodEnd", Db.ts(periodEnd))
+                .param("now", Db.ts(now))
+                .update();
+        jdbc.sql("UPDATE rooms SET plan = 'subscription', coverage_ended_at = NULL WHERE id = :id")
+                .param("id", roomId)
+                .update();
+        unlockAll(roomId);
+    }
+
+    /**
+     * A further period was paid. The period end only moves forward.
+     *
+     * @return false when the room has no subscription in force (it must be started again)
+     */
+    @Transactional
+    public boolean renewSubscription(UUID roomId, Instant periodEnd, Instant now) {
+        return jdbc.sql("""
+                        UPDATE subscriptions
+                           SET current_period_end = GREATEST(current_period_end, :periodEnd), updated_at = :now
+                         WHERE room_id = :roomId AND status = 'active'
+                        """)
+                        .param("periodEnd", Db.ts(periodEnd))
+                        .param("now", Db.ts(now))
+                        .param("roomId", roomId)
+                        .update()
+                == 1;
+    }
+
+    /**
+     * "해지": only the payer, who need not be a member any more. The subscription stays in
+     * force until its period ends. Asking again changes nothing.
+     */
+    @Transactional
+    public PaidSubscription requestCancel(UUID userId, UUID roomId, Instant now) {
+        roomService.lockRoom(roomId);
+        UUID payerId = jdbc.sql("SELECT payer_id FROM subscriptions WHERE room_id = :roomId AND status = 'active'")
+                .param("roomId", roomId)
+                .query((rs, n) -> Db.uuid(rs, "payer_id"))
+                .optional()
+                .orElse(null);
+        if (!userId.equals(payerId)) {
+            // Someone outside the room learns nothing about it.
+            if (payerId == null || !roomService.isMember(roomId, userId)) {
+                roomService.requireMember(roomId, userId);
+                throw new ApiException(ErrorCode.NOT_FOUND, "구독 중인 방이 아니에요.");
+            }
+            throw new ApiException(ErrorCode.FORBIDDEN, "결제한 사람만 해지할 수 있어요.");
+        }
+        jdbc.sql("""
+                        UPDATE subscriptions SET cancel_requested_at = :now, updated_at = :now
+                         WHERE room_id = :roomId AND status = 'active' AND cancel_requested_at IS NULL
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .update();
+        return paidBy(userId).stream()
+                .filter(subscription -> subscription.roomId().equals(roomId))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "구독 중인 방이 아니에요."));
+    }
+
+    /** The subscriptions in force that the person pays for. */
+    public List<PaidSubscription> paidBy(UUID userId) {
+        return jdbc.sql("""
+                        SELECT s.room_id, r.name, s.current_period_end, s.cancel_requested_at
+                          FROM subscriptions s JOIN rooms r ON r.id = s.room_id
+                         WHERE s.payer_id = :userId AND s.status = 'active'
+                         ORDER BY s.created_at, s.id
+                        """)
+                .param("userId", userId)
+                .query((rs, n) -> new PaidSubscription(
+                        Db.uuid(rs, "room_id"),
+                        rs.getString("name"),
+                        Db.instant(rs, "current_period_end"),
+                        Db.instant(rs, "cancel_requested_at")))
+                .list();
+    }
+
+    /**
+     * Hourly: subscriptions whose paid period is over, past the slack for late renewals,
+     * expire. The room is free from now: new photos are limited, photos uploaded before stay
+     * as they are, and the grace period starts.
+     *
+     * @return number of subscriptions that expired
+     */
+    @Transactional
+    public int expireEndedSubscriptions(Instant now) {
+        Instant cutoff = now.minus(config.periodEndSlack());
+        List<UUID> roomIds = jdbc.sql("""
+                        SELECT room_id FROM subscriptions
+                         WHERE status = 'active' AND current_period_end <= :cutoff
+                         ORDER BY room_id
+                        """)
+                .param("cutoff", Db.ts(cutoff))
+                .query((rs, n) -> Db.uuid(rs, "room_id"))
+                .list();
+        int expired = 0;
+        for (UUID roomId : roomIds) {
+            roomService.lockRoom(roomId);
+            // Checked again under the lock: a renewal may just have arrived.
+            if (expire(roomId, cutoff, now)) {
+                expired++;
+            }
+        }
+        return expired;
+    }
+
+    /** Local preview and tests only: ends the room's subscription without waiting for the period. */
+    @Transactional
+    public void expireNowForPreview(UUID userId, UUID roomId, Instant now) {
+        lockAsCreator(userId, roomId);
+        if (!expire(roomId, null, now)) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "구독 중인 방이 아니에요.");
+        }
+    }
+
+    /** @param cutoff only a period that ended by then; null for any */
+    private boolean expire(UUID roomId, Instant cutoff, Instant now) {
+        int changed = jdbc.sql("""
+                        UPDATE subscriptions SET status = 'expired', updated_at = :now
+                         WHERE room_id = :roomId AND status = 'active'
+                           AND (CAST(:cutoff AS timestamptz) IS NULL OR current_period_end <= :cutoff)
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .param("cutoff", cutoff == null ? null : Db.ts(cutoff), java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        if (changed == 0) {
+            return false;
+        }
+        jdbc.sql("UPDATE rooms SET plan = 'free', coverage_ended_at = :now WHERE id = :id")
+                .param("now", Db.ts(now))
+                .param("id", roomId)
+                .update();
+        return true;
+    }
+
+    /** Locks the payer and the room; refuses anyone but the room's creator. */
+    private void lockAsCreator(UUID userId, UUID roomId) {
+        // The user row lock keeps a withdrawal from passing while its payment is being applied.
+        boolean active = !jdbc.sql("SELECT id FROM users WHERE id = :id AND status = 'active' FOR NO KEY UPDATE")
+                .param("id", userId)
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list()
+                .isEmpty();
+        if (!active) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
+        }
+        roomService.lockRoom(roomId);
+        roomService.requireMember(roomId, userId);
+        if (!roomService.isCreator(roomId, userId)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "방을 만든 사람만 할 수 있어요.");
+        }
+    }
+
+    private RoomPlans.Terms requirePrepaid(UUID roomId) {
+        RoomPlans.Terms terms = plans.terms(roomId);
+        if (!terms.prepaid()) {
+            throw notAllowed("선결제 방이 아니에요.");
+        }
+        return terms;
+    }
+
+    private static void requireNotPast(LocalDate eventDate, Instant now) {
+        requireSaneDate(eventDate);
+        if (eventDate.isBefore(RoomPlans.today(now))) {
+            throw new ApiException(ErrorCode.VALIDATION, "행사 날짜는 오늘이나 그 뒤로 정해 주세요.");
+        }
+    }
+
+    private static void requireSaneDate(LocalDate eventDate) {
+        if (eventDate == null || eventDate.getYear() < 1 || eventDate.getYear() > LAST_YEAR) {
+            throw new ApiException(ErrorCode.VALIDATION, "행사 날짜를 정해 주세요.");
+        }
+    }
+
+    private RoomPlans.Window applyEventDate(UUID roomId, LocalDate eventDate, Instant now) {
+        RoomPlans.Window window = plans.window(eventDate);
+        jdbc.sql("""
+                        UPDATE rooms
+                           SET event_date = :eventDate, upload_from = :from, upload_until = :until, keep_until = :keep
+                         WHERE id = :id
+                        """)
+                .param("eventDate", eventDate)
+                .param("from", Db.ts(window.uploadFrom()))
+                .param("until", Db.ts(window.uploadUntil()))
+                .param("keep", Db.ts(window.keepUntil()))
+                .param("id", roomId)
+                .update();
+        moveInvites(roomId, window.keepUntil(), now);
+        return window;
+    }
+
+    /**
+     * A prepaid room's link is valid until its photos are deleted: after the upload period people
+     * still come in to look and download, or to come back with their password. Replaced links
+     * stay dead.
+     */
+    private void moveInvites(UUID roomId, Instant expiresAt, Instant now) {
+        jdbc.sql("""
+                        UPDATE invites SET expires_at = :expiresAt
+                         WHERE room_id = :roomId AND revoked_at IS NULL AND expires_at > :now
+                        """)
+                .param("expiresAt", Db.ts(expiresAt))
+                .param("roomId", roomId)
+                .param("now", Db.ts(now))
+                .update();
+    }
+
+    private void lockGatherings(UUID roomId) {
+        jdbc.sql("SELECT id FROM gatherings WHERE room_id = :roomId ORDER BY id FOR UPDATE")
+                .param("roomId", roomId)
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list();
+    }
+
+    private void unlockAll(UUID roomId) {
+        jdbc.sql("UPDATE photos SET locked = false, lock_expires_at = NULL WHERE room_id = :roomId AND locked")
+                .param("roomId", roomId)
+                .update();
+    }
+
+    private static ApiException notAllowed(String message) {
+        return new ApiException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, message);
+    }
+}

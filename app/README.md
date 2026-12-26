@@ -6,8 +6,8 @@ is `../CLAUDE.md`. There is no native app.
 Built: joining from a link without a login, Kakao web login and linking (to create a room, or to
 come back on another device), the optional 6-digit password, rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
 upload queue, album (filter, sort, viewer, hearts, remove), saving originals, limit / lock /
-deletion banners, report and block.
-Still on the old model until the server changes: the personal subscription screen (dev stand-in).
+deletion banners, report and block, and the three kinds of room (free, prepaid event,
+subscription). No payment provider is connected, so there is no checkout and no price.
 
 ## Setup
 
@@ -34,6 +34,26 @@ Read at build time. Never commit real values.
 | `EXPO_PUBLIC_TERMS_URL` | Terms of service address | unset (no link) |
 
 Title, meta tags and `lang` are in `public/index.html`.
+
+## Room plans
+
+- Every number shown comes from `GET /v1/plans`; `src/plan/wording.ts` only words it.
+- `src/app/new-room.tsx` asks for a name and a kind. The room is always created free, then the
+  plan step (`src/app/rooms/[roomId]/plan.tsx`) applies the other kind. Only the creator can.
+- Changing a plan without payment uses the `/v1/dev` endpoints (`devPlans` in `src/api/index.ts`),
+  which only a server with the `local` profile has. It exists in development builds only
+  (`__DEV__`: `npm start`, or `expo export --dev`). In a production export the button is disabled
+  ("결제 준비 중이에요") and the `/v1/dev` addresses are not in the bundle. Check after a build:
+  `grep -r "/v1/dev" dist` prints nothing.
+- A prepaid room's room screen is its event album (`src/album/AlbumView.tsx`). Before / during /
+  after the upload period and the D-day are worked out in Korean dates (`src/plan/dates.ts`);
+  this is display only, the server decides what it accepts.
+- To see the stages locally, move the event with
+  `PUT /v1/dev/rooms/{id}/prepaid/event-date`; end a subscription with
+  `POST /v1/dev/rooms/{id}/subscription/expire`.
+- Big rooms: the photo grid is virtualized and paged (60 a page), rooms with more than 8 members
+  get a searchable member picker instead of chips. The member list itself is not paged by the
+  API.
 
 ## Session
 
@@ -86,7 +106,8 @@ Web Locks), `thumbnails.ts` (two JPEG copies, one photo at a time).
 - Items and files survive a reload or a closed tab; sending resumes when the site is opened again.
 - Failures are retried with a growing delay (2 s doubling, up to 5 min); coming back online or to
   the page retries at once.
-- A photo whose upload window is over, or that the browser cannot decode (HEIC outside Safari), is
+- A photo whose upload window is over, that an event room refuses (upload period, photo caps;
+  with the server's sentence), or that the browser cannot decode (HEIC outside Safari), is
   dropped with a message naming it.
 
 ## Saving originals

@@ -61,6 +61,8 @@ function RootStack() {
     const stopListening = onPhotoUploaded((gatheringId) => {
       void queryClient.invalidateQueries({ queryKey: ['gathering', gatheringId] });
       void queryClient.invalidateQueries({ queryKey: ['photos', gatheringId] });
+      // An event room counts its photos.
+      void queryClient.invalidateQueries({ queryKey: ['room'] });
     });
     return () => {
       stopSending();
@@ -84,7 +86,8 @@ function RootStack() {
         <Stack.Screen name="rooms/[roomId]/index" />
         <Stack.Screen name="rooms/[roomId]/invite" />
         <Stack.Screen name="rooms/[roomId]/manage" />
-        <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="rooms/[roomId]/plan" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="new-room" options={{ presentation: 'modal' }} />
         <Stack.Screen name="gatherings/[gatheringId]/index" />
         <Stack.Screen name="gatherings/[gatheringId]/import" />
         <Stack.Screen name="settings" />

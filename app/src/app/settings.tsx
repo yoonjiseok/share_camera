@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 
 import { api } from '../api';
-import { errorMessage, serverMessage } from '../api/errors';
+import { ApiError, errorMessage, serverMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { startKakaoLogin } from '../auth/kakao';
 import { config } from '../config';
@@ -22,8 +22,9 @@ import {
   Sheet,
   SheetItem,
 } from '../ui/components';
-import { formatDate } from '../ui/format';
 import { legalLinks } from '../ui/LegalLinks';
+import { dayOf } from '../plan/dates';
+import { useCancelSubscription } from '../plan/useCancelSubscription';
 import { PinPrompt } from '../ui/PinPrompt';
 import { ProfileFields } from '../ui/ProfileFields';
 import { GUTTER, spacing, type } from '../ui/theme';
@@ -45,7 +46,12 @@ export default function SettingsScreen() {
   const [offeringPin, setOfferingPin] = useState(false);
 
   const blocks = useQuery({ queryKey: ['blocks'], queryFn: api.listBlocks });
-  const subscription = useQuery({ queryKey: ['mySubscription'], queryFn: api.getMySubscription });
+  // Rooms the caller pays for, and which of them they are still in.
+  const paid = useQuery({ queryKey: ['mySubscriptions'], queryFn: api.listMySubscriptions });
+  const rooms = useQuery({ queryKey: ['rooms'], queryFn: api.listRooms });
+  const { confirmCancel, cancelling } = useCancelSubscription();
+  // The server's sentence when withdrawing is refused because a room is being paid for.
+  const [stillPaying, setStillPaying] = useState<string | null>(null);
   const unblock = useMutation({
     mutationFn: (userId: string) => api.setBlocked(userId, false),
     onSuccess: () => {
@@ -114,6 +120,10 @@ export default function SettingsScreen() {
             await deleteAccount();
           } catch (error) {
             setLeaving(false);
+            if (error instanceof ApiError && error.code === 'SUBSCRIPTION_ACTIVE') {
+              void paid.refetch();
+              return setStillPaying(serverMessage(error));
+            }
             Alert.alert('탈퇴하지 못했어요', errorMessage(error));
           }
         },
@@ -122,14 +132,8 @@ export default function SettingsScreen() {
   }
 
   const blocked = blocks.data?.users ?? [];
-  const mine = subscription.data;
-  const subscriptionLabel = !mine
-    ? ''
-    : mine.status === 'active'
-      ? `구독 중${mine.currentPeriodEnd ? ` · ${formatDate(mine.currentPeriodEnd)}까지` : ''}`
-      : mine.status === 'expired'
-        ? '구독이 끝났어요'
-        : '무료';
+  const subscriptions = paid.data?.subscriptions ?? [];
+  const isMember = (roomId: string) => rooms.data?.rooms.some((room) => room.id === roomId) ?? false;
 
   return (
     <Screen>
@@ -194,22 +198,45 @@ export default function SettingsScreen() {
           </>
         )}
 
-        <SectionTitle>구독</SectionTitle>
-        <Section>
-          {/* Status here; the subscription screen has subscribe, restore and how to cancel. */}
-          <Row last label="내 구독" onPress={() => router.push('/paywall')}>
-            <View style={{ flex: 1, paddingVertical: spacing.md }}>
-              <Text style={type.body}>내 구독</Text>
-              <Text style={type.caption}>
-                {mine?.status === 'active'
-                  ? '내가 들어가 있는 모든 방이 장수 제한 없이 보관돼요'
-                  : '구독, 구매 복원, 해지 방법을 볼 수 있어요'}
-              </Text>
-            </View>
-            <Text style={type.caption}>{subscriptionLabel}</Text>
-            <Chevron />
-          </Row>
-        </Section>
+        {subscriptions.length > 0 && (
+          <>
+            <SectionTitle>결제 중인 방</SectionTitle>
+            <Section>
+              {subscriptions.map((item, index) => (
+                <Row key={item.roomId} last={index === subscriptions.length - 1}>
+                  <View style={{ flex: 1, minWidth: 0, paddingVertical: spacing.md }}>
+                    <Text numberOfLines={1} style={type.body}>
+                      {item.roomName}
+                    </Text>
+                    <Text style={type.caption}>
+                      {item.cancelRequestedAt ? '해지함 · ' : '구독 · '}
+                      {dayOf(item.currentPeriodEnd)}까지
+                    </Text>
+                  </View>
+                  {isMember(item.roomId) && (
+                    <Button
+                      title="방 보기"
+                      label={`${item.roomName} 방 보기`}
+                      variant="outline"
+                      size="sm"
+                      onPress={() => router.push(`/rooms/${item.roomId}`)}
+                    />
+                  )}
+                  {!item.cancelRequestedAt && (
+                    <Button
+                      title="해지"
+                      label={`${item.roomName} 구독 해지`}
+                      variant="text"
+                      size="sm"
+                      disabled={cancelling}
+                      onPress={() => confirmCancel(item.roomId, item.currentPeriodEnd)}
+                    />
+                  )}
+                </Row>
+              ))}
+            </Section>
+          </>
+        )}
 
         <SectionTitle>차단한 친구</SectionTitle>
         <Section>
@@ -279,6 +306,22 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
 
+      <Sheet visible={stillPaying !== null} title="아직 탈퇴할 수 없어요" onClose={() => setStillPaying(null)}>
+        <Text style={[type.caption, { marginBottom: spacing.sm }]}>{stillPaying}</Text>
+        {subscriptions
+          .filter((item) => !item.cancelRequestedAt)
+          .map((item) => (
+            <SheetItem
+              key={item.roomId}
+              title={isMember(item.roomId) ? `${item.roomName} 방으로 가기` : `${item.roomName} 구독 해지`}
+              onPress={() => {
+                setStillPaying(null);
+                if (isMember(item.roomId)) router.push(`/rooms/${item.roomId}`);
+                else confirmCancel(item.roomId, item.currentPeriodEnd);
+              }}
+            />
+          ))}
+      </Sheet>
       <PinPrompt visible={choosingPin} onClose={() => setChoosingPin(false)} />
       <Sheet visible={offeringPin} title="로그아웃하면 돌아올 수 없어요" onClose={() => setOfferingPin(false)}>
         <Text style={[type.caption, { marginBottom: spacing.sm }]}>

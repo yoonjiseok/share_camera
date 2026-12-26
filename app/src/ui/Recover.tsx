@@ -10,6 +10,7 @@ import { PIN_LENGTH } from '../auth/pin';
 import { Avatar, Button, Header, Row, Screen } from './components';
 import { Icon } from './Icon';
 import { PinField } from './PinField';
+import { SearchField } from './SearchField';
 import { colors, GUTTER, spacing, type } from './theme';
 
 type Props = {
@@ -20,6 +21,9 @@ type Props = {
   // The invite stopped working meanwhile.
   onGone: () => void;
 };
+
+const SEARCH_FROM = 8;
+const SHOWN_MEMBERS = 30;
 
 const isGone = (error: unknown) =>
   error instanceof ApiError && (error.code === 'NOT_FOUND' || error.code === 'INVITE_INVALID');
@@ -60,6 +64,10 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
   }
 
   const list = members.data?.members ?? [];
+  // A big event: find yourself by name rather than scrolling past hundreds.
+  const [search, setSearch] = useState('');
+  const matches = list.filter((member) => (member.nickname ?? '').toLowerCase().includes(search.trim().toLowerCase()));
+  const shown = matches.slice(0, SHOWN_MEMBERS);
 
   return (
     <Screen>
@@ -79,13 +87,14 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
         ) : (
           <View>
             <Text style={type.label}>내 닉네임을 골라 주세요</Text>
-            {list.map((member, index) => {
+            {list.length > SEARCH_FROM && <SearchField label="닉네임 검색" value={search} onChange={setSearch} />}
+            {shown.map((member, index) => {
               const selected = member.id === chosen;
               const name = member.nickname ?? '새 친구';
               return (
                 <Row
                   key={member.id}
-                  last={index === list.length - 1}
+                  last={index === shown.length - 1}
                   label={selected ? `${name}, 선택됨` : name}
                   onPress={() => {
                     if (selected) return;
@@ -101,6 +110,11 @@ export function Recover({ code, roomName, onBack, onJoined, onGone }: Props) {
                 </Row>
               );
             })}
+            {matches.length > shown.length && (
+              <Text style={[type.small, { paddingTop: spacing.sm }]}>
+                {matches.length - shown.length}명이 더 있어요. 닉네임을 검색해 주세요.
+              </Text>
+            )}
           </View>
         )}
 

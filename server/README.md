@@ -5,9 +5,9 @@ The binding spec is `../CLAUDE.md`. The API contract is `openapi.yaml`; the web 
 
 Scope: participants without login, the optional 6-digit password to come back, Kakao web login and
 linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out own photos, reports and
-blocks, the free limit with locking, per-person subscriptions (RevenueCat webhook and
-reconciliation; to be replaced by per-room payment), rate limits, disconnecting Kakao on
-withdrawal, and the scheduled jobs.
+blocks, room plans (free, prepaid, subscription) with their limits and member caps, rate
+limits, disconnecting Kakao on withdrawal, and the scheduled jobs. No payment provider is
+connected yet (see "Room plans").
 
 Photo files never pass through this server. The browser uploads to and downloads from the storage
 with short-lived presigned URLs; the server keeps the information and decides who may see what.
@@ -41,8 +41,6 @@ No secret lives in the repository. Set these in the environment (or a secret sto
 | `STORAGE_SECRET_ACCESS_KEY` | Secret of that token | `<STORAGE_SECRET_ACCESS_KEY>` |
 | `STORAGE_REGION` | Signing region (optional, default `auto`, which is what R2 expects) | `auto` |
 | `STORAGE_PUBLIC_ENDPOINT` | Optional. Host put into presigned URLs when clients reach the storage under another address than the server does. Only the local preview needs it | `http://localhost:9000` |
-| `REVENUECAT_WEBHOOK_AUTH` | Optional. The `Authorization` header value configured for the webhook in RevenueCat. Unset = every webhook call is rejected | `<REVENUECAT_WEBHOOK_AUTH>` |
-| `REVENUECAT_API_KEY` | Optional. RevenueCat secret API key (REST v1) for the reconciliation job. Unset = the job does nothing | `<REVENUECAT_API_KEY>` |
 | `CORS_ALLOWED_ORIGINS` | Optional. Comma-separated origins, other than the API's own, that may call with the cookie. Leave unset when the web page is on the same domain. If set on a deployed server behind a TLS proxy, include the site's own origin too | `https://<OTHER_WEB_HOST>` |
 | `OPERATOR_WEBHOOK_URL` | Optional. Incoming-webhook URL that receives `{"text": "..."}` for every photo report and for a provider disconnect that was given up. Unset = reports are only stored, a given-up disconnect is only logged | `https://<OPERATOR_WEBHOOK_HOST>/<PATH>` |
 | `KAKAO_ADMIN_KEY` | Optional. Kakao app admin key, used to unlink a withdrawing user from the Kakao app. Unset = no Kakao unlink | `<KAKAO_ADMIN_KEY>` |
@@ -61,12 +59,25 @@ The server never logs login identifiers, Kakao codes, refresh tokens, passwords 
 - A Kakao unlink that fails does not fail the withdrawal. It is queued in `provider_unlinks` and retried
   every hour; after 7 days it is given up: the stored id is erased, an error is logged and the operator
   webhook is told.
-- **RevenueCat** (until per-room payment replaces it): a subscription belongs to a person. Webhook URL
-  `https://<API_HOST>/v1/webhooks/revenuecat`, with the Authorization header value set to
-  `REVENUECAT_WEBHOOK_AUTH`. Fields read from each event: `id`, `type`, `app_user_id` (our user id), `store`,
-  `product_id`, `original_transaction_id`, `expiration_at_ms`. Events of an unknown or withdrawn user are
-  answered with 200 and stay in `subscription_events` with `processed_at IS NULL`. Reconciliation (when
-  `REVENUECAT_API_KEY` is set) calls `GET {revenuecat-api-url}/subscribers/{our user id}`.
+- **Payment provider**: none chosen, none connected.
+
+## Room plans
+
+A room is `free`, `prepaid` or `subscription` (`rooms.plan`); the rules are in `CLAUDE.md` "요금제 규칙".
+Every change of a plan is a method of `plan.RoomPlanService`:
+
+| Method | Change |
+| --- | --- |
+| `activatePrepaid(payer, room, tier, eventDate)` | free → prepaid. Closes an open gathering, opens the event gathering, unlocks locked photos, sets the upload window and keep-until, extends usable invite links to the end of the window |
+| `startSubscription(payer, room, periodEnd)` | free → subscription. Unlocks locked photos, clears the previous end |
+| `renewSubscription(room, periodEnd)` | moves the period end forward; `false` when nothing is in force |
+| `requestCancel(user, room)` | payer only; stays in force until the period end (`POST /v1/rooms/{roomId}/subscription/cancel`) |
+| `expireEndedSubscriptions()` | subscription → free once the period plus the slack is over; starts the grace |
+| `changeEventDate(creator, room, eventDate)` | prepaid, until the day before the event (`PUT /v1/rooms/{roomId}/event-date`) |
+
+A prepaid room stays prepaid. `activatePrepaid`, `startSubscription` and `renewSubscription` are what a
+confirmed payment will call. Until then only the `local` profile's dev endpoints reach them: **do not put them
+on a public endpoint without checking the payment with the provider.**
 
 ## Sessions
 
@@ -118,7 +129,11 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | --- | --- | --- |
 | `app.pin.iterations` (not in `CLAUDE.md`) | `600000` | `APP_PIN_ITERATIONS` |
 | `app.pin.max-failures` / `lockout` | `5` / `10m` | `APP_PIN_MAXFAILURES` / `APP_PIN_LOCKOUT` |
-| `app.room.max-members` | `10` | `APP_ROOM_MAXMEMBERS` |
+| `app.room.free-max-members` / `subscription-max-members` | `10` / `30` | `APP_ROOM_FREEMAXMEMBERS` / `APP_ROOM_SUBSCRIPTIONMAXMEMBERS` |
+| `app.prepaid.small-max-members` / `medium-max-members` / `large-max-members` | `50` / `150` / `300` | `APP_PREPAID_SMALLMAXMEMBERS` / `APP_PREPAID_MEDIUMMAXMEMBERS` / `APP_PREPAID_LARGEMAXMEMBERS` |
+| `app.prepaid.max-photos` / `max-photos-per-uploader` (safety caps) | `10000` / `300` | `APP_PREPAID_MAXPHOTOS` / `APP_PREPAID_MAXPHOTOSPERUPLOADER` |
+| `app.prepaid.upload-days-before` / `upload-days-after` (Korean dates) | `1` / `15` | `APP_PREPAID_UPLOADDAYSBEFORE` / `APP_PREPAID_UPLOADDAYSAFTER` |
+| `app.prepaid.retention` (after the upload period) / `deletion-notice` | `90d` / `14d` | `APP_PREPAID_RETENTION` / `APP_PREPAID_DELETIONNOTICE` |
 | `app.invite.expiry` | `7d` | `APP_INVITE_EXPIRY` |
 | `app.gathering.auto-close-after` | `3h` | `APP_GATHERING_AUTOCLOSEAFTER` |
 | `app.gathering.auto-close-check-interval` | `PT5M` | `APP_GATHERING_AUTOCLOSECHECKINTERVAL` |
@@ -131,10 +146,8 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.limit.pending-retention` | `7d` | `APP_LIMIT_PENDINGRETENTION` |
 | `app.limit.approaching-at` ("한도 임박" banner) | `80` | `APP_LIMIT_APPROACHINGAT` |
 | `app.gathering.import-window` (uploads after a gathering ended) | `24h` | `APP_GATHERING_IMPORTWINDOW` |
-| `app.subscription.price-krw` | `3900` | `APP_SUBSCRIPTION_PRICEKRW` |
-| `app.subscription.grace` (after a room stopped being a subscribed room) | `30d` | `APP_SUBSCRIPTION_GRACE` |
-| `app.subscription.period-end-slack` (not in `CLAUDE.md`) | `1h` | `APP_SUBSCRIPTION_PERIODENDSLACK` |
-| `app.subscription.reconcile-interval` / `reconcile-lapsed-window` (not in `CLAUDE.md`) | `PT1H` / `3d` | `APP_SUBSCRIPTION_RECONCILEINTERVAL` / `APP_SUBSCRIPTION_RECONCILELAPSEDWINDOW` |
+| `app.subscription.grace` (after a room's subscription ended) | `30d` | `APP_SUBSCRIPTION_GRACE` |
+| `app.subscription.period-end-slack` / `transition-check-interval` | `1h` / `PT1H` | `APP_SUBSCRIPTION_PERIODENDSLACK` / `APP_SUBSCRIPTION_TRANSITIONCHECKINTERVAL` |
 | `app.auth.unlink.retry-interval` / `give-up-after` (not in `CLAUDE.md`) | `PT1H` / `7d` | `APP_AUTH_UNLINK_RETRYINTERVAL` / `APP_AUTH_UNLINK_GIVEUPAFTER` |
 | `app.backup.cron` / `prefix` / `keep` / `pg-dump-path` (not in `CLAUDE.md`) | `0 30 3 * * *` (KST) / `db-exports/` / `14` / `pg_dump` | `APP_BACKUP_CRON` / `APP_BACKUP_PREFIX` / `APP_BACKUP_KEEP` / `APP_BACKUP_PGDUMPPATH` |
 | `app.jobs.daily-cron` / `daily-zone` | `0 0 4 * * *` / `Asia/Seoul` | `APP_JOBS_DAILYCRON` / `APP_JOBS_DAILYZONE` |
@@ -146,13 +159,13 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 
 | When | Job | Class |
 | --- | --- | --- |
-| every 5 min | close gatherings 3 hours after their last photo | `GatheringAutoCloseJob` |
+| every 5 min | close gatherings 3 hours after their last photo (not event gatherings); close the event gatherings of prepaid rooms whose upload period is over | `GatheringAutoCloseJob` |
 | every hour | delete the files queued in `storage_deletions` from the storage | `StorageDeletionJob` |
-| every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; rooms left without a subscriber get `coverage_ended_at` | `SubscriptionTransitionJob` |
-| every hour | re-check subscriptions at or past their period end against RevenueCat, so a missed webhook does not end a paid subscription (off without `REVENUECAT_API_KEY`) | `SubscriptionReconcileJob` |
+| every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; the room becomes free and gets `coverage_ended_at` | `SubscriptionExpiryJob` |
 | every hour | retry Kakao unlinks that failed at withdrawal | `ProviderUnlinkJob` |
 | daily 04:00 KST | remove locked photos whose `lock_expires_at` has passed | `DailyPhotoJobs` |
-| daily 04:00 KST | rooms without a subscriber: remove photos of gatherings that ended more than 30 days ago. Skipped for 30 days after the room stopped being a subscribed room | `DailyPhotoJobs` |
+| daily 04:00 KST | free rooms: remove photos of gatherings that ended more than 30 days ago. Skipped for 30 days after a room's subscription ended | `DailyPhotoJobs` |
+| daily 04:00 KST | prepaid rooms past `keep_until`: remove all their photos | `DailyPhotoJobs` |
 | daily 04:00 KST | delete rows pending for more than 7 days | `DailyPhotoJobs` |
 | daily 03:30 KST | beta only (`DB_EXPORT_ENABLED=true`): `pg_dump` the database, upload it to the storage bucket under `db-exports/`, queue all but the 14 newest dumps for deletion | `DbExportJob` |
 
@@ -193,8 +206,12 @@ machine. The server runs with the Spring profile `local`, which adds:
   override with `CORS_ALLOWED_ORIGINS`), and a refresh cookie without `Secure`. The page must call the
   API under the same host name it was opened with (`localhost` with `localhost`), or the browser treats it
   as another site and does not send the cookie
-- `POST /v1/dev/me/subscription` with body `{"active": true|false}`: switches the caller's own subscription on
-  (30 days; locked photos of all their rooms unlock) or off (expired at once), to try the paywall flow
+- plan switches without a payment, for the creator of the room (each answers the room, as `GET /v1/rooms/{roomId}`):
+  - `POST /v1/dev/rooms/{roomId}/prepaid` `{"tier": "small|medium|large", "eventDate": "YYYY-MM-DD"}`
+  - `PUT /v1/dev/rooms/{roomId}/prepaid/event-date` `{"eventDate": "YYYY-MM-DD"}`: any date, past ones included,
+    to see before / during / after the upload period and the deletion notice (nightly jobs still run at 04:00)
+  - `POST /v1/dev/rooms/{roomId}/subscription`: subscribes for 30 days
+  - `POST /v1/dev/rooms/{roomId}/subscription/expire`: ends it now
 
 **Never start a deployed server with the `local` profile: it lets anyone log in as anyone.** Without the profile
 these do not exist (a test checks this). All ports below are bound to `127.0.0.1` only.
@@ -242,7 +259,7 @@ docker run --rm --name sharecamera-preview-server --network sharecamera-preview 
 
 `STORAGE_PUBLIC_ENDPOINT` is what makes the presigned URLs usable from the browser: the server talks to MinIO
 as `sharecamera-preview-minio:9000`, the browser as `localhost:9000`.
-The operator webhook, the RevenueCat webhook and reconciliation, the Kakao unlink
+The operator webhook, the Kakao unlink
 and the database export are off in this setup (their variables are unset).
 
 Stop and remove everything:
@@ -302,7 +319,7 @@ in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the
 - `com.sharecamera.room`, `invite`, `gathering` — rooms, invite links and joining, gatherings
 - `com.sharecamera.photo` — upload flow, album, hearts, removal (`PhotoRemover` is the only code that removes photos), daily jobs
 - `com.sharecamera.storage` — presigned URLs, existence check, the file deletion job (the only code that deletes files)
-- `com.sharecamera.subscription` — per-person subscriptions, which rooms they cover (`RoomCoverage`), RevenueCat webhook and reconciliation, expiry
+- `com.sharecamera.plan` — room plans: rules and caps (`RoomPlans`), every change of a plan (`RoomPlanService`), expiry
 - `com.sharecamera.backup` — beta database export
 - `com.sharecamera.report`, `block` — reports (operator is notified at once) and blocks
 - `com.sharecamera.local` — local preview helpers, active only with the Spring profile `local`

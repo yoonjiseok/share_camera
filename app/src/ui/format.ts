@@ -16,8 +16,3 @@ export function formatDateTime(iso: string): string {
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
 }
-
-// "월 3,900원"
-export function formatMonthlyPrice(priceKrw: number): string {
-  return `월 ${priceKrw.toLocaleString('ko-KR')}원`;
-}

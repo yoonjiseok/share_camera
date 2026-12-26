@@ -3,7 +3,6 @@ package com.sharecamera.photo;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
-import com.sharecamera.subscription.RoomCoverage;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -33,6 +32,8 @@ public class PhotoRemover {
     public static final String REASON_FREE_RETENTION = "free_retention";
     public static final String REASON_PENDING_EXPIRED = "pending_expired";
     public static final String REASON_MERGED_DUPLICATE = "merged_duplicate";
+    public static final String REASON_PREPAID_RETENTION = "prepaid_retention";
+    public static final String REASON_OVER_CAP = "over_cap";
 
     private record Target(
             UUID id,
@@ -100,6 +101,19 @@ public class PhotoRemover {
         return removed;
     }
 
+    /**
+     * Upload completion over a prepaid room's safety cap: the photo is refused, so the pending
+     * row is taken out and what was uploaded for it is queued for deletion.
+     */
+    @Transactional
+    public boolean removeRefused(UUID photoId, UUID uploaderId, Instant now) {
+        return removeIf(
+                photoId,
+                REASON_OVER_CAP,
+                now,
+                target -> target.status().equals("pending") && target.uploaderId().equals(uploaderId));
+    }
+
     /** Daily job: ids of locked photos whose lock_expires_at has passed. */
     public List<UUID> findExpiredLocked(Instant now) {
         return jdbc.sql("""
@@ -114,7 +128,7 @@ public class PhotoRemover {
 
     /**
      * Removes one photo found by {@link #findExpiredLocked}. The photo may have been
-     * unlocked by a subscription since it was found, so the condition is checked again on
+     * unlocked by a payment for the room since it was found, so the condition is checked again on
      * the locked row.
      */
     @Transactional
@@ -131,14 +145,14 @@ public class PhotoRemover {
 
     /**
      * "The gathering g (of room r) is due for the free retention": closed longer ago than the
-     * free retention, in a room that is not a subscribed room and, if it was one before, has
-     * been without a subscriber for longer than the grace period.
+     * free retention, in a free room which, if it was subscribed before, has been free for
+     * longer than the grace period.
      */
     private static final String PAST_FREE_RETENTION_SQL = """
             g.status = 'closed' AND g.ended_at <= :cutoff
-            AND NOT %s
+            AND r.plan = 'free'
             AND (r.coverage_ended_at IS NULL OR r.coverage_ended_at <= :graceCutoff)
-            """.formatted(RoomCoverage.SUBSCRIBED_SQL.formatted("r.id"));
+            """;
 
     /**
      * Daily job: closed gatherings that still have photos and are due for the free retention
@@ -160,7 +174,7 @@ public class PhotoRemover {
 
     /**
      * Removes all photos of one gathering found by {@link #findGatheringsPastFreeRetention}.
-     * Takes the room lock that the start of a room's coverage also takes, then checks again
+     * Takes the room lock that a change of the room's plan also takes, then checks again
      * that the gathering is still due.
      *
      * @return number of photos removed
@@ -209,6 +223,64 @@ public class PhotoRemover {
         }
         jdbc.sql("UPDATE gatherings SET photo_count = 0 WHERE id = :id")
                 .param("id", gatheringId)
+                .update();
+        return removed.size();
+    }
+
+    /** "This prepaid room is past its retention": only a prepaid room, and only from keep_until. */
+    private static final String PAST_KEEP_UNTIL_SQL = "plan = 'prepaid' AND keep_until <= :now";
+
+    /** Daily job: prepaid rooms past keep_until that still have photos. */
+    public List<UUID> findRoomsPastKeepUntil(Instant now) {
+        return jdbc.sql("""
+                        SELECT r.id FROM rooms r
+                         WHERE %s
+                           AND EXISTS (SELECT 1 FROM photos p WHERE p.room_id = r.id AND p.status <> 'removed')
+                         ORDER BY r.keep_until, r.id
+                        """.formatted(PAST_KEEP_UNTIL_SQL))
+                .param("now", Db.ts(now))
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list();
+    }
+
+    /**
+     * Removes all photos of one room found by {@link #findRoomsPastKeepUntil}. The event may
+     * have been moved since, so the condition is checked again on the locked room row.
+     *
+     * @return number of photos removed
+     */
+    @Transactional
+    public int removeRoomPastKeepUntil(UUID roomId, Instant now) {
+        boolean stillDue = !jdbc.sql(
+                        "SELECT id FROM rooms WHERE id = :id AND %s FOR UPDATE".formatted(PAST_KEEP_UNTIL_SQL))
+                .param("id", roomId)
+                .param("now", Db.ts(now))
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list()
+                .isEmpty();
+        if (!stillDue) {
+            return 0;
+        }
+        jdbc.sql("SELECT id FROM gatherings WHERE room_id = :roomId ORDER BY id FOR UPDATE")
+                .param("roomId", roomId)
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list();
+        List<Keys> removed = jdbc.sql("""
+                        UPDATE photos
+                           SET status = 'removed', removed_at = :now, locked = false, lock_expires_at = NULL
+                         WHERE room_id = :roomId AND status <> 'removed'
+                        RETURNING original_key, thumb_key, preview_key
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .query((rs, n) -> new Keys(
+                        rs.getString("original_key"), rs.getString("thumb_key"), rs.getString("preview_key")))
+                .list();
+        for (Keys keys : removed) {
+            queueFiles(keys.originalKey(), keys.thumbKey(), keys.previewKey(), REASON_PREPAID_RETENTION, now);
+        }
+        jdbc.sql("UPDATE gatherings SET photo_count = 0 WHERE room_id = :roomId")
+                .param("roomId", roomId)
                 .update();
         return removed.size();
     }

@@ -7,6 +7,7 @@ import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import { importAvailability } from '../../../importing/deadline';
 import { pickFiles } from '../../../importing/pickFiles';
+import { dayOf, windowState } from '../../../plan/dates';
 import { getSelection, setSelection, subscribeSelection } from '../../../importing/selection';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../../ui/components';
 import { formatDateTime } from '../../../ui/format';
@@ -31,23 +32,45 @@ export default function ChoosePhotosScreen() {
     queryFn: () => api.getGathering(gatheringId),
   });
 
+  const roomId = gathering.data?.roomId;
+  const room = useQuery({
+    queryKey: ['room', roomId],
+    queryFn: () => api.getRoom(roomId as string),
+    enabled: roomId !== undefined,
+  });
+
   if (gathering.isPending) return <Loading />;
   if (gathering.isError) {
     return <ErrorState message={errorMessage(gathering.error)} onRetry={() => void gathering.refetch()} />;
   }
   const detail = gathering.data;
+  const prepaid = room.data?.prepaid;
+  const event = prepaid?.eventGatheringId === detail.id;
 
   function toAlbum() {
     setSelection(detail.id, null);
     // Back to the album when it is underneath, otherwise open it (after "모임 끝내기").
-    router.dismissTo(`/gatherings/${detail.id}`);
+    // An event room's album is the room screen itself.
+    router.dismissTo(event ? `/rooms/${detail.roomId}` : `/gatherings/${detail.id}`);
   }
 
   const choose = () => pickFiles('library', (picked) => setSelection(detail.id, picked));
   const header = <Header title="사진 고르기" subtitle={detail.name} onBack={toAlbum} backIcon="close" />;
 
+  // Outside an event room's upload period.
+  if (event && prepaid && windowState(prepaid) === 'before' && !sending) {
+    return (
+      <Screen>
+        {header}
+        <EmptyState title="아직 올리기 전이에요" message={`${dayOf(prepaid.uploadFrom)}부터 올릴 수 있어요.`}>
+          <Button title="앨범으로" variant="outline" size="md" style={{ marginTop: spacing.xl }} onPress={toAlbum} />
+        </EmptyState>
+      </Screen>
+    );
+  }
+
   // The server stops accepting uploads at the deadline; say so instead of letting them fail.
-  if (importAvailability(detail) === 'ended' && !sending) {
+  if ((importAvailability(detail) === 'ended' || (event && prepaid && windowState(prepaid) === 'after')) && !sending) {
     return (
       <Screen>
         {header}

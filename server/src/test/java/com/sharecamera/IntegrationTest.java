@@ -9,26 +9,21 @@ import com.sharecamera.auth.ProviderAccountClient;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.RateLimiter;
+import com.sharecamera.plan.RoomPlanService;
 import com.sharecamera.report.OperatorNotifier;
-import com.sharecamera.subscription.RevenueCatClient;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,8 +57,8 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 /**
  * Full application against a real PostgreSQL and a real S3-compatible storage (MinIO), both
  * in Testcontainers, so partial unique indexes, CHECK constraints, row locks and presigned
- * URLs behave as in production. Stubbed: Kakao's code exchange and unlink call, the
- * operator webhook and RevenueCat's REST API. The clock that decides the rate limit windows
+ * URLs behave as in production. Stubbed: Kakao's code exchange and unlink call and the
+ * operator webhook. The clock that decides the rate limit windows
  * is fixed at noon in Seoul unless a test moves it; the limiter is emptied before each test.
  */
 @SpringBootTest
@@ -85,7 +80,6 @@ public abstract class IntegrationTest {
             .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000));
 
     static final String BUCKET = "sharecamera-test";
-    static final String WEBHOOK_AUTH = "test-dummy-webhook-auth";
 
     /** Direct storage access for assertions and for creating the bucket. */
     static final S3Client S3;
@@ -129,7 +123,6 @@ public abstract class IntegrationTest {
         registry.add("app.storage.bucket", () -> BUCKET);
         registry.add("app.storage.access-key-id", () -> "test-dummy-user");
         registry.add("app.storage.secret-access-key", () -> "test-dummy-password");
-        registry.add("app.subscription.revenuecat-webhook-auth", () -> WEBHOOK_AUTH);
     }
 
     /** Exchanges codes of the form "valid:{kakaoUserId}" and rejects everything else. */
@@ -230,29 +223,6 @@ public abstract class IntegrationTest {
         }
     }
 
-    /** Stands in for RevenueCat's REST API: what it would report per app user id. */
-    public static class StubRevenueCatClient implements RevenueCatClient {
-
-        public final Map<String, StoreSubscription> byAppUserId = new ConcurrentHashMap<>();
-        public final Set<String> unreachableFor = ConcurrentHashMap.newKeySet();
-        public final List<String> asked = new CopyOnWriteArrayList<>();
-        public volatile boolean enabled = true;
-
-        @Override
-        public boolean enabled() {
-            return enabled;
-        }
-
-        @Override
-        public Optional<StoreSubscription> findSubscription(String appUserId, String productId) {
-            asked.add(appUserId);
-            if (unreachableFor.contains(appUserId)) {
-                throw new IllegalStateException("revenuecat down (test)");
-            }
-            return Optional.ofNullable(byAppUserId.get(appUserId));
-        }
-    }
-
     @TestConfiguration
     static class RecordingConfig {
         @Bean
@@ -271,12 +241,6 @@ public abstract class IntegrationTest {
         @Primary
         StubProviderAccountClient stubProviderAccountClient() {
             return new StubProviderAccountClient();
-        }
-
-        @Bean
-        @Primary
-        StubRevenueCatClient stubRevenueCatClient() {
-            return new StubRevenueCatClient();
         }
     }
 
@@ -301,13 +265,13 @@ public abstract class IntegrationTest {
     protected TestClock clock;
 
     @Autowired
+    protected RoomPlanService planService;
+
+    @Autowired
     protected RecordingOperatorNotifier operatorNotices;
 
     @Autowired
     protected StubProviderAccountClient providerAccounts;
-
-    @Autowired
-    protected StubRevenueCatClient revenueCat;
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -601,95 +565,99 @@ public abstract class IntegrationTest {
                 .single();
     }
 
-    // ---- subscriptions
+    // ---- plans
 
-    /** A RevenueCat webhook body in the documented shape, with only the fields a test needs. */
-    protected static Map<String, Object> revenueCatEvent(
-            String type, String eventId, String appUserId, String storeRef, Instant expiresAt) {
-        Map<String, Object> event = new HashMap<>();
-        event.put("id", eventId);
-        event.put("type", type);
-        event.put("app_user_id", appUserId);
-        event.put("original_app_user_id", appUserId);
-        event.put("product_id", "monthly");
-        event.put("period_type", "NORMAL");
-        event.put("store", "APP_STORE");
-        event.put("environment", "SANDBOX");
-        event.put("original_transaction_id", storeRef);
-        event.put("transaction_id", storeRef + "-" + eventId);
-        event.put("event_timestamp_ms", Instant.now().toEpochMilli());
-        event.put("purchased_at_ms", Instant.now().toEpochMilli());
-        event.put("expiration_at_ms", expiresAt == null ? null : expiresAt.toEpochMilli());
-        Map<String, Object> body = new HashMap<>();
-        body.put("api_version", "1.0");
-        body.put("event", event);
-        return body;
+    /** The room's creator, who is the one that pays for it. */
+    protected UUID creatorOf(String roomId) {
+        return jdbc.sql("SELECT created_by FROM rooms WHERE id = :id")
+                .param("id", UUID.fromString(roomId))
+                .query((rs, n) -> rs.getObject(1, UUID.class))
+                .single();
     }
 
-    protected Response webhook(Map<String, Object> body) throws Exception {
-        return callWithAuthorization(HttpMethod.POST, "/v1/webhooks/revenuecat", WEBHOOK_AUTH, body);
+    /** Today in Korea, moved by the given number of days. */
+    protected static LocalDate seoulDay(int daysFromToday) {
+        return LocalDate.now(TestClock.SEOUL).plusDays(daysFromToday);
     }
 
-    /**
-     * Subscribes the person through the webhook: every room they are a member of becomes a
-     * subscribed room. Returns the store reference used.
-     */
-    protected String subscribe(Session user) throws Exception {
-        String storeRef = "txn-" + UUID.randomUUID();
-        Response response = webhook(revenueCatEvent(
-                "INITIAL_PURCHASE",
-                "evt-" + UUID.randomUUID(),
-                user.userId(),
-                storeRef,
-                Instant.now().plus(Duration.ofDays(30))));
-        assertThat(response.status()).isEqualTo(200);
-        assertThat(subscriptionStatus(user)).isEqualTo("active");
-        return storeRef;
+    /** What a confirmed first subscription payment does. */
+    protected void subscribe(String roomId) {
+        Instant now = Instant.now();
+        planService.startSubscription(creatorOf(roomId), UUID.fromString(roomId), now.plusSeconds(30 * 86400), now);
     }
 
-    /** {@link #subscribe(Session)} by a member of the room, which thereby becomes a subscribed room. */
-    protected String subscribe(Session member, String roomId) throws Exception {
-        String storeRef = subscribe(member);
-        assertThat(roomSubscribed(member, roomId)).isTrue();
-        return storeRef;
+    /** What a confirmed prepaid payment does. */
+    protected void prepay(String roomId, String tier, LocalDate eventDate) {
+        planService.activatePrepaid(creatorOf(roomId), UUID.fromString(roomId), tier, eventDate, Instant.now());
     }
 
-    /** Moves the end of the subscription's paid period into the past. The interval is a test constant. */
-    protected void setPeriodEndAgo(String storeRef, String ago) {
-        jdbc.sql("UPDATE subscriptions SET current_period_end = now() - interval '" + ago + "' WHERE store_ref = :ref")
-                .param("ref", storeRef)
+    /** The event gathering of a prepaid room. */
+    protected String eventGathering(String roomId) {
+        return jdbc.sql("SELECT id::text FROM gatherings WHERE room_id = :roomId AND is_event")
+                .param("roomId", UUID.fromString(roomId))
+                .query(String.class)
+                .single();
+    }
+
+    /** Moves the end of the room's paid period into the past. The interval is a test constant. */
+    protected void setPeriodEndAgo(String roomId, String ago) {
+        jdbc.sql("UPDATE subscriptions SET current_period_end = now() - interval '" + ago
+                        + "' WHERE room_id = :roomId AND status = 'active'")
+                .param("roomId", UUID.fromString(roomId))
                 .update();
     }
 
-    /** Status of the person's subscription in force, or of their latest one; null when they never had one. */
-    protected String subscriptionStatus(Session user) {
+    /** The paid period is over and the hourly job has run. */
+    protected void expireSubscription(String roomId) {
+        setPeriodEndAgo(roomId, "2 hours");
+        planService.expireEndedSubscriptions(Instant.now());
+    }
+
+    protected String roomPlan(String roomId) {
+        return jdbc.sql("SELECT plan FROM rooms WHERE id = :id")
+                .param("id", UUID.fromString(roomId))
+                .query(String.class)
+                .single();
+    }
+
+    /** Status of the room's subscription in force, or of its latest one; null when it never had one. */
+    protected String subscriptionStatus(String roomId) {
         return jdbc.sql("""
-                        SELECT status FROM subscriptions WHERE user_id = :userId
+                        SELECT status FROM subscriptions WHERE room_id = :roomId
                          ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, current_period_end DESC
                          LIMIT 1
                         """)
-                .param("userId", UUID.fromString(user.userId()))
+                .param("roomId", UUID.fromString(roomId))
                 .query(String.class)
                 .optional()
                 .orElse(null);
     }
 
-    /** Whether the room is a subscribed room, as its member sees it through the API. */
-    protected boolean roomSubscribed(Session member, String roomId) throws Exception {
-        return get("/v1/rooms/" + roomId, member.accessToken()).body().get("subscribed").asBoolean();
+    /** Adds members straight into the table, to reach a member count without hundreds of joins. */
+    protected void seedMembers(String roomId, int count) {
+        for (int i = 0; i < count; i++) {
+            UUID userId = UUID.randomUUID();
+            jdbc.sql("INSERT INTO users (id, nickname, status, created_at) VALUES (:id, 'seed', 'active', now())")
+                    .param("id", userId)
+                    .update();
+            jdbc.sql("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (:roomId, :userId, now())")
+                    .param("roomId", UUID.fromString(roomId))
+                    .param("userId", userId)
+                    .update();
+        }
     }
 
-    /** rooms.coverage_ended_at; null while the room is subscribed or never was. */
+    /** rooms.coverage_ended_at; null unless the room's subscription ended. */
     protected Instant coverageEndedAt(String roomId) {
         return jdbc.sql("SELECT coverage_ended_at FROM rooms WHERE id = :id")
                 .param("id", UUID.fromString(roomId))
-                .query((rs, n) -> Optional.ofNullable(rs.getObject(1, java.time.OffsetDateTime.class)))
+                .query((rs, n) -> java.util.Optional.ofNullable(rs.getObject(1, java.time.OffsetDateTime.class)))
                 .single()
                 .map(java.time.OffsetDateTime::toInstant)
                 .orElse(null);
     }
 
-    /** Moves the time the room stopped being a subscribed room into the past. The interval is a test constant. */
+    /** Moves the time the room's subscription ended into the past. The interval is a test constant. */
     protected void setCoverageEndedAgo(String roomId, String ago) {
         jdbc.sql("UPDATE rooms SET coverage_ended_at = now() - interval '" + ago + "' WHERE id = :id")
                 .param("id", UUID.fromString(roomId))

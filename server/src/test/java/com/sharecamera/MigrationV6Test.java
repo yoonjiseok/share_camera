@@ -11,11 +11,11 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 
-/** V6 and V7 on a database that already has rows in every table they change. */
+/** V6, V7 and V8 on a database that already has rows in every table they change. */
 class MigrationV6Test {
 
     @Test
-    void v6AndV7MigrateADatabaseWithData() throws Exception {
+    void v6ToV8MigrateADatabaseWithData() throws Exception {
         var postgres = IntegrationTest.POSTGRES;
         String name = "migration_v6_" + UUID.randomUUID().toString().replace("-", "");
         try (Connection admin = connect(postgres.getJdbcUrl());
@@ -68,6 +68,27 @@ class MigrationV6Test {
                            (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 't2', now(), now());
                     """);
         }
+        flyway(url, "7").migrate();
+        try (Connection connection = connect(url);
+                Statement db = connection.createStatement()) {
+            // Per-person model: room b is covered through its member's active subscription,
+            // room c only has an expired one.
+            db.execute("""
+                    INSERT INTO rooms (id, name, created_by, max_members, created_at)
+                    VALUES ('00000000-0000-0000-0000-00000000000c', 'c', '00000000-0000-0000-0000-000000000002', 10, now()),
+                           ('00000000-0000-0000-0000-00000000000d', 'd', '00000000-0000-0000-0000-000000000002', 10, now());
+                    INSERT INTO room_members (room_id, user_id, joined_at)
+                    VALUES ('00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-000000000002', now());
+                    INSERT INTO subscriptions (id, user_id, store, product_id, store_ref, status,
+                                               current_period_end, created_at, updated_at)
+                    VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000002', 'app_store', 'm', 'ref-2',
+                            'active', now(), now(), now()),
+                           (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'app_store', 'm', 'ref-1',
+                            'expired', now(), now(), now());
+                    INSERT INTO subscription_events (id, provider_event_id, type, payload, received_at)
+                    VALUES (gen_random_uuid(), 'e1', 'TEST', '{}'::jsonb, now());
+                    """);
+        }
         flyway(url, "latest").migrate();
 
         try (Connection connection = connect(url);
@@ -77,8 +98,18 @@ class MigrationV6Test {
             assertThat(text(db, "SELECT string_agg(provider, ',') FROM auth_identities")).isEqualTo("kakao");
             assertThat(text(db, "SELECT string_agg(provider, ',') FROM provider_unlinks")).isEqualTo("kakao");
             assertThat(text(db, "SELECT count(*) FROM users")).isEqualTo("2");
-            assertThat(text(db, "SELECT count(*) FROM room_members")).isEqualTo("1");
-            assertThat(text(db, "SELECT count(*) FROM rooms WHERE coverage_ended_at IS NOT NULL")).isEqualTo("1");
+            assertThat(text(db, "SELECT count(*) FROM room_members")).isEqualTo("2");
+            // V8: every existing room is free; the one a person's subscription covered gets the grace.
+            assertThat(text(db, "SELECT string_agg(name || ':' || plan || ':' || (coverage_ended_at IS NOT NULL), ',' ORDER BY name) FROM rooms"))
+                    .isEqualTo("c:free:false,d:free:true,r:free:true");
+            assertThat(text(db, "SELECT count(*) FROM subscriptions")).isEqualTo("0");
+            assertThat(text(db, "SELECT to_regclass('subscription_events') IS NULL")).isEqualTo("t");
+            assertThat(text(db, """
+                    SELECT count(*) FROM information_schema.columns
+                     WHERE (table_name = 'rooms' AND column_name = 'max_members')
+                        OR (table_name = 'subscriptions' AND column_name IN ('user_id', 'store'))
+                    """)).isEqualTo("0");
+            assertThat(text(db, "SELECT count(*) FROM gatherings WHERE NOT is_event")).isEqualTo("1");
             assertThat(text(db, "SELECT to_regclass('devices') IS NULL")).isEqualTo("t");
             assertThat(text(db, """
                     SELECT count(*) FROM information_schema.columns

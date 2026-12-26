@@ -61,16 +61,34 @@ class BannerTest extends IntegrationTest {
         jdbc.sql("UPDATE gatherings SET ended_at = now() - interval '100 days' WHERE id = :id")
                 .param("id", UUID.fromString(gatheringId))
                 .update();
-        subscribe(owner, roomId);
+        subscribe(roomId);
         assertThat(room(owner, roomId).get("photoDeletion").isNull()).isTrue();
 
-        jdbc.sql("UPDATE subscriptions SET status = 'expired'").update();
+        expireSubscription(roomId);
         setCoverageEndedAgo(roomId, "28 days");
 
         JsonNode deletion = room(owner, roomId).get("photoDeletion");
         assertThat(Instant.parse(deletion.get("at").asText()))
                 .isEqualTo(coverageEndedAt(roomId).plus(Duration.ofDays(30)));
         assertThat(deletion.get("photoCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aPrepaidRoomShowsItsDeletionFromFourteenDaysBeforeKeepUntil() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        prepay(roomId, "small", seoulDay(0));
+        JsonNode empty = room(owner, roomId);
+        assertThat(empty.get("photoDeletion").isNull()).isTrue();
+        assertThat(empty.get("deletionNoticeDays").asInt()).isEqualTo(14);
+
+        uploadPhoto(owner, eventGathering(roomId));
+
+        JsonNode room = room(owner, roomId);
+        assertThat(room.get("photoDeletion").get("at").asText())
+                .isEqualTo(room.get("prepaid").get("keepUntil").asText());
+        assertThat(room.get("photoDeletion").get("photoCount").asInt()).isEqualTo(1);
+        assertThat(room.get("lockedPhotos").isNull()).isTrue();
     }
 
     private JsonNode room(Session user, String roomId) throws Exception {

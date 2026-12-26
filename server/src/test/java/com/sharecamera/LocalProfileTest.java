@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,7 +22,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
  * The application as started for the local browser preview (Spring profile "local"): dev
- * login and the dev subscription switch exist. Uses the same containers as the other tests.
+ * login and the dev plan switches exist. Uses the same containers as the other tests.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -40,7 +41,7 @@ class LocalProfileTest {
     ObjectMapper objectMapper;
 
     @Test
-    void devLoginAndSubscriptionSwitchWorkWithTheLocalProfile() throws Exception {
+    void devLoginAndPlanSwitchesWorkWithTheLocalProfile() throws Exception {
         MockHttpServletResponse loginResponse = mockMvc.perform(
                         MockMvcRequestBuilders.post("/v1/auth/kakao")
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -53,25 +54,37 @@ class LocalProfileTest {
         String token = objectMapper.readTree(loginResponse.getContentAsString()).get("accessToken").asText();
         call("PATCH", "/v1/me", token, Map.of("nickname", "미리보기", "ageConfirmed", true));
         String roomId = call("POST", "/v1/rooms", token, Map.of("name", "미리보기 방")).get("id").asText();
-        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
+        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("plan").asText()).isEqualTo("free");
 
-        JsonNode on = call("POST", "/v1/dev/me/subscription", token, Map.of("active", true));
+        JsonNode on = call("POST", "/v1/dev/rooms/" + roomId + "/subscription", token, null);
 
-        // The answer is the caller's own subscription; their room is now a subscribed room.
-        assertThat(on.get("status").asText()).isEqualTo("active");
-        assertThat(on.get("currentPeriodEnd").isNull()).isFalse();
-        assertThat(call("GET", "/v1/me/subscription", token, null).get("status").asText()).isEqualTo("active");
-        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isTrue();
+        assertThat(on.get("plan").asText()).isEqualTo("subscription");
+        assertThat(on.get("maxMembers").asInt()).isEqualTo(30);
+        assertThat(on.get("subscription").get("paidByMe").asBoolean()).isTrue();
 
-        JsonNode off = call("POST", "/v1/dev/me/subscription", token, Map.of("active", false));
+        JsonNode off = call("POST", "/v1/dev/rooms/" + roomId + "/subscription/expire", token, null);
 
-        assertThat(off.get("status").asText()).isEqualTo("expired");
-        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
-        assertThat(call("GET", "/v1/rooms/" + roomId + "/subscription", token, null).get("coverageEndedAt").isNull())
-                .isFalse();
+        assertThat(off.get("plan").asText()).isEqualTo("free");
+        assertThat(off.get("coverageEndedAt").isNull()).isFalse();
+
+        LocalDate today = LocalDate.now(IntegrationTest.TestClock.SEOUL);
+        JsonNode prepaid = call(
+                "POST",
+                "/v1/dev/rooms/" + roomId + "/prepaid",
+                token,
+                Map.of("tier", "medium", "eventDate", today.plusDays(10).toString()));
+        assertThat(prepaid.get("plan").asText()).isEqualTo("prepaid");
+        assertThat(prepaid.get("maxMembers").asInt()).isEqualTo(150);
+        JsonNode moved = call(
+                "PUT",
+                "/v1/dev/rooms/" + roomId + "/prepaid/event-date",
+                token,
+                Map.of("eventDate", today.minusDays(40).toString()));
+        assertThat(moved.get("prepaid").get("eventDate").asText()).isEqualTo(today.minusDays(40).toString());
 
         // A participant without login joins the dev user's room.
-        String code = call("POST", "/v1/rooms/" + roomId + "/invites", token, null).get("code").asText();
+        String freeRoom = call("POST", "/v1/rooms", token, Map.of("name", "하객 방")).get("id").asText();
+        String code = call("POST", "/v1/rooms/" + freeRoom + "/invites", token, null).get("code").asText();
         JsonNode guest = call(
                 "POST",
                 "/v1/invites/" + code + "/join",
@@ -87,16 +100,9 @@ class LocalProfileTest {
                 .getResponse();
         assertThat(preflight.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
 
-        // And on again.
-        assertThat(call("POST", "/v1/dev/me/subscription", token, Map.of("active", true)).get("status").asText())
-                .isEqualTo("active");
-        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isTrue();
-
-        // The dev switch still needs a login.
+        // The dev switches still need a login.
         MockHttpServletResponse anonymous = mockMvc.perform(
-                        MockMvcRequestBuilders.post("/v1/dev/me/subscription")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"active\":true}"))
+                        MockMvcRequestBuilders.post("/v1/dev/rooms/" + roomId + "/subscription"))
                 .andReturn()
                 .getResponse();
         assertThat(anonymous.getStatus()).isEqualTo(401);

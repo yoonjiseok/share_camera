@@ -5,7 +5,7 @@ import type { Gathering } from '../api/types';
 const KOREA_OFFSET_MS = 9 * 60 * 60 * 1000;
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-function inKorea(iso: string | number): Date {
+export function inKorea(iso: string | number): Date {
   // Shifted so the UTC getters read Korean wall-clock time.
   return new Date(new Date(iso).getTime() + KOREA_OFFSET_MS);
 }

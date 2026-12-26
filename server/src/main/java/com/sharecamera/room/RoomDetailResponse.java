@@ -2,17 +2,25 @@ package com.sharecamera.room;
 
 import com.sharecamera.gathering.GatheringResponse;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Room fields plus members, the open gathering and what the banners need, as one flat JSON
- * object.
+ * Room fields plus members, the open gathering, the plan and what the banners need, as one
+ * flat JSON object.
  *
  * @param lockedPhotos the room's locked photos; null when there are none
- * @param photoDeletion the next photos the free retention will delete; null in a subscribed
- *     room and while no ended gathering has photos
+ * @param photoDeletion the next photos that will be deleted: by the free retention, or at a
+ *     prepaid room's keep-until; null in a subscribed room and while there are none
  * @param deletionNoticeDays how long before a deletion the "삭제 예정" banner is shown
+ * @param createdByMe the caller made the room, and therefore is the one who pays
+ * @param canActivatePrepaid the caller may make this room a prepaid room
+ * @param canStartSubscription the caller may subscribe this room
+ * @param prepaid null unless the plan is prepaid
+ * @param subscription null unless the plan is subscription
+ * @param coverageEndedAt when the room's subscription ended; null otherwise
+ * @param retentionUntil until then the photos of a room whose subscription ended are kept
  */
 public record RoomDetailResponse(
         UUID id,
@@ -21,12 +29,19 @@ public record RoomDetailResponse(
         int maxMembers,
         UUID openGatheringId,
         Instant createdAt,
-        boolean subscribed,
+        String plan,
         List<Member> members,
         GatheringResponse openGathering,
         LockedPhotos lockedPhotos,
         PhotoDeletion photoDeletion,
-        int deletionNoticeDays) {
+        int deletionNoticeDays,
+        boolean createdByMe,
+        boolean canActivatePrepaid,
+        boolean canStartSubscription,
+        Prepaid prepaid,
+        Subscription subscription,
+        Instant coverageEndedAt,
+        Instant retentionUntil) {
 
     public record Member(UUID userId, String nickname, String profileColor, Instant joinedAt) {}
 
@@ -39,25 +54,30 @@ public record RoomDetailResponse(
      */
     public record PhotoDeletion(Instant at, int photoCount) {}
 
-    public static RoomDetailResponse of(
-            RoomResponse room,
-            List<Member> members,
-            GatheringResponse openGathering,
-            LockedPhotos lockedPhotos,
-            PhotoDeletion photoDeletion,
-            int deletionNoticeDays) {
-        return new RoomDetailResponse(
-                room.id(),
-                room.name(),
-                room.memberCount(),
-                room.maxMembers(),
-                room.openGatheringId(),
-                room.createdAt(),
-                room.subscribed(),
-                members,
-                openGathering,
-                lockedPhotos,
-                photoDeletion,
-                deletionNoticeDays);
-    }
+    /**
+     * @param uploadFrom uploads are accepted from here
+     * @param uploadUntil until just before this
+     * @param canChangeEventDate the caller may move the event now
+     * @param photoCount photos of the room, out of maxPhotos
+     * @param myPhotoCount the caller's photos, out of maxPhotosPerUploader
+     */
+    public record Prepaid(
+            String tier,
+            LocalDate eventDate,
+            Instant uploadFrom,
+            Instant uploadUntil,
+            Instant keepUntil,
+            UUID eventGatheringId,
+            boolean canChangeEventDate,
+            int photoCount,
+            int maxPhotos,
+            int myPhotoCount,
+            int maxPhotosPerUploader) {}
+
+    /**
+     * @param currentPeriodEnd end of the paid period
+     * @param cancelRequestedAt when the payer cancelled; null while it renews
+     * @param paidByMe the caller pays it and may cancel it
+     */
+    public record Subscription(Instant currentPeriodEnd, Instant cancelRequestedAt, boolean paidByMe) {}
 }

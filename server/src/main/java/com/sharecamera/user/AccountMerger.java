@@ -2,7 +2,6 @@ package com.sharecamera.user;
 
 import com.sharecamera.common.Db;
 import com.sharecamera.photo.PhotoRemover;
-import com.sharecamera.subscription.RoomCoverage;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -25,21 +24,16 @@ public class AccountMerger {
 
     private final JdbcClient jdbc;
     private final PhotoRemover photoRemover;
-    private final RoomCoverage coverage;
 
-    public AccountMerger(JdbcClient jdbc, PhotoRemover photoRemover, RoomCoverage coverage) {
+    public AccountMerger(JdbcClient jdbc, PhotoRemover photoRemover) {
         this.jdbc = jdbc;
         this.photoRemover = photoRemover;
-        this.coverage = coverage;
     }
 
     /** @param from has no login identity of its own; the caller holds its user row lock */
     @Transactional(propagation = Propagation.MANDATORY)
     public void merge(UUID from, UUID into, Instant now) {
         lock(from, into);
-        // Taken before the memberships move: who was covered decides what has to be unlocked.
-        boolean subscriber = coverage.hasActiveSubscription(from) || coverage.hasActiveSubscription(into);
-
         mergePhotos(from, into, now);
         mergeMemberships(from, into);
         mergeHearts(from, into);
@@ -48,13 +42,8 @@ public class AccountMerger {
         update("UPDATE reports SET target_user_id = :into WHERE target_user_id = :from", from, into);
         update("UPDATE rooms SET created_by = :into WHERE created_by = :from", from, into);
         update("UPDATE refresh_tokens SET user_id = :into WHERE user_id = :from", from, into);
-        mergeSubscriptions(from, into, now);
+        update("UPDATE subscriptions SET payer_id = :into WHERE payer_id = :from", from, into);
         mergeProfile(from, into, now);
-
-        if (subscriber) {
-            // Same rule as a subscriber starting to subscribe or joining: their rooms are unlocked.
-            coverage.roomsOf(into).forEach(coverage::started);
-        }
     }
 
     /** Lock order as everywhere else: users, rooms, gatherings. */
@@ -179,20 +168,6 @@ public class AccountMerger {
         jdbc.sql("DELETE FROM blocks WHERE blocker_id = :from OR blocked_id = :from")
                 .param("from", from)
                 .update();
-    }
-
-    /** A person has one subscription in force: the account's own wins. */
-    private void mergeSubscriptions(UUID from, UUID into, Instant now) {
-        jdbc.sql("""
-                        UPDATE subscriptions SET status = 'expired', updated_at = :now
-                         WHERE user_id = :from AND status = 'active'
-                           AND EXISTS (SELECT 1 FROM subscriptions WHERE user_id = :into AND status = 'active')
-                        """)
-                .param("now", Db.ts(now))
-                .param("from", from)
-                .param("into", into)
-                .update();
-        update("UPDATE subscriptions SET user_id = :into WHERE user_id = :from", from, into);
     }
 
     /**

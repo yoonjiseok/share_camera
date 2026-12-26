@@ -6,6 +6,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import { ROOM_NAME_MAX_LENGTH } from '../../../constants';
+import { PLAN_NAMES } from '../../../plan/wording';
 import { Alert } from '../../../ui/alert';
 import {
   Button,
@@ -54,10 +55,12 @@ export default function RoomManageScreen() {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, subscribed } = room.data;
+  const { name, plan, createdByMe, subscription } = room.data;
 
   function confirmLeave() {
-    Alert.alert('방에서 나갈까요?', '내가 올린 사진은 방에 그대로 남아요.', [
+    const paying = subscription?.paidByMe && !subscription.cancelRequestedAt;
+    const note = paying ? ' 구독 결제는 방에 남아요. 해지는 설정에서 할 수 있어요.' : '';
+    Alert.alert('방에서 나갈까요?', `내가 올린 사진은 방에 그대로 남아요.${note}`, [
       { text: '취소', style: 'cancel' },
       { text: '나가기', style: 'destructive', onPress: () => leave.mutate() },
     ]);
@@ -75,9 +78,12 @@ export default function RoomManageScreen() {
             </Text>
             <Chevron />
           </Row>
-          <Row last label="구독" onPress={() => router.push(`/paywall?roomId=${roomId}`)}>
-            <Text style={[type.body, { flex: 1 }]}>구독</Text>
-            <Text style={type.caption}>{subscribed ? '구독 방' : '무료'}</Text>
+          <Row
+            last
+            label={createdByMe && plan === 'free' ? '방 종류 바꾸기' : '방 종류'}
+            onPress={() => router.push(`/rooms/${roomId}/plan`)}>
+            <Text style={[type.body, { flex: 1 }]}>{createdByMe && plan === 'free' ? '방 종류 바꾸기' : '방 종류'}</Text>
+            <Text style={type.caption}>{PLAN_NAMES[plan]}</Text>
             <Chevron />
           </Row>
         </Section>

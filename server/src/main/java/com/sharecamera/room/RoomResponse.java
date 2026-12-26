@@ -4,8 +4,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * @param subscribed whether the room is a subscribed room: at least one current member has an
- *     active subscription (no photo limit, no locking, photos are kept)
+ * @param maxMembers the member cap of the room's plan (and prepaid tier); applies to new
+ *     joins only, so it can be below memberCount
+ * @param plan free / prepaid / subscription
  */
 public record RoomResponse(
         UUID id,
@@ -14,4 +15,4 @@ public record RoomResponse(
         int maxMembers,
         UUID openGatheringId,
         Instant createdAt,
-        boolean subscribed) {}
+        String plan) {}

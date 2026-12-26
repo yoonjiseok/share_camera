@@ -7,10 +7,8 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.photo.PhotoRemover;
-import com.sharecamera.subscription.RoomCoverage;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,12 +24,9 @@ public class UserService {
     private final JdbcClient jdbc;
     private final PhotoRemover photoRemover;
     private final ProviderUnlinkService unlinkService;
-    private final RoomCoverage coverage;
 
-    public UserService(
-            JdbcClient jdbc, PhotoRemover photoRemover, ProviderUnlinkService unlinkService, RoomCoverage coverage) {
+    public UserService(JdbcClient jdbc, PhotoRemover photoRemover, ProviderUnlinkService unlinkService) {
         this.jdbc = jdbc;
-        this.coverage = coverage;
         this.photoRemover = photoRemover;
         this.unlinkService = unlinkService;
     }
@@ -129,9 +124,8 @@ public class UserService {
      * Withdrawal (CLAUDE.md "탈퇴"): take out every photo the user uploaded (their files are
      * queued for deletion), erase the Kakao identity, the browser tokens and the password,
      * blank the nickname.
-     * A subscriber who withdraws no longer covers their rooms: rooms without another
-     * subscriber stop being subscribed rooms. The store subscription itself is the user's to
-     * cancel in the store; the server cannot end it.
+     * Whoever pays a room's subscription has to cancel it first. A cancelled one stays with
+     * the room until its paid period ends.
      *
      * What the Kakao unlink needs is queued here, in the same
      * transaction; the provider is called after the commit (see ProviderUnlinkService), so
@@ -142,10 +136,17 @@ public class UserService {
         Instant at = Db.now();
         // Users first, as everywhere: a recovery or token rotation in flight finishes before.
         jdbc.sql("SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE").param("id", userId).query().listOfRows();
-        // Read before the memberships end; the rooms are re-judged at the end of this method.
-        // Their row locks are taken first, before any gathering lock (lock order: room, gathering).
-        List<UUID> coveredRooms = coverage.hasActiveSubscription(userId) ? coverage.roomsOf(userId) : List.of();
-        coveredRooms.forEach(coverage::lockRoom);
+        boolean paying = jdbc.sql("""
+                        SELECT count(*) FROM subscriptions
+                         WHERE payer_id = :id AND status = 'active' AND cancel_requested_at IS NULL
+                        """)
+                        .param("id", userId)
+                        .query(Integer.class)
+                        .single()
+                > 0;
+        if (paying) {
+            throw new ApiException(ErrorCode.SUBSCRIPTION_ACTIVE, "구독 중인 방이 있어요. 먼저 해지한 뒤 탈퇴해 주세요.");
+        }
         photoRemover.removeAllOfUploader(userId, at);
         OffsetDateTime now = Db.ts(at);
         jdbc.sql("UPDATE room_members SET left_at = :now WHERE user_id = :id AND left_at IS NULL")
@@ -164,8 +165,5 @@ public class UserService {
                 .param("now", now)
                 .param("id", userId)
                 .update();
-        for (UUID roomId : coveredRooms) {
-            coverage.endedUnlessStillSubscribed(roomId, at);
-        }
     }
 }

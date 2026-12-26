@@ -6,8 +6,8 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.room.RoomService;
-import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,7 +25,7 @@ public class GatheringService {
     private final JdbcClient jdbc;
     private final RoomService roomService;
     private final UserService userService;
-    private final RoomCoverage coverage;
+    private final RoomPlans plans;
     private final Duration autoCloseAfter;
     private final Duration importWindow;
     private final int freeLimit;
@@ -35,12 +35,12 @@ public class GatheringService {
             JdbcClient jdbc,
             RoomService roomService,
             UserService userService,
-            RoomCoverage coverage,
+            RoomPlans plans,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.userService = userService;
-        this.coverage = coverage;
+        this.plans = plans;
         this.autoCloseAfter = properties.gathering().autoCloseAfter();
         this.importWindow = properties.gathering().importWindow();
         this.freeLimit = properties.limit().freePhotosPerGathering();
@@ -60,6 +60,9 @@ public class GatheringService {
         // Serialize starts within a room so "is one open?", "is this the first?" and the
         // default name are judged consistently.
         roomService.lockRoom(roomId);
+        if (plans.terms(roomId).prepaid()) {
+            throw new ApiException(ErrorCode.PREPAID_GATHERING_FIXED, "선결제 방은 행사 모임 하나만 있어요.");
+        }
         String gatheringName = givenName != null ? givenName : defaultName(roomId);
 
         boolean hasOpen = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId AND status = 'open'")
@@ -96,11 +99,18 @@ public class GatheringService {
         return find(id);
     }
 
-    /** Any room member may end the gathering. Ending an already closed gathering returns it unchanged. */
+    /**
+     * Any room member may end the gathering, except a prepaid room's event gathering, which
+     * ends with the upload period. Ending an already closed gathering returns it unchanged.
+     */
     @Transactional
     public GatheringResponse end(UUID userId, UUID gatheringId) {
         GatheringResponse gathering = find(gatheringId);
         roomService.requireMember(gathering.roomId(), userId);
+        if (gathering.status().equals("open") && isEvent(gatheringId)) {
+            throw new ApiException(
+                    ErrorCode.PREPAID_GATHERING_FIXED, "선결제 방의 모임은 올리기 기간이 끝나면 닫혀요.");
+        }
         jdbc.sql("UPDATE gatherings SET status = 'closed', ended_at = :now WHERE id = :id AND status = 'open'")
                 .param("now", Db.ts(Db.now()))
                 .param("id", gatheringId)
@@ -143,7 +153,17 @@ public class GatheringService {
                 .query((rs, n) -> new GatheringDetailResponse.UploaderCount(
                         Db.uuid(rs, "uploader_id"), rs.getInt("photo_count")))
                 .list();
-        boolean limitApplies = !limitExempt && !coverage.isSubscribed(gathering.roomId());
+        RoomPlans.Terms terms = plans.terms(gathering.roomId());
+        boolean limitApplies = terms.free() && !limitExempt;
+        Instant importDeadline = null;
+        if (gathering.endedAt() != null) {
+            if (terms.prepaid()) {
+                // Only the event gathering takes uploads in a prepaid room.
+                importDeadline = isEvent(gatheringId) ? terms.uploadUntil() : gathering.endedAt();
+            } else {
+                importDeadline = gathering.endedAt().plus(importWindow);
+            }
+        }
         return new GatheringDetailResponse(
                 gathering.id(),
                 gathering.roomId(),
@@ -158,7 +178,7 @@ public class GatheringService {
                 readyCount - lockedCount,
                 lockedCount,
                 limitExempt,
-                gathering.endedAt() == null ? null : gathering.endedAt().plus(importWindow),
+                importDeadline,
                 uploaderCounts);
     }
 
@@ -182,12 +202,37 @@ public class GatheringService {
         return jdbc.sql("""
                         UPDATE gatherings
                            SET status = 'closed', ended_at = :now
-                         WHERE status = 'open'
+                         WHERE status = 'open' AND NOT is_event
                            AND COALESCE(last_photo_at, started_at) < :cutoff
                         """)
                 .param("now", Db.ts(now))
                 .param("cutoff", Db.ts(now.minus(autoCloseAfter)))
                 .update();
+    }
+
+    /**
+     * Closes the event gatherings of prepaid rooms whose upload period is over.
+     *
+     * @return number of gatherings closed
+     */
+    @Transactional
+    public int closeFinishedEvents(Instant now) {
+        return jdbc.sql("""
+                        UPDATE gatherings g
+                           SET status = 'closed', ended_at = :now
+                          FROM rooms r
+                         WHERE r.id = g.room_id AND g.is_event AND g.status = 'open'
+                           AND r.upload_until <= :now
+                        """)
+                .param("now", Db.ts(now))
+                .update();
+    }
+
+    private boolean isEvent(UUID gatheringId) {
+        return jdbc.sql("SELECT is_event FROM gatherings WHERE id = :id")
+                .param("id", gatheringId)
+                .query(Boolean.class)
+                .single();
     }
 
     private GatheringResponse find(UUID gatheringId) {

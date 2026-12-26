@@ -317,6 +317,23 @@ describe('upload queue', () => {
     expect(queue.getSnapshot().dropped).toEqual([]);
   });
 
+  it.each(['UPLOAD_NOT_OPEN_YET', 'UPLOAD_PERIOD_OVER', 'ROOM_PHOTO_CAP', 'UPLOADER_PHOTO_CAP'])(
+    'drops a photo an event room refuses (%s), with the server’s sentence, and does not try again',
+    async (code) => {
+      const { queue, state, calls, input, items, store } = await ready();
+      state.startError = Object.assign(new Error('행사 방이 알려 준 이유예요.'), { status: 409, code });
+      await queue.enqueue(input('a'));
+      await queue.enqueue(input('b'));
+      await queue.drain();
+      await queue.wake();
+
+      expect(items()).toEqual([]);
+      expect(store.files.size).toBe(0);
+      expect(calls.start).toEqual(['a', 'b']);
+      expect(droppedText(queue.getSnapshot().dropped)).toEqual(['a.heic 외 1장: 행사 방이 알려 준 이유예요.']);
+    },
+  );
+
   it('skips a photo the browser cannot open instead of sending a broken thumbnail', async () => {
     const { queue, state, calls, input } = await ready();
     state.undecodable.add('a');

@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * Typed configuration. The "hypothesis values" from CLAUDE.md (limits, retention periods,
- * price, ...) live here so they can be tuned without code changes.
+ * caps, ...) live here so they can be tuned without code changes.
  */
 @ConfigurationProperties("app")
 public record AppProperties(
@@ -17,6 +17,7 @@ public record AppProperties(
         Gathering gathering,
         Limit limit,
         Storage storage,
+        Prepaid prepaid,
         Subscription subscription,
         Report report,
         Jobs jobs,
@@ -51,7 +52,27 @@ public record AppProperties(
      */
     public record Pin(int iterations, int maxFailures, Duration lockout) {}
 
-    public record Room(int maxMembers) {}
+    /** Member caps of free and subscribed rooms; a prepaid room's follows its tier. */
+    public record Room(int freeMaxMembers, int subscriptionMaxMembers) {}
+
+    /**
+     * @param maxPhotos safety cap of a prepaid room
+     * @param maxPhotosPerUploader safety cap per participant of a prepaid room
+     * @param uploadDaysBefore uploads open at the start of this day before the event
+     * @param uploadDaysAfter and close at the end of this day after it
+     * @param retention how long photos are kept after the upload period
+     * @param deletionNotice how long before that the banner is shown
+     */
+    public record Prepaid(
+            int smallMaxMembers,
+            int mediumMaxMembers,
+            int largeMaxMembers,
+            int maxPhotos,
+            int maxPhotosPerUploader,
+            int uploadDaysBefore,
+            int uploadDaysAfter,
+            Duration retention,
+            Duration deletionNotice) {}
 
     public record Invite(Duration expiry, String baseUrl) {}
 
@@ -78,22 +99,10 @@ public record AppProperties(
             Duration deletionInterval) {}
 
     /**
-     * @param revenuecatApiKey optional RevenueCat secret API key (REST API v1); without it
-     *     subscriptions are not reconciled
-     * @param grace how long a room that stopped being a subscribed room keeps its photos
-     * @param reconcileLapsedWindow how long after the paid period ended an expired
-     *     subscription is still re-checked
+     * @param grace how long a room whose subscription ended keeps its photos
+     * @param periodEndSlack how long past the paid period a subscription still counts
      */
-    public record Subscription(
-            int priceKrw,
-            Duration grace,
-            Duration periodEndSlack,
-            Duration transitionCheckInterval,
-            String revenuecatWebhookAuth,
-            String revenuecatApiKey,
-            String revenuecatApiUrl,
-            Duration reconcileInterval,
-            Duration reconcileLapsedWindow) {}
+    public record Subscription(Duration grace, Duration periodEndSlack, Duration transitionCheckInterval) {}
 
     public record Report(String operatorWebhookUrl) {}
 

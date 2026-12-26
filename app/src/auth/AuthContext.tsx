@@ -3,7 +3,6 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 
 import { api, setSessionHandlers } from '../api';
 import type { JoinRequest, KakaoRequest, Room, UpdateMeRequest, User } from '../api/types';
-import { signOutOfBilling } from '../billing/purchases';
 import { uploadQueue } from '../upload';
 
 type AuthState =
@@ -83,7 +82,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const reset = async () => {
       // Photos still waiting must not go up under the next login.
       await uploadQueue.clear();
-      await signOutOfBilling();
       forget();
     };
     return {

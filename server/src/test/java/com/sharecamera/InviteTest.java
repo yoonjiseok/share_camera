@@ -142,9 +142,8 @@ class InviteTest extends IntegrationTest {
         Session second = newUser("둘째");
         Session third = newUser("셋째");
         String roomId = createRoom(owner, "작은 방");
-        jdbc.sql("UPDATE rooms SET max_members = 2 WHERE id = :id")
-                .param("id", UUID.fromString(roomId))
-                .update();
+        // A free room takes 10: with 8 seeded members and the creator one seat is left.
+        seedMembers(roomId, 8);
         String code = createInvite(owner, roomId);
 
         assertThat(post("/v1/invites/" + code + "/accept", second.accessToken(), null).status())
@@ -155,7 +154,7 @@ class InviteTest extends IntegrationTest {
         assertThat(post("/v1/invites/" + code + "/accept", second.accessToken(), null).status())
                 .isEqualTo(200);
         assertThat(get("/v1/rooms/" + roomId, owner.accessToken()).body().get("memberCount").asInt())
-                .isEqualTo(2);
+                .isEqualTo(10);
     }
 
     @Test
@@ -196,9 +195,8 @@ class InviteTest extends IntegrationTest {
         Session leaver = newUser("나간 사람");
         Session newcomer = newUser("새 사람");
         String roomId = createRoom(owner, "작은 방");
-        jdbc.sql("UPDATE rooms SET max_members = 2 WHERE id = :id")
-                .param("id", UUID.fromString(roomId))
-                .update();
+        // A free room takes 10: with 8 seeded members and the creator one seat is left.
+        seedMembers(roomId, 8);
         String code = createInvite(owner, roomId);
         post("/v1/invites/" + code + "/accept", leaver.accessToken(), null);
         post("/v1/rooms/" + roomId + "/leave", leaver.accessToken(), null);

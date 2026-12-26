@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { api } from '../../../api';
-import { ApiError, errorMessage } from '../../../api/errors';
+import { ApiError, errorMessage, serverMessage } from '../../../api/errors';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
+import { windowState } from '../../../plan/dates';
 import { Alert } from '../../../ui/alert';
 import { Avatar, Button, ErrorState, Header, Loading, Row, Screen, Section } from '../../../ui/components';
 import { formatDate } from '../../../ui/format';
@@ -57,7 +58,9 @@ export default function RoomInviteScreen() {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, members, memberCount, maxMembers, openGathering } = room.data;
+  const { name, members, memberCount, maxMembers, openGathering, prepaid } = room.data;
+  // An event room has its one gathering: nothing to start, and uploads only inside its window.
+  const uploading = prepaid ? windowState(prepaid) === 'during' : true;
 
   function confirmNewInvite() {
     Alert.alert('새 링크를 만들까요?', '이전에 보낸 링크와 QR은 더 이상 쓸 수 없어요.', [
@@ -76,7 +79,13 @@ export default function RoomInviteScreen() {
   return (
     <Screen>
       <Header onBack={back} />
-      <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+      {/* A list, so that an event's hundreds of guests are rendered as they are scrolled to. */}
+      <FlatList
+        data={members}
+        keyExtractor={(member) => member.userId}
+        contentContainerStyle={{ paddingBottom: spacing.xxl }}
+        ListHeaderComponent={
+          <>
         <Section style={{ gap: spacing.xs, alignItems: 'center', paddingTop: spacing.sm }}>
           <Text accessibilityRole="header" style={[type.title, { textAlign: 'center' }]}>
             {name}
@@ -97,7 +106,7 @@ export default function RoomInviteScreen() {
             </>
           ) : invite.isError ? (
             <>
-              <Text style={[type.caption, { textAlign: 'center' }]}>{errorMessage(invite.error)}</Text>
+              <Text style={[type.caption, { textAlign: 'center' }]}>{serverMessage(invite.error)}</Text>
               <Button title="다시 시도" variant="outline" size="md" onPress={() => void invite.refetch()} />
             </>
           ) : (
@@ -136,9 +145,11 @@ export default function RoomInviteScreen() {
         <Text accessibilityRole="header" style={[type.label, { paddingHorizontal: GUTTER, marginTop: spacing.xl }]}>
           들어온 친구 {memberCount}명 <Text style={type.caption}>/ 최대 {maxMembers}명</Text>
         </Text>
-        <Section>
-          {members.map((member, index) => (
-            <Row key={member.userId} last={index === members.length - 1}>
+          </>
+        }
+        renderItem={({ item: member, index }) => (
+          <Section>
+            <Row last={index === members.length - 1}>
               <Avatar nickname={member.nickname} color={member.profileColor} size={28} />
               <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>
                 {member.nickname ?? '새 친구'}
@@ -147,11 +158,17 @@ export default function RoomInviteScreen() {
                 {room.dataUpdatedAt - new Date(member.joinedAt).getTime() < JUST_JOINED_MS ? '방금 들어옴' : '들어옴'}
               </Text>
             </Row>
-          ))}
-        </Section>
-      </ScrollView>
+          </Section>
+        )}
+      />
       <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: spacing.lg }}>
-        {openGathering ? (
+        {prepaid ? (
+          uploading && openGathering ? (
+            <PhotoActions gatheringId={openGathering.id} onDone={() => router.dismissTo(`/rooms/${roomId}`)} />
+          ) : (
+            <Button title="행사 앨범 보기" onPress={() => router.dismissTo(`/rooms/${roomId}`)} />
+          )
+        ) : openGathering ? (
           <PhotoActions gatheringId={openGathering.id} onDone={() => router.replace(`/gatherings/${openGathering.id}`)} />
         ) : (
           <Button title="모임 시작하기" loading={start.isPending} onPress={() => start.mutate()} />

@@ -6,9 +6,9 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.RateLimiter;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
-import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
@@ -106,7 +106,8 @@ public class PhotoService {
         }
     }
 
-    private record GatheringRow(UUID id, UUID roomId, String status, boolean limitExempt, Instant endedAt) {}
+    private record GatheringRow(
+            UUID id, UUID roomId, String status, boolean limitExempt, boolean event, Instant endedAt) {}
 
     private static final String PHOTO_SELECT = """
             SELECT p.id, p.gathering_id, p.room_id, p.uploader_id, p.status, p.source, p.width, p.height,
@@ -126,20 +127,21 @@ public class PhotoService {
     private final TransactionTemplate tx;
     private final RoomService roomService;
     private final UserService userService;
-    private final RoomCoverage coverage;
+    private final RoomPlans plans;
     private final PhotoStorage storage;
     private final PhotoRemover remover;
     private final RateLimiter rateLimiter;
     private final AppProperties.Limit limits;
     private final AppProperties.Storage storageConfig;
     private final AppProperties.Gathering gatheringConfig;
+    private final AppProperties.Prepaid prepaidConfig;
 
     public PhotoService(
             JdbcClient jdbc,
             TransactionTemplate tx,
             RoomService roomService,
             UserService userService,
-            RoomCoverage coverage,
+            RoomPlans plans,
             PhotoStorage storage,
             PhotoRemover remover,
             RateLimiter rateLimiter,
@@ -148,13 +150,14 @@ public class PhotoService {
         this.tx = tx;
         this.roomService = roomService;
         this.userService = userService;
-        this.coverage = coverage;
+        this.plans = plans;
         this.storage = storage;
         this.remover = remover;
         this.rateLimiter = rateLimiter;
         this.limits = properties.limit();
         this.storageConfig = properties.storage();
         this.gatheringConfig = properties.gathering();
+        this.prepaidConfig = properties.prepaid();
     }
 
     /**
@@ -170,12 +173,26 @@ public class PhotoService {
 
         // A retry or a resumed upload of a known photo is answered even after the gathering closed.
         Optional<PhotoRow> existing = findLive(gatheringId, userId, request.contentHash());
+        Instant now = Db.now();
+        RoomPlans.Terms terms = plans.terms(gathering.roomId());
         if (existing.isPresent()) {
+            // Nothing is uploaded into a prepaid room outside its period, resumed uploads included.
+            if (terms.prepaid() && !existing.get().ready()) {
+                RoomPlans.requireUploadPeriod(terms, now);
+            }
             return startResponse(existing.get(), userId);
         }
 
-        Instant now = Db.now();
-        requireAcceptingUploads(gathering, now);
+        if (terms.prepaid()) {
+            requireEventUpload(gathering, terms, now);
+            // Refused early here; the decision that counts is made at completion.
+            ErrorCode full = reachedCap(gathering.roomId(), userId);
+            if (full != null) {
+                throw capReached(full);
+            }
+        } else {
+            requireAcceptingUploads(gathering, now);
+        }
 
         UUID photoId = UuidV7.generate();
         String prefix = "photos/" + gathering.roomId() + "/" + gatheringId + "/" + photoId + "/";
@@ -226,6 +243,10 @@ public class PhotoService {
         }
         // Someone who left the room meanwhile no longer adds photos to it.
         roomService.requireMember(photo.roomId(), userId);
+        RoomPlans.Terms terms = plans.terms(photo.roomId());
+        if (terms.prepaid()) {
+            RoomPlans.requireUploadPeriod(terms, Db.now());
+        }
         // Network calls to the storage happen before the database transaction starts.
         if (!storage.exists(photo.originalKey())
                 || !storage.exists(photo.thumbKey())
@@ -234,14 +255,26 @@ public class PhotoService {
         }
 
         Instant now = Db.now();
-        tx.executeWithoutResult(status -> finish(photo, now));
+        // A refusal is thrown after the transaction: the clean-up of the refused photo stays.
+        Optional<ErrorCode> refused = tx.execute(status -> finish(photo, now));
+        if (refused != null && refused.isPresent()) {
+            throw capReached(refused.get());
+        }
         return toResponse(findLivePhoto(photoId, userId), userId);
     }
 
-    private void finish(PhotoRow photo, Instant now) {
+    /** @return why the photo was refused and taken out; empty when it became ready */
+    private Optional<ErrorCode> finish(PhotoRow photo, Instant now) {
+        // Room before gathering, as everywhere. The plan cannot change, and the room-wide cap
+        // cannot be passed by two photos, while this is held.
+        jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR NO KEY UPDATE")
+                .param("id", photo.roomId())
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list();
+        RoomPlans.Terms terms = plans.terms(photo.roomId());
         // Without this lock two uploads finishing together at 99 photos could both be judged the 100th.
         GatheringRow gathering = jdbc.sql("""
-                        SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings
+                        SELECT id, room_id, status, limit_exempt, is_event, ended_at FROM gatherings
                          WHERE id = :id FOR UPDATE
                         """)
                 .param("id", photo.gatheringId())
@@ -257,7 +290,15 @@ public class PhotoService {
         }
         if (status.equals("ready")) {
             // A concurrent completion of the same photo won.
-            return;
+            return Optional.empty();
+        }
+
+        if (terms.prepaid()) {
+            ErrorCode full = reachedCap(photo.roomId(), photo.uploaderId());
+            if (full != null) {
+                remover.removeRefused(photo.id(), photo.uploaderId(), now);
+                return Optional.of(full);
+            }
         }
 
         // Photos that were not taken out; locked ones count, pending ones do not exist for the room yet.
@@ -265,7 +306,7 @@ public class PhotoService {
                 .param("gatheringId", gathering.id())
                 .query(Integer.class)
                 .single();
-        boolean limitApplies = !gathering.limitExempt() && !coverage.isSubscribed(gathering.roomId());
+        boolean limitApplies = terms.free() && !gathering.limitExempt();
         boolean locked = limitApplies && count >= limits.freePhotosPerGathering();
 
         jdbc.sql("""
@@ -292,6 +333,40 @@ public class PhotoService {
                 .param("now", Db.ts(now))
                 .param("id", gathering.id())
                 .update();
+        return Optional.empty();
+    }
+
+    /** A prepaid room's safety cap that is reached, counting the photos that were not taken out; or null. */
+    private ErrorCode reachedCap(UUID roomId, UUID uploaderId) {
+        record Counts(int room, int mine) {}
+        Counts counts = jdbc.sql("""
+                        SELECT count(*) AS room, count(*) FILTER (WHERE uploader_id = :uploaderId) AS mine
+                          FROM photos WHERE room_id = :roomId AND status = 'ready'
+                        """)
+                .param("uploaderId", uploaderId)
+                .param("roomId", roomId)
+                .query((rs, n) -> new Counts(rs.getInt("room"), rs.getInt("mine")))
+                .single();
+        if (counts.mine() >= prepaidConfig.maxPhotosPerUploader()) {
+            return ErrorCode.UPLOADER_PHOTO_CAP;
+        }
+        return counts.room() >= prepaidConfig.maxPhotos() ? ErrorCode.ROOM_PHOTO_CAP : null;
+    }
+
+    private ApiException capReached(ErrorCode code) {
+        return new ApiException(
+                code,
+                code == ErrorCode.UPLOADER_PHOTO_CAP
+                        ? "한 사람이 올릴 수 있는 " + prepaidConfig.maxPhotosPerUploader() + "장을 모두 올렸어요."
+                        : "이 방에 담을 수 있는 " + prepaidConfig.maxPhotos() + "장이 모두 찼어요.");
+    }
+
+    /** A prepaid room takes uploads during its period, into its event gathering only. */
+    private void requireEventUpload(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
+        RoomPlans.requireUploadPeriod(terms, now);
+        if (!gathering.event()) {
+            throw new ApiException(ErrorCode.GATHERING_CLOSED, "끝난 모임에는 사진을 올릴 수 없어요.");
+        }
     }
 
     /** Ready photos of a gathering, hiding photos of users the viewer blocked. */
@@ -410,7 +485,7 @@ public class PhotoService {
         }
         roomService.requireMember(photo.roomId(), userId);
         if (photo.lockedFor(userId)) {
-            throw new ApiException(ErrorCode.PHOTO_LOCKED, "잠긴 사진이에요. 구독하면 볼 수 있어요.");
+            throw new ApiException(ErrorCode.PHOTO_LOCKED, "잠긴 사진이에요. 방을 결제하면 볼 수 있어요.");
         }
         return photo;
     }
@@ -502,7 +577,7 @@ public class PhotoService {
     }
 
     private GatheringRow findGathering(UUID gatheringId) {
-        return jdbc.sql("SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings WHERE id = :id")
+        return jdbc.sql("SELECT id, room_id, status, limit_exempt, is_event, ended_at FROM gatherings WHERE id = :id")
                 .param("id", gatheringId)
                 .query(PhotoService::mapGathering)
                 .optional()
@@ -515,6 +590,7 @@ public class PhotoService {
                 Db.uuid(rs, "room_id"),
                 rs.getString("status"),
                 rs.getBoolean("limit_exempt"),
+                rs.getBoolean("is_event"),
                 Db.instant(rs, "ended_at"));
     }
 

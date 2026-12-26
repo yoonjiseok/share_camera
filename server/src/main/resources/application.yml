@@ -40,8 +40,9 @@ app:
     max-failures: 5
     lockout: 10m
   room:
-    # Hypothesis value (CLAUDE.md "가설 값"): room max members.
-    max-members: 10
+    # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
+    free-max-members: 10
+    subscription-max-members: 30
   invite:
     # Hypothesis value: invite link expiry.
     expiry: 7d
@@ -80,24 +81,28 @@ app:
     view-url-ttl: 15m
     original-url-ttl: 5m
     deletion-interval: PT1H
+  prepaid:
+    # Hypothesis values: members per tier.
+    small-max-members: 50
+    medium-max-members: 150
+    large-max-members: 300
+    # Hypothesis values: safety caps against abuse, per room and per participant.
+    max-photos: 10000
+    max-photos-per-uploader: 300
+    # Hypothesis values: uploads from this many days before the event until the end of this
+    # day after it (Korean dates).
+    upload-days-before: 1
+    upload-days-after: 15
+    # Hypothesis values: kept this long after the upload period; banner this long before.
+    retention: 90d
+    deletion-notice: 14d
   subscription:
-    # Hypothesis value: monthly price shown by the app (the store decides what is charged).
-    price-krw: 3900
-    # Hypothesis value ("구독 방 해제 뒤 유예"): how long a room that stopped being a subscribed
-    # room keeps its existing photos before the free retention applies.
+    # Hypothesis value ("구독이 끝난 뒤 유예"): how long a room whose subscription ended keeps
+    # its existing photos before the free retention applies.
     grace: 30d
-    # A late renewal webhook must not end a paying person's subscription: wait this long past the period end.
+    # A late renewal must not end a paid subscription: wait this long past the period end.
     period-end-slack: 1h
     transition-check-interval: PT1H
-    # Value RevenueCat sends in the Authorization header of every webhook. Empty = all webhooks rejected.
-    revenuecat-webhook-auth: ${REVENUECAT_WEBHOOK_AUTH:}
-    # RevenueCat secret API key (REST API v1). Empty = no reconciliation with RevenueCat.
-    revenuecat-api-key: ${REVENUECAT_API_KEY:}
-    revenuecat-api-url: https://api.revenuecat.com/v1
-    # Subscriptions at or past their period end are re-checked with RevenueCat this often,
-    # expired ones for this long after their paid period ended.
-    reconcile-interval: PT1H
-    reconcile-lapsed-window: 3d
   report:
     # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
     operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}

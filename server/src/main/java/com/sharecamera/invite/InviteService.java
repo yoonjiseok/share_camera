@@ -7,9 +7,9 @@ import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.room.RoomResponse;
 import com.sharecamera.room.RoomService;
-import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserResponse;
 import com.sharecamera.user.UserService;
 import java.security.SecureRandom;
@@ -43,7 +43,7 @@ public class InviteService {
 
     private final JdbcClient jdbc;
     private final RoomService roomService;
-    private final RoomCoverage coverage;
+    private final RoomPlans plans;
     private final AppProperties.Invite config;
     private final UserService userService;
     private final SessionService sessions;
@@ -52,7 +52,7 @@ public class InviteService {
     public InviteService(
             JdbcClient jdbc,
             RoomService roomService,
-            RoomCoverage coverage,
+            RoomPlans plans,
             UserService userService,
             SessionService sessions,
             PinService pins,
@@ -62,7 +62,7 @@ public class InviteService {
         this.sessions = sessions;
         this.jdbc = jdbc;
         this.roomService = roomService;
-        this.coverage = coverage;
+        this.plans = plans;
         this.config = properties.invite();
     }
 
@@ -88,19 +88,28 @@ public class InviteService {
         return existing.orElseGet(() -> create(userId, roomId));
     }
 
-    /** Revokes the room's previous active invite and creates a new one. */
+    /**
+     * Revokes the room's previous active invite and creates a new one. A prepaid room's link
+     * lasts until the upload period ends, and none is made after that.
+     */
     @Transactional
     public InviteResponse create(UUID userId, UUID roomId) {
         roomService.requireMember(roomId, userId);
+        // The room lock keeps a change of plan or event date from missing the new link.
+        roomService.lockRoom(roomId);
 
         Instant now = Db.now();
+        RoomPlans.Terms terms = plans.terms(roomId);
+        Instant expiresAt = terms.prepaid() ? terms.keepUntil() : now.plus(config.expiry());
+        if (!expiresAt.isAfter(now)) {
+            throw new ApiException(ErrorCode.INVITE_INVALID, "보관 기간이 끝난 방은 초대 링크를 만들 수 없어요.");
+        }
         jdbc.sql("UPDATE invites SET revoked_at = :now WHERE room_id = :roomId AND revoked_at IS NULL")
                 .param("now", Db.ts(now))
                 .param("roomId", roomId)
                 .update();
 
         String code = newCode();
-        Instant expiresAt = now.plus(config.expiry());
         jdbc.sql("""
                         INSERT INTO invites (id, room_id, code, expires_at, created_at)
                         VALUES (:id, :roomId, :code, :expiresAt, :now)
@@ -176,8 +185,8 @@ public class InviteService {
 
     /**
      * Joins the invite's room. Already a member: returns the room unchanged.
-     * Left before: clears left_at. Enforces the room's max members. A subscriber who joins
-     * makes the room a subscribed room.
+     * Left before: clears left_at. Enforces the member cap of the room's plan: every way into
+     * a room goes through here.
      */
     @Transactional
     public RoomResponse accept(UUID userId, String code) {
@@ -221,10 +230,6 @@ public class InviteService {
                     .param("userId", userId)
                     .param("now", Db.ts(now))
                     .update();
-        }
-        // CLAUDE.md "구독자가 방에 들어옴": the room's locked photos are all unlocked.
-        if (coverage.hasActiveSubscription(userId)) {
-            coverage.started(roomId);
         }
         return roomService.getRoom(roomId);
     }

@@ -29,6 +29,7 @@ public class DailyPhotoJobs {
         Instant now = Db.now();
         step("locked photo expiry", () -> removeExpiredLockedPhotos(now));
         step("free retention", () -> removePhotosPastFreeRetention(now));
+        step("prepaid retention", () -> removePhotosPastKeepUntil(now));
         step("pending cleanup", () -> remover.deleteStalePending(now));
     }
 
@@ -48,6 +49,15 @@ public class DailyPhotoJobs {
         int removed = 0;
         for (UUID gatheringId : remover.findGatheringsPastFreeRetention(now)) {
             removed += remover.removeGatheringPastFreeRetention(gatheringId, now);
+        }
+        return removed;
+    }
+
+    /** Prepaid rooms: removes every photo of a room whose retention ended. */
+    public int removePhotosPastKeepUntil(Instant now) {
+        int removed = 0;
+        for (UUID roomId : remover.findRoomsPastKeepUntil(now)) {
+            removed += remover.removeRoomPastKeepUntil(roomId, now);
         }
         return removed;
     }

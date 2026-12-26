@@ -45,14 +45,18 @@ export function uploadStatusText(status: UploadStatus): string | null {
 const DROP_MESSAGES: Record<DroppedPhoto['reason'], string> = {
   window: '올릴 수 있는 기간이 지나 올리지 못했어요',
   decode: '이 브라우저에서 열 수 없는 사진이라 올리지 않았어요',
+  refused: '방에서 받지 않아 올리지 못했어요',
 };
 
 // One line per reason, naming the photos: "IMG_1.HEIC 외 2장: …".
-export function droppedText(dropped: Pick<DroppedPhoto, 'name' | 'reason'>[]): string[] {
-  return (Object.keys(DROP_MESSAGES) as DroppedPhoto['reason'][]).flatMap((reason) => {
-    const names = dropped.filter((photo) => photo.reason === reason).map((photo) => photo.name);
-    if (names.length === 0) return [];
-    const rest = names.length > 1 ? ` 외 ${names.length - 1}장` : '';
-    return [`${names[0]}${rest}: ${DROP_MESSAGES[reason]}`];
+export function droppedText(dropped: Pick<DroppedPhoto, 'name' | 'reason' | 'message'>[]): string[] {
+  const names = new Map<string, string[]>();
+  for (const photo of dropped) {
+    const why = photo.message ?? DROP_MESSAGES[photo.reason];
+    names.set(why, [...(names.get(why) ?? []), photo.name]);
+  }
+  return [...names].map(([why, [first, ...others]]) => {
+    const rest = others.length > 0 ? ` 외 ${others.length}장` : '';
+    return `${first}${rest}: ${why}`;
   });
 }

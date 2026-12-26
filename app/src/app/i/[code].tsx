@@ -185,7 +185,7 @@ function isGone(error: unknown): boolean {
 
 function joinFailure(error: unknown): string {
   if (error instanceof ApiError && error.code === 'ROOM_FULL') {
-    return '방 인원이 가득 찼어요. 방에 있는 친구에게 알려 주세요.';
+    return '방 인원이 가득 찼어요. 방을 만든 사람에게 알려 주세요.';
   }
   // Which rule a password broke is in the server's sentence.
   if (error instanceof ApiError && error.code === 'VALIDATION') return serverMessage(error);

@@ -8,7 +8,7 @@ import java.util.UUID;
  * Gathering fields plus the limit state, as one flat JSON object.
  *
  * @param photoLimit the free limit that applies to new uploads of this gathering; null only
- *     while the room is a subscribed room or the gathering is exempt (the room's first gathering)
+ *     when the room is prepaid or subscribed, or the gathering is exempt (the room's first gathering)
  * @param limitWarningAt photo count from which the "한도 임박" banner is shown; null when
  *     photoLimit is null
  * @param visibleCount photos that are not locked

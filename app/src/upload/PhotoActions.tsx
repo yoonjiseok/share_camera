@@ -10,7 +10,16 @@ import { addPhotos } from './addPhotos';
 
 // The two ways of adding photos to an open gathering. A photo just taken goes up at once;
 // chosen ones are confirmed first.
-export function PhotoActions({ gatheringId, onDone }: { gatheringId: string; onDone?: () => void }) {
+export function PhotoActions({
+  gatheringId,
+  onDone,
+  disabled,
+}: {
+  gatheringId: string;
+  onDone?: () => void;
+  // An event room outside its upload period.
+  disabled?: boolean;
+}) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
 
@@ -31,8 +40,8 @@ export function PhotoActions({ gatheringId, onDone }: { gatheringId: string; onD
 
   return (
     <View style={{ flexDirection: 'row', gap: spacing.sm, alignSelf: 'stretch', flex: 1 }}>
-      <Button title="사진 찍기" icon="camera" loading={adding} style={{ flex: 1 }} onPress={take} />
-      <Button title="사진 고르기" icon="image" variant="outline" style={{ flex: 1 }} onPress={choose} />
+      <Button title="사진 찍기" icon="camera" loading={adding} disabled={disabled} style={{ flex: 1 }} onPress={take} />
+      <Button title="사진 고르기" icon="image" variant="outline" disabled={disabled} style={{ flex: 1 }} onPress={choose} />
     </View>
   );
 }

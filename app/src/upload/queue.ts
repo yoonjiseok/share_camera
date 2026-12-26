@@ -44,7 +44,9 @@ export type DroppedPhoto = {
   gatheringId: string;
   name: string;
   // 'window': the gathering no longer takes uploads. 'decode': the browser cannot open it.
-  reason: 'window' | 'decode';
+  // 'refused': an event room's upload period or photo cap; `message` says which.
+  reason: 'window' | 'decode' | 'refused';
+  message?: string;
 };
 
 export type NewUpload = Pick<UploadItem, 'gatheringId' | 'source' | 'name' | 'mimeType' | 'takenAt'> & { blob: Blob };
@@ -106,7 +108,14 @@ export function isPermanentFailure(error: unknown): boolean {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 
-const DROP_REASONS: Record<string, DroppedPhoto['reason']> = { GATHERING_CLOSED: 'window', DECODE: 'decode' };
+const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
+  GATHERING_CLOSED: 'window',
+  DECODE: 'decode',
+  UPLOAD_NOT_OPEN_YET: 'refused',
+  UPLOAD_PERIOD_OVER: 'refused',
+  ROOM_PHOTO_CAP: 'refused',
+  UPLOADER_PHOTO_CAP: 'refused',
+};
 
 const keysOf = (item: UploadItem) =>
   [item.originalKey, item.prepared?.thumbKey, item.prepared?.previewKey].filter((key) => key !== undefined);
@@ -216,7 +225,9 @@ export function createUploadQueue(deps: QueueDeps) {
     const reason = DROP_REASONS[code ?? ''];
     if (reason) {
       const { userId, gatheringId, name } = current;
-      await deps.storage.addDropped({ id: current.id, userId, gatheringId, name, reason });
+      // The server's own sentence: it names the date or the cap that was reached.
+      const message = reason === 'refused' ? (error as Error).message : undefined;
+      await deps.storage.addDropped({ id: current.id, userId, gatheringId, name, reason, message });
       await remove(current);
     } else if (isPermanentFailure(error)) {
       await change(id, { status: 'failed', errorCode: code ?? String(status) });

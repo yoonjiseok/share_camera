@@ -203,24 +203,6 @@ class KakaoLinkTest extends IntegrationTest {
     }
 
     @Test
-    void mergingIntoASubscriberUnlocksTheRoomsTheyNowBelongTo() throws Exception {
-        String kakaoId = uniqueProviderUserId();
-        Session owner = newUser("방장");
-        String roomId = createRoom(owner, "우리 방");
-        Session main = login(kakaoId);
-        subscribe(main);
-        Session guest = newGuest("하객", roomId, owner);
-        String gatheringId = startLimitedGathering(owner, roomId);
-        seedReadyPhotos(gatheringId, owner, 100);
-        JsonNode locked = uploadPhoto(owner, gatheringId);
-        assertThat(locked.get("locked").asBoolean()).isTrue();
-
-        session(link(guest, kakaoId));
-
-        assertThat(photoLocked(locked.get("id").asText())).isFalse();
-    }
-
-    @Test
     void linkingKakaoEndsPasswordRecovery() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");

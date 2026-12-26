@@ -1,0 +1,51 @@
+import type { PrepaidState } from '../api/types';
+import { gatheringDate, inKorea } from '../gathering/label';
+
+// Event rooms are dated by the Korean calendar, whatever time zone the phone is in.
+// Display only: the server decides whether an upload is accepted.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// "2026-12-27": the Korean calendar date of an instant.
+export function koreanDay(at: string | number = Date.now()): string {
+  return inKorea(at).toISOString().slice(0, 10);
+}
+
+// "12월 27일 (일)" for an instant.
+export const dayOf = (at: string, now?: number) => gatheringDate(at, now);
+
+// The same for a calendar date such as an event date.
+export const eventDay = (date: string, now?: number) => gatheringDate(`${date}T00:00:00+09:00`, now);
+
+// "D-3" before the event, "D-Day" on it, "D+2" after it.
+export function ddayLabel(eventDate: string, now: number = Date.now()): string {
+  const days = Math.round((Date.parse(eventDate) - Date.parse(koreanDay(now))) / DAY_MS);
+  if (days === 0) return 'D-Day';
+  return days > 0 ? `D-${days}` : `D+${-days}`;
+}
+
+export type WindowState = 'before' | 'during' | 'after';
+
+// `uploadUntil` is exclusive: from that instant on nothing is accepted.
+export function windowState(
+  prepaid: Pick<PrepaidState, 'uploadFrom' | 'uploadUntil'>,
+  now: number = Date.now(),
+): WindowState {
+  if (now < Date.parse(prepaid.uploadFrom)) return 'before';
+  return now < Date.parse(prepaid.uploadUntil) ? 'during' : 'after';
+}
+
+// The last day on which photos can be added: the day before an exclusive midnight.
+export function lastUploadDay(uploadUntil: string, now?: number): string {
+  return gatheringDate(new Date(Date.parse(uploadUntil) - 1).toISOString(), now);
+}
+
+// The date until which a room whose subscription ended keeps its photos, while still ahead.
+export function stillKept(retentionUntil: string | null | undefined, now: number = Date.now()): string | null {
+  return retentionUntil && Date.parse(retentionUntil) > now ? retentionUntil : null;
+}
+
+// Within 10% of a safety cap; most events never get there.
+export function nearCap(count: number, max: number): boolean {
+  return max > 0 && count * 10 >= max * 9;
+}

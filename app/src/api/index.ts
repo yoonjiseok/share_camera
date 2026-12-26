@@ -12,14 +12,15 @@ import type {
   KakaoLinkResponse,
   KakaoLoginResponse,
   KakaoRequest,
-  MySubscription,
   OriginalUrl,
+  PaidSubscription,
   Photo,
   PhotoPage,
   PhotoSort,
   PinMember,
+  Plans,
+  PrepaidTier,
   Room,
-  RoomCoverage,
   RoomDetail,
   Session,
   UpdateMeRequest,
@@ -138,12 +139,25 @@ export const api = {
   setBlocked: (userId: string, blocked: boolean) =>
     client.request<void>(blocked ? 'PUT' : 'DELETE', `/v1/blocks/${id(userId)}`),
 
-  // The caller's own subscription. One subscription covers every room the person is in.
-  getMySubscription: () => client.request<MySubscription>('GET', '/v1/me/subscription'),
-  // Whether a current member's subscription covers this room, and who that is.
-  getRoomCoverage: (roomId: string) =>
-    client.request<RoomCoverage>('GET', `/v1/rooms/${id(roomId)}/subscription`),
-  // Placeholder payment: exists only on a server started with the "local" profile.
-  devSetMySubscription: (active: boolean) =>
-    client.request<unknown>('POST', '/v1/dev/me/subscription', { body: { active } }),
+  // The numbers of each plan. There are no prices yet.
+  getPlans: () => client.request<Plans>('GET', '/v1/plans'),
+  // Subscriptions the caller pays for, rooms they have left included.
+  listMySubscriptions: () =>
+    client.request<{ subscriptions: PaidSubscription[] }>('GET', '/v1/me/subscriptions'),
+  cancelSubscription: (roomId: string) =>
+    client.request<PaidSubscription>('POST', `/v1/rooms/${id(roomId)}/subscription/cancel`),
+  changeEventDate: (roomId: string, eventDate: string) =>
+    client.request<RoomDetail>('PUT', `/v1/rooms/${id(roomId)}/event-date`, { body: { eventDate } }),
 };
+
+// Plan changes without a payment, which only a server with the "local" profile has. There is
+// no payment provider yet, so a production export has no way to change a plan: it is null
+// there and the addresses are stripped from the bundle.
+export const devPlans = __DEV__
+  ? {
+      activatePrepaid: (roomId: string, tier: PrepaidTier, eventDate: string) =>
+        client.request<RoomDetail>('POST', `/v1/dev/rooms/${id(roomId)}/prepaid`, { body: { tier, eventDate } }),
+      startSubscription: (roomId: string) =>
+        client.request<RoomDetail>('POST', `/v1/dev/rooms/${id(roomId)}/subscription`),
+    }
+  : null;

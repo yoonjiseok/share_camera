@@ -161,7 +161,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw. Access and refresh tokens and the password stop working immediately.
-         * @description Takes out every photo the caller uploaded, leaves all rooms, erases the Kakao identity and clears the refresh cookie. Also unlinks the Kakao account when the server has the admin key; that call never fails this request and is retried in the background.
+         * @description Refused with 409 `SUBSCRIPTION_ACTIVE` while the caller pays a room's subscription that is not cancelled (see `GET /v1/me/subscriptions`). Otherwise takes out every photo the caller uploaded, leaves all rooms, erases the Kakao identity and clears the refresh cookie. Also unlinks the Kakao account when the server has the admin key; that call never fails this request and is retried in the background.
          */
         delete: operations["withdraw"];
         options?: never;
@@ -170,15 +170,32 @@ export interface paths {
         patch: operations["updateMe"];
         trace?: never;
     };
-    "/v1/me/subscription": {
+    "/v1/plans": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The caller's own subscription and the numbers to show on the paywall */
-        get: operations["getMySubscription"];
+        /** The numbers of each plan (caps, periods). There are no prices yet. */
+        get: operations["getPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The subscriptions in force that the caller pays for, rooms they have left included */
+        get: operations["listMySubscriptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -197,7 +214,7 @@ export interface paths {
         /** Rooms the user is currently a member of, newest first */
         get: operations["listRooms"];
         put?: never;
-        /** Create a room. Requires a linked Kakao account and age confirmation. */
+        /** Create a free room. Requires a linked Kakao account and age confirmation. */
         post: operations["createRoom"];
         delete?: never;
         options?: never;
@@ -224,7 +241,7 @@ export interface paths {
         patch: operations["renameRoom"];
         trace?: never;
     };
-    "/v1/rooms/{roomId}/subscription": {
+    "/v1/rooms/{roomId}/subscription/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -233,9 +250,34 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Whether the room is a subscribed room, thanks to whom, and the numbers to show */
-        get: operations["getRoomSubscription"];
+        get?: never;
         put?: never;
+        /**
+         * Cancel the room's subscription ("해지"). Only the payer, member or not.
+         * @description No body. The subscription stays in force until `currentPeriodEnd`, then the room becomes free. Calling it again changes nothing. Cancelling cannot be undone here.
+         */
+        post: operations["cancelRoomSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/event-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Move a prepaid room's event. Only the creator, until the day before the event (Korea time).
+         * @description The upload period, the keep-until date and the expiry of the room's invite link move with it.
+         */
+        put: operations["changeEventDate"];
         post?: never;
         delete?: never;
         options?: never;
@@ -254,7 +296,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leave the room. When the caller was the room's last subscriber, the room stops being a subscribed room (`coverageEndedAt` is set). */
+        /** Leave the room. The room's plan stays, also when the payer leaves. */
         post: operations["leaveRoom"];
         delete?: never;
         options?: never;
@@ -292,7 +334,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a new invite; the room's previous invite stops working */
+        /**
+         * Create a new invite; the room's previous invite stops working
+         * @description A prepaid room's link is valid until its photos are deleted (keep-until); after that none can be made (410 `INVITE_INVALID`, also from `GET /v1/rooms/{roomId}/invite`). Other rooms' links last 7 days.
+         */
         post: operations["createInvite"];
         delete?: never;
         options?: never;
@@ -410,7 +455,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a gathering (any member). Ending a closed gathering returns it unchanged. */
+        /**
+         * End a gathering (any member). Ending a closed gathering returns it unchanged.
+         * @description A prepaid room's event gathering cannot be ended by a member; it closes when the upload period ends.
+         */
         post: operations["endGathering"];
         delete?: never;
         options?: never;
@@ -569,34 +617,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/webhooks/revenuecat": {
+    "/v1/dev/rooms/{roomId}/prepaid": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /** Called by RevenueCat, not by the web page. Authenticated by the `Authorization` header value configured in RevenueCat (a shared secret), not by a bearer token. */
-        post: operations["revenueCatWebhook"];
+        /** LOCAL PREVIEW ONLY (404 without the `local` profile). Makes the caller's free room prepaid without a payment. Creator only. */
+        post: operations["devActivatePrepaid"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/dev/me/subscription": {
+    "/v1/dev/rooms/{roomId}/prepaid/event-date": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** LOCAL PREVIEW ONLY. Puts a prepaid room's event on any date, past ones included, to look at every stage (before, during and after the upload period, deletion notice). */
+        put: operations["devMoveEventDate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev/rooms/{roomId}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /** LOCAL PREVIEW ONLY. Exists only when the server runs with the Spring profile `local`; on any other server this path answers 404. Switches the caller's own subscription on (30 days) or off (expired at once), through the same code paths as a store purchase and a store expiration. */
-        post: operations["devSetMySubscription"];
+        /** LOCAL PREVIEW ONLY. Subscribes the caller's free room for 30 days without a payment. No body. Creator only. */
+        post: operations["devStartSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev/rooms/{roomId}/subscription/expire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** LOCAL PREVIEW ONLY. Ends the room's subscription now. No body. Creator only. */
+        post: operations["devExpireSubscription"];
         delete?: never;
         options?: never;
         head?: never;
@@ -609,7 +699,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -701,13 +791,13 @@ export interface components {
             id: string;
             name: string;
             memberCount: number;
+            /** @description Member cap of the room's plan (and prepaid tier). Applies to new joins only, so it can be below `memberCount`. */
             maxMembers: number;
             /** Format: uuid */
             openGatheringId: string | null;
             /** Format: date-time */
             createdAt: string;
-            /** @description True while the room is a subscribed room: at least one current member has an active subscription. No photo limit, no locking, photos are kept. */
-            subscribed: boolean;
+            plan: components["schemas"]["Plan"];
         };
         RoomList: {
             rooms: components["schemas"]["Room"][];
@@ -727,10 +817,129 @@ export interface components {
             openGathering: components["schemas"]["Gathering"] | null;
             /** @description The room's locked photos (banner "잠긴 사진"); null when there are none. */
             lockedPhotos: components["schemas"]["LockedPhotos"] | null;
-            /** @description The next photos the free retention will delete (banner "사진 삭제 예정"): each ended gathering is due at `endedAt` + 30 days, but not before `coverageEndedAt` + 30 days; this is the earliest of those. Null in a subscribed room and while no ended gathering has photos. */
+            /** @description The next photos that will be deleted (banner "사진 삭제 예정"). Free room: each ended gathering is due at `endedAt` + 30 days, but not before `coverageEndedAt` + 30 days; this is the earliest of those. Prepaid room: all photos at `prepaid.keepUntil`. Null in a subscribed room and while there are no photos to delete. */
             photoDeletion: components["schemas"]["PhotoDeletion"] | null;
-            /** @description Show the deletion banner from this many days before `photoDeletion.at`. */
+            /** @description Show the deletion banner from this many days before `photoDeletion.at` (3 for a free room, 14 for a prepaid one). */
             deletionNoticeDays: number;
+            /** @description The caller made the room and is the one who pays for it. */
+            createdByMe: boolean;
+            /** @description The caller may make this room prepaid (creator of a free room). */
+            canActivatePrepaid: boolean;
+            /** @description The caller may subscribe this room (creator of a free room). */
+            canStartSubscription: boolean;
+            /** @description Null unless `plan` is `prepaid`. */
+            prepaid: components["schemas"]["PrepaidState"] | null;
+            /** @description Null unless `plan` is `subscription`. */
+            subscription: components["schemas"]["SubscriptionState"] | null;
+            /**
+             * Format: date-time
+             * @description When the room's subscription ended. Null for a room that never had one and while it is subscribed or prepaid.
+             */
+            coverageEndedAt: string | null;
+            /**
+             * Format: date-time
+             * @description `coverageEndedAt` + 30 days: until then the existing photos stay downloadable; after it the free retention applies.
+             */
+            retentionUntil: string | null;
+        };
+        /** @enum {string} */
+        Plan: "free" | "prepaid" | "subscription";
+        /** @enum {string} */
+        PrepaidTier: "small" | "medium" | "large";
+        PrepaidState: {
+            tier: components["schemas"]["PrepaidTier"];
+            /**
+             * Format: date
+             * @description Korean calendar date of the event.
+             */
+            eventDate: string;
+            /**
+             * Format: date-time
+             * @description Uploads are accepted from here (start of the day before the event, Korea time).
+             */
+            uploadFrom: string;
+            /**
+             * Format: date-time
+             * @description Uploads are accepted before this instant (the end of the 15th day after the event, Korea time, written as the following midnight).
+             */
+            uploadUntil: string;
+            /**
+             * Format: date-time
+             * @description Photos are deleted from here.
+             */
+            keepUntil: string;
+            /**
+             * Format: uuid
+             * @description The gathering uploads go into. It stays the same after it closed.
+             */
+            eventGatheringId: string;
+            /** @description The caller is the creator and it is before the event day. */
+            canChangeEventDate: boolean;
+            /** @description Photos of the room, earlier gatherings included. */
+            photoCount: number;
+            maxPhotos: number;
+            myPhotoCount: number;
+            maxPhotosPerUploader: number;
+        };
+        SubscriptionState: {
+            /** Format: date-time */
+            currentPeriodEnd: string;
+            /**
+             * Format: date-time
+             * @description Set once the payer cancelled; the room is free after `currentPeriodEnd`.
+             */
+            cancelRequestedAt: string | null;
+            /** @description The caller pays it and may cancel it. */
+            paidByMe: boolean;
+        };
+        PaidSubscription: {
+            /** Format: uuid */
+            roomId: string;
+            roomName: string;
+            /** Format: date-time */
+            currentPeriodEnd: string;
+            /** Format: date-time */
+            cancelRequestedAt: string | null;
+        };
+        PaidSubscriptionList: {
+            subscriptions: components["schemas"]["PaidSubscription"][];
+        };
+        Plans: {
+            free: {
+                maxMembers: number;
+                /** @description Not applied to the room's first gathering. */
+                photosPerGathering: number;
+                photoRetentionDays: number;
+                lockRetentionDays: number;
+            };
+            prepaid: {
+                tiers: {
+                    tier: components["schemas"]["PrepaidTier"];
+                    maxMembers: number;
+                }[];
+                maxPhotos: number;
+                maxPhotosPerUploader: number;
+                uploadDaysBefore: number;
+                uploadDaysAfter: number;
+                /** @description Days after the upload period during which photos are kept. */
+                keepDays: number;
+            };
+            subscription: {
+                maxMembers: number;
+                graceDays: number;
+            };
+        };
+        EventDateRequest: {
+            /**
+             * Format: date
+             * @description Today (Korea time) or later, except on the dev endpoint.
+             */
+            eventDate: string;
+        };
+        DevPrepaidRequest: {
+            tier: components["schemas"]["PrepaidTier"];
+            /** Format: date */
+            eventDate: string;
         };
         LockedPhotos: {
             count: number;
@@ -787,7 +996,7 @@ export interface components {
             gatherings: components["schemas"]["Gathering"][];
         };
         GatheringDetail: components["schemas"]["Gathering"] & {
-            /** @description Free photo limit that applies to new uploads of this gathering. Null only while the room is a subscribed room or the gathering is exempt. */
+            /** @description Free photo limit that applies to new uploads of this gathering. Null when the room is prepaid or subscribed, or the gathering is exempt. */
             photoLimit: number | null;
             /** @description Show the "한도 임박" banner from this many photos (`photoCount`). Null when `photoLimit` is null. */
             limitWarningAt: number | null;
@@ -799,7 +1008,7 @@ export interface components {
             limitExempt: boolean;
             /**
              * Format: date-time
-             * @description When uploads into the closed gathering stop being accepted (`endedAt` plus the import window). Null while the gathering is open.
+             * @description When uploads into the closed gathering stop being accepted (`endedAt` plus 24 hours; in a prepaid room `uploadUntil` for the event gathering and `endedAt` for earlier ones). Null while the gathering is open.
              */
             importDeadline: string | null;
             /** @description Ready photos per uploader as the caller's album shows them, most photos first. Locked photos count; photos of users the caller blocked are left out. */
@@ -873,7 +1082,7 @@ export interface components {
             locked: boolean;
             /**
              * Format: date-time
-             * @description When a locked photo will be removed unless the room subscribes.
+             * @description When a locked photo will be removed unless the room is paid for.
              */
             lockExpiresAt: string | null;
             heartCount: number;
@@ -921,54 +1130,6 @@ export interface components {
         };
         BlockList: {
             users: components["schemas"]["BlockedUser"][];
-        };
-        /** @description The caller's own subscription. A subscription belongs to a person. */
-        MySubscription: {
-            /**
-             * @description `none`: never subscribed. `active`: paid period running; every room the caller is a member of is a subscribed room. `expired`: the paid period is over.
-             * @enum {string}
-             */
-            status: "none" | "active" | "expired";
-            /**
-             * Format: date-time
-             * @description End of the current (or last) paid period. Null for `none`.
-             */
-            currentPeriodEnd: string | null;
-            /** @description Monthly price to show, in won. */
-            priceKrw: number;
-            /** @description Days a room that is not subscribed keeps a gathering's photos after it ended. */
-            freeRetentionDays: number;
-            /** @description Days a locked photo is kept before it is deleted. */
-            lockRetentionDays: number;
-            /** @description Days after a room stopped being a subscribed room during which its existing photos are still kept. */
-            graceDays: number;
-        };
-        /** @description Whether a room is a subscribed room, and thanks to whom. */
-        RoomCoverage: {
-            /** @description At least one current member has an active subscription. Same as `Room.subscribed`. */
-            subscribed: boolean;
-            /** @description The caller is one of those members. */
-            coveredByMe: boolean;
-            /** @description The current members with an active subscription, in the order they joined. */
-            subscriberIds: string[];
-            /**
-             * Format: date-time
-             * @description When the room stopped being a subscribed room (the last subscriber's period ended, or they left or withdrew). Null while subscribed and for a room that never was.
-             */
-            coverageEndedAt: string | null;
-            /**
-             * Format: date-time
-             * @description `coverageEndedAt` plus `graceDays`: until then the room's existing photos are kept as before; after it the free retention applies. Null when `coverageEndedAt` is null.
-             */
-            retentionUntil: string | null;
-            /** @description Monthly price to show, in won. */
-            priceKrw: number;
-            freeRetentionDays: number;
-            lockRetentionDays: number;
-            graceDays: number;
-        };
-        DevSubscriptionRequest: {
-            active: boolean;
         };
     };
     responses: {
@@ -1384,6 +1545,15 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            /** @description A subscription the caller pays has to be cancelled first (`SUBSCRIPTION_ACTIVE`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     updateMe: {
@@ -1412,7 +1582,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    getMySubscription: {
+    getPlans: {
         parameters: {
             query?: never;
             header?: never;
@@ -1421,13 +1591,34 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The caller's subscription. */
+            /** @description The plans. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MySubscription"];
+                    "application/json": components["schemas"]["Plans"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listMySubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscriptions, oldest first. May be empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaidSubscriptionList"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1544,7 +1735,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    getRoomSubscription: {
+    cancelRoomSubscription: {
         parameters: {
             query?: never;
             header?: never;
@@ -1555,18 +1746,81 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The room's coverage. */
+            /** @description The cancelled subscription. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoomCoverage"];
+                    "application/json": components["schemas"]["PaidSubscription"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Not the payer, or not a member of the room (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such room, or it has no subscription in force (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changeEventDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventDateRequest"];
+            };
+        };
+        responses: {
+            /** @description The room with its new dates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomDetail"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member, or not the creator (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
+            /** @description The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`), or it is the event day or later (`EVENT_DATE_LOCKED`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     leaveRoom: {
@@ -1615,6 +1869,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description A prepaid room whose photos were deleted has no new links (`INVITE_INVALID`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     createInvite: {
@@ -1640,6 +1903,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description A prepaid room whose photos were deleted has no new links (`INVITE_INVALID`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     previewInvite: {
@@ -1701,7 +1973,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The room is at its member limit (`ROOM_FULL`). */
+            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1752,7 +2024,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The room is at its member limit (`ROOM_FULL`). */
+            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1833,7 +2105,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The room already has an open gathering (`GATHERING_ALREADY_OPEN`). */
+            /** @description The room already has an open gathering (`GATHERING_ALREADY_OPEN`), or it is a prepaid room, which only has its event gathering (`PREPAID_GATHERING_FIXED`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1892,6 +2164,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description It is a prepaid room's event gathering (`PREPAID_GATHERING_FIXED`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listPhotos: {
@@ -1964,7 +2245,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`). An open gathering accepts uploads; a closed one accepts them until its `importDeadline` (24 hours after it closed), whatever `source` and `takenAt` are. */
+            /** @description The upload is not accepted, whatever `source` and `takenAt` are. Free and subscribed rooms: an open gathering accepts uploads; a closed one until its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`. Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2007,7 +2288,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description At least one of the three files is not in the storage yet (`UPLOAD_INCOMPLETE`). */
+            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). In a prepaid room also: outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2248,29 +2529,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    revenueCatWebhook: {
+    devActivatePrepaid: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": components["schemas"]["DevPrepaidRequest"];
             };
         };
         responses: {
-            /** @description Stored. Also returned for events that were already processed or need no action. */
+            /** @description The room. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["RoomDetail"];
+                };
             };
             400: components["responses"]["Validation"];
-            /** @description Missing or wrong shared secret (`UNAUTHORIZED`). */
-            401: {
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The room is prepaid or subscribed already (`PLAN_CHANGE_NOT_ALLOWED`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2280,31 +2568,110 @@ export interface operations {
             };
         };
     };
-    devSetMySubscription: {
+    devMoveEventDate: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DevSubscriptionRequest"];
+                "application/json": components["schemas"]["EventDateRequest"];
             };
         };
         responses: {
-            /** @description The caller's subscription after the switch. */
+            /** @description The room. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MySubscription"];
+                    "application/json": components["schemas"]["RoomDetail"];
                 };
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The room is not prepaid (`PLAN_CHANGE_NOT_ALLOWED`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    devStartSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Already subscribed (`ALREADY_SUBSCRIBED`) or prepaid (`PLAN_CHANGE_NOT_ALLOWED`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    devExpireSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The room, free again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such room, or no subscription in force (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
 }
