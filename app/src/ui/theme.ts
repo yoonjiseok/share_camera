@@ -44,6 +44,9 @@ export const GUTTER = 20;
 // Gap between photos in a grid.
 export const PHOTO_GAP = 2;
 export const radius = { photo: 4, control: 8, sheet: 18, pill: 999 };
+// Widest the page column gets on a desktop screen.
+export const PAGE_WIDTH = 520;
+
 export const HAIRLINE = 1;
 
 // Custom fonts carry their weight in the family name; never combine them with fontWeight.

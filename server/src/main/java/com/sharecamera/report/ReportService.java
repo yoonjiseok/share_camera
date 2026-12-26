@@ -3,6 +3,7 @@ package com.sharecamera.report;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
+import com.sharecamera.common.RateLimiter;
 import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.report.OperatorNotifier.ReportNotice;
@@ -24,8 +25,11 @@ public class ReportService {
     private final JdbcClient jdbc;
     private final RoomService roomService;
     private final OperatorNotifier operatorNotifier;
+    private final RateLimiter rateLimiter;
 
-    public ReportService(JdbcClient jdbc, RoomService roomService, OperatorNotifier operatorNotifier) {
+    public ReportService(
+            JdbcClient jdbc, RoomService roomService, OperatorNotifier operatorNotifier, RateLimiter rateLimiter) {
+        this.rateLimiter = rateLimiter;
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.operatorNotifier = operatorNotifier;
@@ -33,6 +37,7 @@ public class ReportService {
 
     /** Stores the report, then notifies the operator. A failed notification does not lose the report. */
     public void report(UUID reporterId, UUID photoId, String reason) {
+        rateLimiter.report(reporterId);
         String text = Texts.requireName(reason, REASON_MAX_LENGTH, "신고 사유를 1~" + REASON_MAX_LENGTH + "자로 입력해 주세요.");
         if (photoId == null) {
             throw new ApiException(ErrorCode.VALIDATION, "신고할 사진을 골라 주세요.");

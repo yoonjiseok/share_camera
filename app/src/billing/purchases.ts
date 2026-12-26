@@ -1,12 +1,7 @@
-import { Linking, Platform } from 'react-native';
-import Purchases from 'react-native-purchases';
+import { api } from '../api';
 
-import { config } from '../config';
-
-// Personal subscription through the store's in-app purchase, managed by RevenueCat.
-// One subscription covers every room the subscriber is a member of.
-// The server learns about the purchase from RevenueCat's webhook, not from the app.
-// The browser preview uses purchases.web.ts.
+// Placeholder until room payment replaces this: there is no store on the web. "Buying" flips the user's own subscription through the
+// server's local-only dev endpoint, so the unlocked state can be reviewed.
 
 export type PurchaseOutcome = 'purchased' | 'cancelled';
 
@@ -17,77 +12,33 @@ export class BillingError extends Error {
   }
 }
 
-export const billingAvailable = config.revenueCatKey !== null;
+export const billingAvailable = true;
 
-let configuredFor: string | null = null;
-
-// RevenueCat's app user id is our user id: that is all the server needs from the webhook.
-async function ensureConfigured(userId: string): Promise<void> {
-  if (!config.revenueCatKey) throw new BillingError('not_configured');
-  if (configuredFor === null) {
-    Purchases.configure({ apiKey: config.revenueCatKey, appUserID: userId });
-  } else if (configuredFor !== userId) {
-    await Purchases.logIn(userId);
-  }
-  configuredFor = userId;
+export async function getStorePrice(_userId: string): Promise<string | null> {
+  return null;
 }
 
-async function monthlyPackage() {
-  const offerings = await Purchases.getOfferings();
-  const found = offerings.current?.monthly ?? offerings.current?.availablePackages[0];
-  if (!found) throw new BillingError('no_product');
-  return found;
-}
-
-// The store's own price text for the monthly plan (e.g. "₩3,900"), or null when unavailable.
-export async function getStorePrice(userId: string): Promise<string | null> {
+export async function purchaseSubscription(_userId: string): Promise<PurchaseOutcome> {
+  if (!window.confirm('미리보기: 실제 결제 없이 내 계정을 구독 상태로 바꿀까요?')) return 'cancelled';
   try {
-    await ensureConfigured(userId);
-    return (await monthlyPackage()).product.priceString;
-  } catch {
-    return null;
-  }
-}
-
-export async function purchaseSubscription(userId: string): Promise<PurchaseOutcome> {
-  await ensureConfigured(userId);
-  try {
-    await Purchases.purchasePackage(await monthlyPackage());
+    await api.devSetMySubscription(true);
     return 'purchased';
-  } catch (error) {
-    if (error instanceof BillingError) throw error;
-    if ((error as { userCancelled?: boolean | null }).userCancelled) return 'cancelled';
-    throw new BillingError('failed');
-  }
-}
-
-// Restores a subscription bought earlier with the same store account.
-export async function restoreSubscription(userId: string): Promise<void> {
-  await ensureConfigured(userId);
-  try {
-    await Purchases.restorePurchases();
   } catch {
     throw new BillingError('failed');
   }
 }
 
-export async function signOutOfBilling(): Promise<void> {
-  if (configuredFor === null) return;
-  configuredFor = '';
-  try {
-    await Purchases.logOut();
-  } catch {
-    // Already anonymous.
-  }
+export async function restoreSubscription(_userId: string): Promise<void> {
+  throw new BillingError('not_configured');
 }
 
-// Subscriptions are cancelled in the store, not in the app.
+export async function signOutOfBilling(): Promise<void> {}
+
+// Preview: "manage subscription" turns the dev subscription off again.
 export function openSubscriptionManagement(): void {
-  void Linking.openURL(
-    Platform.OS === 'ios'
-      ? 'https://apps.apple.com/account/subscriptions'
-      : 'https://play.google.com/store/account/subscriptions',
-  );
+  if (window.confirm('미리보기: 내 구독을 끌까요?')) {
+    void api.devSetMySubscription(false).then(() => window.location.reload());
+  }
 }
 
-export const storeName = Platform.OS === 'ios' ? 'App Store' : 'Google Play';
+export const storeName = '스토어';

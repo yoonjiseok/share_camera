@@ -1,0 +1,56 @@
+import { ActivityIndicator, Text, View } from 'react-native';
+
+import { Button, Sheet } from '../ui/components';
+import { KakaoHint } from '../ui/KakaoHint';
+import { colors, spacing, type } from '../ui/theme';
+import { closeSave, deliverSave, useSaveState } from './save';
+
+// Progress and result of saving several photos.
+export function SaveSheet() {
+  const state = useSaveState();
+  return (
+    <Sheet visible={state.phase !== 'idle'} title="원본 저장" onClose={closeSave}>
+      <View accessibilityLiveRegion="polite" style={{ gap: spacing.md }}>
+        <KakaoHint inset={false} />
+        {state.phase === 'fetching' && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 46 }}>
+            <ActivityIndicator size="small" color={colors.grey} />
+            <Text style={type.body}>
+              {state.total === 0 ? '저장할 사진을 준비하고 있어요' : `원본 받는 중 ${state.done} / ${state.total}`}
+            </Text>
+          </View>
+        )}
+        {state.phase === 'ready' && (
+          <>
+            <Text style={type.body}>
+              {state.total}장 중 {state.count}장이 준비됐어요.
+              {state.delivery === 'share' ? " 아래를 누른 뒤 '이미지 저장'을 골라 주세요." : ''}
+            </Text>
+            <Button
+              title={state.delivery === 'share' ? `${state.count}장 사진첩에 저장` : `ZIP 파일 저장 (${state.count}장)`}
+              icon="download"
+              onPress={deliverSave}
+            />
+          </>
+        )}
+        {state.phase === 'done' && (
+          <View style={{ gap: spacing.xs }}>
+            <Text style={type.bodyMedium}>
+              {state.total === 0
+                ? '저장할 사진이 없어요'
+                : state.shared
+                  ? `${state.saved}장을 넘겼어요`
+                  : `${state.saved}장을 내려받았어요`}
+            </Text>
+            {state.failed > 0 && (
+              <Text style={type.caption}>
+                {state.failed}장은 저장하지 못했어요. {state.error ?? '다시 시도해 주세요.'}
+              </Text>
+            )}
+          </View>
+        )}
+        <Button title={state.phase === 'done' ? '닫기' : '취소'} variant="text" size="sm" onPress={closeSave} />
+      </View>
+    </Sheet>
+  );
+}

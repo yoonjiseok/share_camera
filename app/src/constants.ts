@@ -18,7 +18,5 @@ export const ROOM_NAME_MAX_LENGTH = 30;
 // Longest edge of the two downscaled copies made on the device before upload.
 export const THUMB_EDGE = 480;
 export const PREVIEW_EDGE = 2048;
-// Used photos / limit at which the album and camera start showing "한도 임박".
-export const NEAR_LIMIT_RATIO = 0.9;
-// How often the album and camera reload while a gathering is open (no websockets).
+// How often the album reloads while a gathering is open (no websockets).
 export const OPEN_GATHERING_POLL_MS = 10_000;

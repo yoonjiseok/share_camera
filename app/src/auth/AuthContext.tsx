@@ -1,29 +1,33 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, setSessionExpiredHandler } from '../api';
-import { ApiError } from '../api/errors';
-import type { AuthProvider as LoginProvider, UpdateMeRequest, User } from '../api/types';
+import { api, setSessionHandlers } from '../api';
+import type { JoinRequest, KakaoRequest, Room, UpdateMeRequest, User } from '../api/types';
 import { signOutOfBilling } from '../billing/purchases';
-import { clearPendingInvite } from '../invite/pendingInvite';
-import { unregisterPush } from '../push/push';
 import { uploadQueue } from '../upload';
-import { type ProviderCredentials, signOutOfProviders } from './providers';
-import { tokenStore } from './tokenStore';
 
 type AuthState =
   | { status: 'loading' }
-  // Tokens exist but the profile could not be loaded (e.g. offline at launch).
+  // The session could not be checked (e.g. offline when the page was opened).
   | { status: 'error' }
   | { status: 'signedOut' }
   | { status: 'signedIn'; user: User };
 
 type AuthContextValue = {
   state: AuthState;
-  // True when signed in but nickname / color / age confirmation is still missing.
+  // True when there is a session but nickname / color / age confirmation is still missing
+  // (a participant that Kakao login just created).
   needsOnboarding: boolean;
   retry: () => void;
-  signIn: (provider: LoginProvider, credentials: ProviderCredentials) => Promise<void>;
+  // Join a room without a login.
+  join: (code: string, body: JoinRequest) => Promise<Room>;
+  // Come back as a participant who set a password; resolves with the invite's room.
+  recover: (code: string, userId: string, pin: string) => Promise<Room>;
+  setPin: (pin: string) => Promise<void>;
+  removePin: () => Promise<void>;
+  // Links Kakao to the current participant, or logs in when there is no session.
+  // `merged`: this participant was joined with the one that already had the Kakao account.
+  continueWithKakao: (body: KakaoRequest) => Promise<{ merged: boolean }>;
   updateProfile: (changes: UpdateMeRequest) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -35,69 +39,101 @@ export function isProfileComplete(user: User): boolean {
   return Boolean(user.nickname && user.profileColor && user.ageConfirmed);
 }
 
-// Restores the session from stored tokens at launch.
-async function loadSession(): Promise<AuthState> {
-  try {
-    if (!(await tokenStore.get())) return { status: 'signedOut' };
-    return { status: 'signedIn', user: await api.getMe() };
-  } catch (error) {
-    const expired = error instanceof ApiError && error.status === 401;
-    return { status: expired ? 'signedOut' : 'error' };
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<AuthState>({ status: 'loading' });
+  const userId = useRef<string | null>(null);
 
-  const reset = useCallback(async () => {
-    // While the access token still works: stop notifications to this device.
-    await unregisterPush();
-    // Photos still waiting must not go up under the next login.
-    await uploadQueue.clear();
-    await signOutOfBilling();
-    await tokenStore.clear();
-    await clearPendingInvite();
-    await signOutOfProviders();
+  const adopt = useCallback(
+    (user: User) => {
+      // Another participant (another tab logged in, or a merge): nothing cached is theirs.
+      if (userId.current !== null && userId.current !== user.id) queryClient.clear();
+      userId.current = user.id;
+      setState({ status: 'signedIn', user });
+    },
+    [queryClient],
+  );
+
+  const forget = useCallback(() => {
+    userId.current = null;
     queryClient.clear();
     setState({ status: 'signedOut' });
   }, [queryClient]);
 
-  useEffect(() => {
-    setSessionExpiredHandler(() => {
-      queryClient.clear();
-      setState({ status: 'signedOut' });
-    });
-    void loadSession().then(setState);
-    return () => setSessionExpiredHandler(() => {});
-  }, [queryClient]);
+  // Restores the session from the cookie when the page is opened.
+  const load = useCallback(
+    () =>
+      api.restoreSession().then(
+        (session) => {
+          if (session) adopt(session.user);
+          else if (userId.current === null) setState({ status: 'signedOut' });
+        },
+        () => setState({ status: 'error' }),
+      ),
+    [adopt],
+  );
 
-  const value = useMemo<AuthContextValue>(
-    () => ({
+  useEffect(() => {
+    setSessionHandlers({ onSession: (session) => adopt(session.user), onSessionEnded: forget });
+    void load();
+    return () => setSessionHandlers(null);
+  }, [adopt, forget, load]);
+
+  const value = useMemo<AuthContextValue>(() => {
+    const reset = async () => {
+      // Photos still waiting must not go up under the next login.
+      await uploadQueue.clear();
+      await signOutOfBilling();
+      forget();
+    };
+    return {
       state,
       needsOnboarding: state.status === 'signedIn' && !isProfileComplete(state.user),
       retry: () => {
         setState({ status: 'loading' });
-        void loadSession().then(setState);
+        void load();
       },
-      signIn: async (provider, credentials) => {
-        const result = await api.login({ provider, ...credentials });
-        await tokenStore.set(result);
-        setState({ status: 'signedIn', user: result.user });
+      join: async (code, body) => {
+        const result = await api.joinAsGuest(code, body);
+        adopt(result.user);
+        return result.room;
       },
-      updateProfile: async (changes) => {
-        const user = await api.updateMe(changes);
-        setState({ status: 'signedIn', user });
+      recover: async (code, userId, pin) => {
+        const result = await api.recover(code, userId, pin);
+        adopt(result.user);
+        return result.room;
       },
-      signOut: reset,
+      setPin: async (pin) => {
+        await api.setPin(pin);
+        adopt(await api.getMe());
+      },
+      removePin: async () => {
+        await api.removePin();
+        adopt(await api.getMe());
+      },
+      continueWithKakao: async (body) => {
+        if (state.status !== 'signedIn') {
+          adopt((await api.loginWithKakao(body)).user);
+          return { merged: false };
+        }
+        const result = await api.linkKakao(body);
+        if (result.merged) await uploadQueue.reassign(state.user.id, result.user.id);
+        adopt(result.user);
+        return { merged: result.merged };
+      },
+      updateProfile: async (changes) => adopt(await api.updateMe(changes)),
+      // Fails (and keeps the session) when the server cannot be told: the cookie would
+      // otherwise sign the person back in on the next visit.
+      signOut: async () => {
+        await api.logout();
+        await reset();
+      },
       deleteAccount: async () => {
-        await unregisterPush();
         await api.deleteMe();
         await reset();
       },
-    }),
-    [state, reset],
-  );
+    };
+  }, [state, adopt, forget, load]);
 
   return <AuthContext value={value}>{children}</AuthContext>;
 }

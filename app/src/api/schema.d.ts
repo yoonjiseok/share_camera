@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/v1/auth/login": {
+    "/v1/auth/kakao": {
         parameters: {
             query?: never;
             header?: never;
@@ -13,8 +13,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Log in with a Kakao access token or an Apple identity token */
-        post: operations["login"];
+        /**
+         * Log in with the code of Kakao's web authorization-code flow
+         * @description Logs in as the participant linked to that Kakao account; creates one (without nickname and age confirmation, see `PATCH /v1/me`) when there is none. The web page must check the OAuth `state` parameter itself before calling this or `POST /v1/me/kakao`.
+         */
+        post: operations["loginWithKakao"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30,8 +33,116 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Exchange a refresh token for a new token pair (the old refresh token stops working) */
-        post: operations["refreshTokens"];
+        /**
+         * New access token from the refresh cookie; the cookie is replaced and its lifetime starts again
+         * @description No body. A failure does not clear the cookie. When two tabs refresh at the same moment one of them gets 401; it can retry once, with the cookie the other one received.
+         */
+        post: operations["refreshSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke the cookie's refresh token and clear the cookie */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or change the caller's 6-digit password
+         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers (their refresh tokens are revoked; an access token they already hold works until it expires, at most 30 minutes). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted.
+         */
+        put: operations["setPin"];
+        post?: never;
+        /**
+         * Remove the caller's password
+         * @description Disconnects the caller's other browsers, like a change. Also 204 when there was none.
+         */
+        delete: operations["removePin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{code}/members-with-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The room's current members who can be recovered ("전에 참여했어요")
+         * @description Current members who set a password and are not linked to Kakao. A participant linked to Kakao comes back with Kakao and cannot be recovered with the password.
+         */
+        get: operations["listMembersWithPin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{code}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new session for a member of the invite's room who knows their password
+         * @description After 5 wrong passwords in a row, recovery of that member is refused for 10 minutes, with the correct password too. A success starts the count again.
+         */
+        post: operations["recoverSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/kakao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link a Kakao account to the caller
+         * @description When the Kakao account already belongs to another participant, the caller is merged into that one (memberships, photos, hearts, blocks, reports, sessions) and the answer is a session for it (`merged: true`); the caller's old access token stops working. Use the returned `accessToken` and `user` in every case.
+         */
+        post: operations["linkKakao"];
         delete?: never;
         options?: never;
         head?: never;
@@ -49,8 +160,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Withdraw. Access and refresh tokens stop working immediately.
-         * @description Also disconnects the app from the user's Kakao / Apple account when the server is configured for it (Kakao unlink; Apple token revocation, which needs the `authorizationCode` sent at login). The provider call never fails this request: it is retried in the background.
+         * Withdraw. Access and refresh tokens and the password stop working immediately.
+         * @description Takes out every photo the caller uploaded, leaves all rooms, erases the Kakao identity and clears the refresh cookie. Also unlinks the Kakao account when the server has the admin key; that call never fails this request and is retried in the background.
          */
         delete: operations["withdraw"];
         options?: never;
@@ -76,24 +187,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/devices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Register (or re-assign) this device's push token */
-        post: operations["registerDevice"];
-        /** Forget this device's push token (logout). Only the caller's own token is removed. */
-        delete: operations["unregisterDevice"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/rooms": {
         parameters: {
             query?: never;
@@ -104,7 +197,7 @@ export interface paths {
         /** Rooms the user is currently a member of, newest first */
         get: operations["listRooms"];
         put?: never;
-        /** Create a room. Requires age confirmation. */
+        /** Create a room. Requires a linked Kakao account and age confirmation. */
         post: operations["createRoom"];
         delete?: never;
         options?: never;
@@ -129,25 +222,6 @@ export interface paths {
         head?: never;
         /** Rename the room (any member) */
         patch: operations["renameRoom"];
-        trace?: never;
-    };
-    "/v1/rooms/{roomId}/notifications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                roomId: components["parameters"]["RoomId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Switch the caller's notifications for this room. Omitted fields are unchanged. */
-        patch: operations["updateRoomNotifications"];
         trace?: never;
     };
     "/v1/rooms/{roomId}/subscription": {
@@ -235,10 +309,32 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** What the invite landing screen shows. No login required. */
+        /** What the join screen shows. No login required. */
         get: operations["previewInvite"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{code}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join without login
+         * @description Creates the participant, joins the invite's room and starts a session in one step. Nothing is created when it is refused. A caller who already has a session uses `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits).
+         */
+        post: operations["joinAsGuest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -389,7 +485,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Short-lived address of the original file, for saving to the phone */
+        /** Short-lived address of the original file, for downloading */
         get: operations["getPhotoOriginalUrl"];
         put?: never;
         post?: never;
@@ -482,7 +578,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Called by RevenueCat, not by the app. Authenticated by the `Authorization` header value configured in RevenueCat (a shared secret), not by a bearer token. */
+        /** Called by RevenueCat, not by the web page. Authenticated by the `Authorization` header value configured in RevenueCat (a shared secret), not by a bearer token. */
         post: operations["revenueCatWebhook"];
         delete?: never;
         options?: never;
@@ -507,90 +603,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/i/{code}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        /** The invite link itself, as a small Korean HTML page for people who open it without the app (with the app installed, the operating system opens the app instead). Shows the room name and member count of a usable invite, store buttons and an "앱에서 열기" link (`sharecamera://i/{code}`). No login, no photos, no scripts. */
-        get: operations["inviteLandingPage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/.well-known/apple-app-site-association": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** iOS universal links file for `/i/*`, generated from configuration */
-        get: operations["appleAppSiteAssociation"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/.well-known/assetlinks.json": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Android app links file, generated from configuration */
-        get: operations["androidAssetLinks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
-        LoginRequest: {
-            /** @enum {string} */
-            provider: "kakao" | "apple";
-            /** @description Kakao access token, or Apple identity token (JWT). */
-            token: string;
-            /** @description Apple only, optional: the authorization code of the same Sign in with Apple login. The server exchanges it for a refresh token so that it can revoke the app's tokens at Apple when the user withdraws. Ignored for Kakao and when the server is not configured for it; a failed exchange does not fail the login. */
-            authorizationCode?: string;
+        KakaoRequest: {
+            /** @description Authorization code Kakao sent to the redirect URI. */
+            code: string;
+            /** @description The same redirect URI the code was requested with. */
+            redirectUri: string;
         };
-        LoginResponse: {
+        KakaoLoginResponse: {
             accessToken: string;
-            refreshToken: string;
             user: components["schemas"]["User"];
-            /** @description True when this login created the user. */
+            /** @description True when this login created the participant. */
             isNewUser: boolean;
         };
-        RefreshRequest: {
-            refreshToken: string;
-        };
-        TokenPair: {
+        KakaoLinkResponse: {
             accessToken: string;
-            refreshToken: string;
+            user: components["schemas"]["User"];
+            /** @description The caller was merged into the participant who already had this Kakao account. */
+            merged: boolean;
+        };
+        SessionResponse: {
+            accessToken: string;
+            user: components["schemas"]["User"];
+        };
+        /** @description Exactly 6 ASCII digits. */
+        Pin: string;
+        PinRequest: {
+            pin: components["schemas"]["Pin"];
+        };
+        RecoverRequest: {
+            /**
+             * Format: uuid
+             * @description A `PinMember.id`.
+             */
+            userId: string;
+            pin: components["schemas"]["Pin"];
+        };
+        PinMember: {
+            /** Format: uuid */
+            id: string;
+            nickname: string | null;
+            /** @description `#RRGGBB` */
+            profileColor: string | null;
+        };
+        PinMemberList: {
+            members: components["schemas"]["PinMember"][];
+        };
+        JoinRequest: {
+            nickname: string;
+            profileColor: string;
+            /** @constant */
+            ageConfirmed: true;
+            pin?: components["schemas"]["Pin"];
+        };
+        JoinResponse: {
+            accessToken: string;
+            user: components["schemas"]["User"];
+            room: components["schemas"]["Room"];
         };
         User: {
             /** Format: uuid */
@@ -599,6 +677,10 @@ export interface components {
             /** @description `#RRGGBB` */
             profileColor: string | null;
             ageConfirmed: boolean;
+            /** @description A Kakao account is linked; needed to create a room. */
+            kakaoLinked: boolean;
+            /** @description A password for coming back on another device is set. It cannot be read back. */
+            hasPin: boolean;
         };
         UpdateMeRequest: {
             /** @description Trimmed by the server; must not be blank. */
@@ -609,14 +691,6 @@ export interface components {
              * @constant
              */
             ageConfirmed?: true;
-        };
-        RegisterDeviceRequest: {
-            /** @enum {string} */
-            platform: "ios" | "android";
-            pushToken: string;
-        };
-        UnregisterDeviceRequest: {
-            pushToken: string;
         };
         RoomNameRequest: {
             /** @description Trimmed by the server; must not be blank. */
@@ -651,30 +725,28 @@ export interface components {
             /** @description Current members, in the order they joined. */
             members: components["schemas"]["Member"][];
             openGathering: components["schemas"]["Gathering"] | null;
-            notifications: components["schemas"]["RoomNotifications"];
+            /** @description The room's locked photos (banner "잠긴 사진"); null when there are none. */
+            lockedPhotos: components["schemas"]["LockedPhotos"] | null;
+            /** @description The next photos the free retention will delete (banner "사진 삭제 예정"): each ended gathering is due at `endedAt` + 30 days, but not before `coverageEndedAt` + 30 days; this is the earliest of those. Null in a subscribed room and while no ended gathering has photos. */
+            photoDeletion: components["schemas"]["PhotoDeletion"] | null;
+            /** @description Show the deletion banner from this many days before `photoDeletion.at`. */
+            deletionNoticeDays: number;
         };
-        /** @description The caller's notification switches for one room, one per notification kind. */
-        RoomNotifications: {
-            /** @description "Gathering started" pushes (`gathering_started`). */
-            gathering: boolean;
-            /** @description "New photos" pushes (`new_photos`). */
-            newPhoto: boolean;
-            /** @description "Close to the free limit" pushes (`limit_approaching`). */
-            limit: boolean;
-            /** @description Deletion notices: locked photos about to be deleted (`locked_expiring`) and old photos about to be deleted because the room is no longer a subscribed room (`grace_expiring`). */
-            lockedExpiring: boolean;
-            /** @description The summary after a gathering ended (`gathering_summary`): how many photos it collected. */
-            summary: boolean;
-            /** @description The nudge to meet again (`gathering_reminder`), sent once when the room's last gathering ended a while ago. */
-            reminder: boolean;
+        LockedPhotos: {
+            count: number;
+            /**
+             * Format: date-time
+             * @description When the first of them is deleted.
+             */
+            expiresAt: string;
         };
-        UpdateNotificationsRequest: {
-            gathering?: boolean;
-            newPhoto?: boolean;
-            limit?: boolean;
-            lockedExpiring?: boolean;
-            summary?: boolean;
-            reminder?: boolean;
+        PhotoDeletion: {
+            /**
+             * Format: date-time
+             * @description From when the photos are due; the next nightly job deletes them.
+             */
+            at: string;
+            photoCount: number;
         };
         Invite: {
             code: string;
@@ -717,6 +789,8 @@ export interface components {
         GatheringDetail: components["schemas"]["Gathering"] & {
             /** @description Free photo limit that applies to new uploads of this gathering. Null only while the room is a subscribed room or the gathering is exempt. */
             photoLimit: number | null;
+            /** @description Show the "한도 임박" banner from this many photos (`photoCount`). Null when `photoLimit` is null. */
+            limitWarningAt: number | null;
             /** @description Ready photos that are not locked. */
             visibleCount: number;
             /** @description Ready photos over the limit. */
@@ -750,11 +824,11 @@ export interface components {
             mimeType: string;
             /**
              * Format: date-time
-             * @description When the photo was taken. Decides whether a `camera` photo is still accepted after its gathering closed.
+             * @description When the photo was taken. Stored and returned; it does not decide whether the upload is accepted.
              */
             takenAt: string;
             /** @enum {string} */
-            source: "camera" | "import";
+            source: "camera" | "picker";
         };
         UploadStart: {
             photo: components["schemas"]["Photo"];
@@ -785,7 +859,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "ready";
             /** @enum {string} */
-            source: "camera" | "import";
+            source: "camera" | "picker";
             width: number;
             height: number;
             /** Format: date-time */
@@ -934,6 +1008,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Too many calls in a short time (`RATE_LIMITED`). */
+        RateLimited: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Unexpected server error, or the login provider could not be reached (`INTERNAL`). */
         Internal: {
             headers: {
@@ -945,18 +1028,23 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Any non-empty value, e.g. `sharecamera`. */
+        RequestedWith: string;
         RoomId: string;
         GatheringId: string;
         PhotoId: string;
         InviteCode: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description `refresh_token=...; HttpOnly; SameSite=Lax; Path=/v1/auth; Max-Age=31536000` (plus `Secure` except on a `local` server). */
+        RefreshCookie: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    login: {
+    loginWithKakao: {
         parameters: {
             query?: never;
             header?: never;
@@ -965,22 +1053,289 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoginRequest"];
+                "application/json": components["schemas"]["KakaoRequest"];
             };
         };
         responses: {
-            /** @description Logged in. The user is created on first login. */
+            /** @description Logged in; the refresh cookie is set. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["RefreshCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KakaoLoginResponse"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            /** @description Kakao did not accept the code (`UNAUTHORIZED`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    refreshSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value, e.g. `sharecamera`. */
+                "X-Requested-With": components["parameters"]["RequestedWith"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New session. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["RefreshCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description No cookie, or its token is unknown, already used, revoked or expired (`UNAUTHORIZED`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The `X-Requested-With` header is missing (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value, e.g. `sharecamera`. */
+                "X-Requested-With": components["parameters"]["RequestedWith"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logged out (also when there was no session). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `X-Requested-With` header is missing (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setPin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    removePin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listMembersWithPin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members with a password, in the order they joined. May be empty. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoginResponse"];
+                    "application/json": components["schemas"]["PinMemberList"];
+                };
+            };
+            /** @description Unknown code, or the room is gone (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The invite expired or was replaced (`INVITE_INVALID`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    recoverSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Session, shaped like the join answer; the refresh cookie is set. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["RefreshCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinResponse"];
                 };
             };
             400: components["responses"]["Validation"];
-            /** @description The provider did not accept the token (`UNAUTHORIZED`). */
+            /** @description `UNAUTHORIZED`. One answer for a wrong password, an unknown `userId`, a member without a password, and someone who is not a current member of this room. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown code, or the room is gone (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The invite expired or was replaced (`INVITE_INVALID`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `RATE_LIMITED`. Either this member is locked (the message says in how many minutes to try again) or too many calls came from this address. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    linkKakao: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KakaoRequest"];
+            };
+        };
+        responses: {
+            /** @description Linked; the refresh cookie is set. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["RefreshCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KakaoLinkResponse"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            /** @description Not logged in, or Kakao did not accept the code (`UNAUTHORIZED`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is linked to a different Kakao account (`KAKAO_ALREADY_LINKED`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -989,40 +1344,6 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
-        };
-    };
-    refreshTokens: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshRequest"];
-            };
-        };
-        responses: {
-            /** @description New token pair. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TokenPair"];
-                };
-            };
-            400: components["responses"]["Validation"];
-            /** @description Refresh token is unknown, already used, or expired (`UNAUTHORIZED`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     getMe: {
@@ -1034,7 +1355,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The logged-in user. */
+            /** @description The participant of the access token. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1112,54 +1433,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    registerDevice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RegisterDeviceRequest"];
-            };
-        };
-        responses: {
-            /** @description Registered. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Validation"];
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    unregisterDevice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnregisterDeviceRequest"];
-            };
-        };
-        responses: {
-            /** @description Removed (or was not registered). */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["Validation"];
-            401: components["responses"]["Unauthorized"];
-        };
-    };
     listRooms: {
         parameters: {
             query?: never;
@@ -1205,7 +1478,7 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
-            /** @description Age not confirmed (`AGE_NOT_CONFIRMED`). */
+            /** @description Age not confirmed (`AGE_NOT_CONFIRMED`) or no linked Kakao account (`KAKAO_REQUIRED`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1227,7 +1500,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Room with members and the open gathering. */
+            /** @description Room with members, the open gathering and the banner data. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1263,36 +1536,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Room"];
-                };
-            };
-            400: components["responses"]["Validation"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateRoomNotifications: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                roomId: components["parameters"]["RoomId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateNotificationsRequest"];
-            };
-        };
-        responses: {
-            /** @description The caller's switches after the change. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoomNotifications"];
                 };
             };
             400: components["responses"]["Validation"];
@@ -1420,6 +1663,63 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    joinAsGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["InviteCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Joined; the refresh cookie is set. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["RefreshCookie"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinResponse"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            /** @description `ageConfirmed` is not true (`AGE_NOT_CONFIRMED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The room is at its member limit (`ROOM_FULL`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The invite has expired or was replaced (`INVITE_INVALID`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
         };
     };
     acceptInvite: {
@@ -1664,7 +1964,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`). An open gathering accepts both sources. A closed one accepts uploads until its `importDeadline` (24 hours after it closed): `import` always, `camera` only when `takenAt` lies between the gathering's `startedAt` and `endedAt` (a photo taken during the gathering that was still waiting to upload). */
+            /** @description The gathering is not accepting this upload (`GATHERING_CLOSED`). An open gathering accepts uploads; a closed one accepts them until its `importDeadline` (24 hours after it closed), whatever `source` and `takenAt` are. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1673,6 +1973,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     completePhotoUpload: {
@@ -1871,6 +2172,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listBlocks: {
@@ -2002,79 +2304,6 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    inviteLandingPage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: components["parameters"]["InviteCode"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The page. For an expired or replaced invite it says so and shows neither the room nor the open-in-app link. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Unknown code; also an HTML page. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
-    appleAppSiteAssociation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The association file. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            404: components["responses"]["NotFound"];
-        };
-    };
-    androidAssetLinks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The statement list. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": Record<string, never>[];
-                };
-            };
             404: components["responses"]["NotFound"];
         };
     };

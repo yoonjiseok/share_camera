@@ -159,12 +159,12 @@ class PhotoUploadTest extends IntegrationTest {
         assertThat(post("/v1/photos/" + photoId + "/complete", owner.accessToken(), null).status())
                 .isEqualTo(200);
 
-        // Ready: "가져오기" of a photo the camera already uploaded gets the photo back and nothing to upload.
-        Response imported = startUpload(owner, gatheringId, hash, "import");
-        assertThat(imported.status()).isEqualTo(200);
-        assertThat(imported.body().get("photo").get("id").asText()).isEqualTo(photoId);
-        assertThat(imported.body().get("photo").get("status").asText()).isEqualTo("ready");
-        assertThat(imported.body().get("uploads").isNull()).isTrue();
+        // Ready: "사진 고르기" of a photo the camera already uploaded gets the photo back and nothing to upload.
+        Response picked = startUpload(owner, gatheringId, hash, "picker");
+        assertThat(picked.status()).isEqualTo(200);
+        assertThat(picked.body().get("photo").get("id").asText()).isEqualTo(photoId);
+        assertThat(picked.body().get("photo").get("status").asText()).isEqualTo("ready");
+        assertThat(picked.body().get("uploads").isNull()).isTrue();
 
         // Another person's identical file is their own photo.
         Response friends = startUpload(friend, gatheringId, hash, "camera");
@@ -180,7 +180,7 @@ class PhotoUploadTest extends IntegrationTest {
     }
 
     @Test
-    void cameraNeedsAnOpenGatheringAndImportHasAWindowAfterTheEnd() throws Exception {
+    void uploadsAreAcceptedWhileOpenAndForTheWindowAfterTheEndWhateverTheSource() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String gatheringId = startGathering(owner, roomId);
@@ -191,12 +191,12 @@ class PhotoUploadTest extends IntegrationTest {
                 .asText();
         endGathering(owner, gatheringId);
 
-        assertError(startUpload(owner, gatheringId, newHash(), "camera"), 409, "GATHERING_CLOSED");
-
-        // Configured import window is 24 hours after the end.
-        Response imported = startUpload(owner, gatheringId, newHash(), "import");
-        assertThat(imported.status()).isEqualTo(200);
-        assertThat(imported.body().get("photo").get("source").asText()).isEqualTo("import");
+        // Configured window is 24 hours after the end.
+        for (String source : List.of("camera", "picker")) {
+            Response late = startUpload(owner, gatheringId, newHash(), source);
+            assertThat(late.status()).isEqualTo(200);
+            assertThat(late.body().get("photo").get("source").asText()).isEqualTo(source);
+        }
 
         // An upload that was started while the gathering was open can still finish.
         Response resumed = startUpload(owner, gatheringId, hashOf(startedBeforeEnd), "camera");
@@ -206,44 +206,33 @@ class PhotoUploadTest extends IntegrationTest {
                 .isEqualTo(200);
 
         setEndedAgo(gatheringId, "23 hours");
-        assertThat(startUpload(owner, gatheringId, newHash(), "import").status()).isEqualTo(200);
+        assertThat(startUpload(owner, gatheringId, newHash(), "picker").status()).isEqualTo(200);
         setEndedAgo(gatheringId, "25 hours");
-        assertError(startUpload(owner, gatheringId, newHash(), "import"), 409, "GATHERING_CLOSED");
+        assertError(startUpload(owner, gatheringId, newHash(), "picker"), 409, "GATHERING_CLOSED");
+        assertError(startUpload(owner, gatheringId, newHash(), "camera"), 409, "GATHERING_CLOSED");
     }
 
     @Test
-    void aCameraPhotoTakenDuringTheGatheringIsAcceptedAfterItEndedWhileTheImportWindowIsOpen() throws Exception {
+    void theTakenAtTimeDoesNotDecideWhetherAnUploadIsAccepted() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String gatheringId = startGathering(owner, roomId);
-        // The gathering ran from 3 hours ago to 1 hour ago.
-        jdbc.sql("UPDATE gatherings SET started_at = now() - interval '3 hours' WHERE id = :id")
-                .param("id", UUID.fromString(gatheringId))
-                .update();
         endGathering(owner, gatheringId);
-        setEndedAgo(gatheringId, "1 hour");
         Instant now = Instant.now();
 
-        // Waiting in the upload queue without a connection when the gathering ended.
-        Response late = startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(2)));
-        assertThat(late.status()).isEqualTo(200);
-        assertThat(late.body().get("photo").get("source").asText()).isEqualTo("camera");
-        putFiles(late.body().get("uploads"));
-        Response completed =
-                post("/v1/photos/" + late.body().get("photo").get("id").asText() + "/complete", owner.accessToken(), null);
-        assertThat(completed.status()).isEqualTo(200);
-        assertThat(completed.body().get("status").asText()).isEqualTo("ready");
-
-        // Taken before the gathering started or after it ended: not a photo of this gathering.
-        assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(4))), 409, "GATHERING_CLOSED");
-        assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofMinutes(30))), 409, "GATHERING_CLOSED");
-
-        // Once the import window (24 hours) is over, late camera photos are refused as well.
-        jdbc.sql("UPDATE gatherings SET started_at = now() - interval '30 hours' WHERE id = :id")
-                .param("id", UUID.fromString(gatheringId))
-                .update();
+        for (Instant takenAt : List.of(now.minus(Duration.ofDays(400)), now, now.plus(Duration.ofDays(1)))) {
+            assertThat(startCameraUpload(owner, gatheringId, takenAt).status()).isEqualTo(200);
+        }
         setEndedAgo(gatheringId, "25 hours");
         assertError(startCameraUpload(owner, gatheringId, now.minus(Duration.ofHours(26))), 409, "GATHERING_CLOSED");
+    }
+
+    @Test
+    void theOldImportSourceIsNoLongerAccepted() throws Exception {
+        Session owner = newUser("방장");
+        String gatheringId = startGathering(owner, createRoom(owner, "우리 방"));
+
+        assertError(startUpload(owner, gatheringId, newHash(), "import"), 400, "VALIDATION");
     }
 
     @Test
@@ -299,7 +288,7 @@ class PhotoUploadTest extends IntegrationTest {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
         Session outsider = newUser("외부인");
-        Session unconfirmed = login("kakao", uniqueProviderUserId());
+        Session unconfirmed = login(uniqueProviderUserId());
         String roomId = createRoom(owner, "우리 방");
         join(friend, roomId, owner);
         join(unconfirmed, roomId, owner);

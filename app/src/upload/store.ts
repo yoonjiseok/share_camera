@@ -1,0 +1,142 @@
+import { UploadError } from './errors';
+import type { DroppedPhoto, QueueDeps, UploadItem } from './queue';
+
+// The queue and its files in IndexedDB, so they survive a reload or a closed tab.
+// Where IndexedDB cannot be opened (some private modes) everything is kept in memory and
+// `persistent()` turns false, so the user can be told.
+
+type StoreName = 'items' | 'dropped' | 'blobs';
+type StoredBlob = { key: string; blob: Blob; createdAt: number };
+
+const DB_NAME = 'sharecamera-upload';
+const ORPHAN_AGE_MS = 60 * 60_000;
+
+let opening: Promise<IDBDatabase | null> | null = null;
+const memory: Record<StoreName, Map<string, unknown>> = { items: new Map(), dropped: new Map(), blobs: new Map() };
+
+function open(): Promise<IDBDatabase | null> {
+  opening ??= new Promise((resolve) => {
+    try {
+      const request = indexedDB.open(DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('items', { keyPath: 'id' });
+        request.result.createObjectStore('dropped', { keyPath: 'id' });
+        request.result.createObjectStore('blobs', { keyPath: 'key' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return opening;
+}
+
+export async function persistent(): Promise<boolean> {
+  return (await open()) !== null;
+}
+
+const isQuota = (error: unknown) => (error as { name?: string } | null)?.name === 'QuotaExceededError';
+
+// One transaction on one store; `work` returns a reader for the result.
+async function run<T>(name: StoreName, mode: IDBTransactionMode, work: (store: IDBObjectStore) => () => T): Promise<T> {
+  const db = (await open()) as IDBDatabase;
+  return new Promise<T>((resolve, reject) => {
+    const transaction = db.transaction(name, mode);
+    const result = work(transaction.objectStore(name));
+    transaction.oncomplete = () => resolve(result());
+    const fail = () => reject(isQuota(transaction.error) ? new UploadError('QUOTA') : transaction.error);
+    transaction.onabort = fail;
+    transaction.onerror = fail;
+  });
+}
+
+async function all<T>(name: StoreName): Promise<T[]> {
+  if (!(await persistent())) return [...memory[name].values()] as T[];
+  return run(name, 'readonly', (store) => {
+    const request = store.getAll();
+    return () => request.result as T[];
+  });
+}
+
+async function put(name: StoreName, key: string, value: unknown): Promise<void> {
+  if (!(await persistent())) return void memory[name].set(key, value);
+  try {
+    await run(name, 'readwrite', (store) => {
+      store.put(value);
+      return () => undefined;
+    });
+  } catch (error) {
+    throw isQuota(error) ? new UploadError('QUOTA') : error;
+  }
+}
+
+async function get<T>(name: StoreName, key: string): Promise<T | undefined> {
+  if (!(await persistent())) return memory[name].get(key) as T | undefined;
+  return run(name, 'readonly', (store) => {
+    const request = store.get(key);
+    return () => request.result as T | undefined;
+  });
+}
+
+async function del(name: StoreName, keys: string[]): Promise<void> {
+  if (!(await persistent())) return void keys.forEach((key) => memory[name].delete(key));
+  await run(name, 'readwrite', (store) => {
+    keys.forEach((key) => store.delete(key));
+    return () => undefined;
+  });
+}
+
+export const storage: QueueDeps['storage'] = {
+  async load() {
+    return { items: await all<UploadItem>('items'), dropped: await all<DroppedPhoto>('dropped') };
+  },
+  addItem: (item) => put('items', item.id, item),
+  async updateItem(id, changes) {
+    if (!(await persistent())) {
+      const current = memory.items.get(id) as UploadItem | undefined;
+      if (current) memory.items.set(id, { ...current, ...changes });
+      return memory.items.get(id) as UploadItem | undefined;
+    }
+    // Read and write in one transaction, so a discarded item is not brought back.
+    let next: UploadItem | undefined;
+    return run('items', 'readwrite', (store) => {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (!request.result) return;
+        next = { ...(request.result as UploadItem), ...changes };
+        store.put(next);
+      };
+      return () => next;
+    });
+  },
+  removeItem: (id) => del('items', [id]),
+  addDropped: (photo) => put('dropped', photo.id, photo),
+  removeDropped: (id) => del('dropped', [id]),
+};
+
+export async function addBlob(blob: Blob): Promise<string> {
+  const key = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  await put('blobs', key, { key, blob, createdAt: Date.now() } satisfies StoredBlob);
+  return key;
+}
+
+export async function getBlob(key: string): Promise<Blob | null> {
+  return (await get<StoredBlob>('blobs', key))?.blob ?? null;
+}
+
+export const removeBlobs = (keys: string[]) => del('blobs', keys);
+
+// Files left behind by a page that was closed between two steps. Only old ones: another
+// tab may be adding a file right now.
+export async function removeOrphans(): Promise<void> {
+  if (!(await persistent())) return;
+  const items = await all<UploadItem>('items');
+  const used = new Set(
+    items.flatMap((item) => [item.originalKey, item.prepared?.thumbKey, item.prepared?.previewKey]),
+  );
+  const blobs = await all<StoredBlob>('blobs');
+  await removeBlobs(
+    blobs.filter((entry) => !used.has(entry.key) && Date.now() - entry.createdAt > ORPHAN_AGE_MS).map((entry) => entry.key),
+  );
+}

@@ -12,12 +12,15 @@ import { Avatar, Button, ErrorState, Header, Loading, Row, Screen, Section } fro
 import { formatDate } from '../../../ui/format';
 import { copyLink, shareLink } from '../../../ui/share';
 import { colors, GUTTER, spacing, type } from '../../../ui/theme';
+import { useBack } from '../../../ui/useBack';
+import { PhotoActions } from '../../../upload/PhotoActions';
 
 const JUST_JOINED_MS = 5 * 60_000;
 
 export default function RoomInviteScreen() {
   const { roomId } = useLocalSearchParams<{ roomId: string }>();
   const router = useRouter();
+  const back = useBack(`/rooms/${roomId}`);
   const queryClient = useQueryClient();
   const focused = useIsFocused();
   const [copied, setCopied] = useState(false);
@@ -41,7 +44,7 @@ export default function RoomInviteScreen() {
     onSuccess: (gathering) => {
       void queryClient.invalidateQueries({ queryKey: ['room', roomId] });
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-      router.replace(`/gatherings/${gathering.id}/camera`);
+      router.replace(`/gatherings/${gathering.id}`);
     },
     onError: (error) => {
       if (error instanceof ApiError && error.code === 'GATHERING_ALREADY_OPEN') void room.refetch();
@@ -72,7 +75,7 @@ export default function RoomInviteScreen() {
 
   return (
     <Screen>
-      <Header onBack={() => router.back()} />
+      <Header onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
         <Section style={{ gap: spacing.xs, alignItems: 'center', paddingTop: spacing.sm }}>
           <Text accessibilityRole="header" style={[type.title, { textAlign: 'center' }]}>
@@ -88,7 +91,7 @@ export default function RoomInviteScreen() {
                 <QRCode value={invite.data.url} size={168} color={colors.ink} backgroundColor={colors.surface} />
               </View>
               <View style={{ alignItems: 'center', marginTop: spacing.xs }}>
-                <Text style={type.small}>기본 카메라로 찍어도 열려요</Text>
+                <Text style={type.small}>휴대폰 기본 카메라로 찍으면 열려요</Text>
                 <Text style={type.small}>{formatDate(invite.data.expiresAt)}까지 쓸 수 있어요</Text>
               </View>
             </>
@@ -110,7 +113,7 @@ export default function RoomInviteScreen() {
                 variant="outline"
                 size="md"
                 style={{ flex: 1.4 }}
-                onPress={() => shareLink(invite.data.url)}
+                onPress={() => void shareLink(invite.data.url, name)}
               />
               <Button
                 title={copied ? '복사했어요' : '링크 복사'}
@@ -149,11 +152,7 @@ export default function RoomInviteScreen() {
       </ScrollView>
       <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: spacing.lg }}>
         {openGathering ? (
-          <Button
-            title="카메라 열기"
-            icon="camera"
-            onPress={() => router.replace(`/gatherings/${openGathering.id}/camera`)}
-          />
+          <PhotoActions gatheringId={openGathering.id} onDone={() => router.replace(`/gatherings/${openGathering.id}`)} />
         ) : (
           <Button title="모임 시작하기" loading={start.isPending} onPress={() => start.mutate()} />
         )}

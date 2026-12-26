@@ -1,40 +1,54 @@
 import { useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
 
-import { QrScanner } from '../camera/QrScanner';
-import { inviteCodeFromLink } from '../camera/types';
-import { Header, Screen } from '../ui/components';
-import { colors, spacing, type } from '../ui/theme';
+import { inviteCodeFromLink } from '../invite/link';
+import { Button, Header, Screen, styles } from '../ui/components';
+import { colors, GUTTER, spacing, type } from '../ui/theme';
+import { useBack } from '../ui/useBack';
 
-// "QR 찍고 들어가기": scan a friend's invite QR and continue to the invite screen.
-export default function ScanScreen() {
+// "초대 링크로 들어가기": paste a friend's invite link. A QR is scanned with the phone's own
+// camera, which opens the link by itself.
+export default function InviteLinkScreen() {
   const router = useRouter();
-  const handled = useRef(false);
+  const back = useBack('/');
+  const [link, setLink] = useState('');
   const [unknown, setUnknown] = useState(false);
 
-  function onScan(value: string) {
-    if (handled.current) return;
-    const code = inviteCodeFromLink(value);
-    if (!code) {
-      setUnknown(true);
-      return;
-    }
-    handled.current = true;
-    router.replace(`/i/${code}`);
+  function enter() {
+    const code = inviteCodeFromLink(link);
+    if (code) router.replace(`/i/${code}`);
+    else setUnknown(true);
   }
 
   return (
-    <Screen tone="night">
-      <Header dark title="QR 찍고 들어가기" onBack={() => router.back()} />
-      <View style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.nightPanel }}>
-        <QrScanner onScan={onScan} />
+    <Screen>
+      <Header title="초대 링크로 들어가기" onBack={back} />
+      <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.xxl, gap: spacing.lg }}>
+        <Text style={type.caption}>
+          초대 QR은 휴대폰 기본 카메라로 찍으면 바로 열려요. 링크나 코드를 받았다면 여기에 붙여 넣어 주세요.
+        </Text>
+        <TextInput
+          accessibilityLabel="초대 링크"
+          value={link}
+          onChangeText={(value) => {
+            setLink(value);
+            setUnknown(false);
+          }}
+          placeholder="https://…/i/…"
+          placeholderTextColor={colors.placeholder}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onSubmitEditing={enter}
+          style={styles.input}
+        />
+        {unknown && (
+          <Text accessibilityLiveRegion="polite" style={type.caption}>
+            초대 링크가 아니에요. 친구에게 받은 링크를 그대로 붙여 넣어 주세요.
+          </Text>
+        )}
+        <Button title="들어가기" disabled={!link.trim()} onPress={enter} />
       </View>
-      <Text
-        accessibilityLiveRegion="polite"
-        style={[type.caption, { color: colors.nightMuted, textAlign: 'center', paddingHorizontal: spacing.xxl, paddingVertical: spacing.xxl }]}>
-        {unknown ? '이 앱의 초대 QR이 아니에요. 친구의 초대 QR을 비춰 주세요.' : '친구가 보여 주는 초대 QR을 비춰 주세요.'}
-      </Text>
     </Screen>
   );
 }

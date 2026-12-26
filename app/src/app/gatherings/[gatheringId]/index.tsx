@@ -5,7 +5,7 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, V
 
 import { earliestLockExpiry, gridTiles, isViewable, limitSummary, tileKind, type GridTile } from '../../../album/limit';
 import { PhotoViewer } from '../../../album/PhotoViewer';
-import { saveAndTell } from '../../../album/savePhotos';
+import { saveMany } from '../../../album/save';
 import { api } from '../../../api';
 import { errorMessage } from '../../../api/errors';
 import type { Photo, PhotoSort } from '../../../api/types';
@@ -15,6 +15,8 @@ import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { gatheringCaption } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { importAvailability } from '../../../importing/deadline';
+import { pickFiles } from '../../../importing/pickFiles';
+import { setSelection } from '../../../importing/selection';
 import { Alert } from '../../../ui/alert';
 import {
   Banner,
@@ -24,6 +26,7 @@ import {
   ErrorState,
   Header,
   IconButton,
+  LiveMark,
   Loading,
   Screen,
   Sheet,
@@ -33,7 +36,10 @@ import { formatDate, formatDateTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
 import { LockTile, MoreTile, PhotoThumb } from '../../../ui/PhotoThumb';
 import { colors, font, GUTTER, HAIRLINE, PHOTO_GAP, spacing, type } from '../../../ui/theme';
+import { ShareRoomButton } from '../../../ui/ShareRoomButton';
+import { useBack } from '../../../ui/useBack';
 import { useRefetchOnFocus } from '../../../ui/useRefetchOnFocus';
+import { PhotoActions } from '../../../upload/PhotoActions';
 import { UploadNotice } from '../../../upload/UploadNotice';
 
 const COLUMNS = 3;
@@ -41,17 +47,16 @@ const GAP = PHOTO_GAP;
 const PAGE_SIZE = 60;
 
 export default function AlbumScreen() {
-  // `sort` is set by the gathering summary notification, which opens the album by hearts.
-  const { gatheringId, sort: initialSort } = useLocalSearchParams<{ gatheringId: string; sort?: string }>();
+  const { gatheringId } = useLocalSearchParams<{ gatheringId: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const focused = useIsFocused();
   const { state } = useAuth();
   const myId = state.status === 'signedIn' ? state.user.id : '';
-  const { confirmEnd } = useEndGathering();
+  const { confirmEnd, ending } = useEndGathering();
 
   const [uploaderId, setUploaderId] = useState<string | undefined>();
-  const [sort, setSort] = useState<PhotoSort>(initialSort === 'hearts' ? 'hearts' : 'recent');
+  const [sort, setSort] = useState<PhotoSort>('recent');
   const [gridWidth, setGridWidth] = useState(0);
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
@@ -94,6 +99,7 @@ export default function AlbumScreen() {
   const all = useMemo(() => photos.data?.pages.flatMap((page) => page.photos) ?? [], [photos.data]);
   const viewable = useMemo(() => all.filter(isViewable), [all]);
   const tiles = useMemo(() => gridTiles(all), [all]);
+  const back = useBack(roomId ? `/rooms/${roomId}` : '/');
 
   if (gathering.isPending) return <Loading />;
   if (gathering.isError) {
@@ -123,11 +129,17 @@ export default function AlbumScreen() {
     });
   }
 
-  async function save(targets: Photo[] | 'all') {
+  function save(targets: Photo[] | 'all') {
     setMenuOpen(false);
-    const done = await saveAndTell(targets === 'all' ? { gatheringId: detail.id } : targets, setWorking);
-    if (done) setSelected(null);
-    setWorking(null);
+    saveMany(targets === 'all' ? { gatheringId: detail.id } : targets);
+    setSelected(null);
+  }
+
+  function choose() {
+    pickFiles('library', (files) => {
+      setSelection(detail.id, files);
+      router.push(`/gatherings/${detail.id}/import`);
+    });
   }
 
   function confirmRemove() {
@@ -215,18 +227,33 @@ export default function AlbumScreen() {
     <Screen>
       <Header
         title={detail.name}
-        subtitle={`${gatheringCaption(detail)} · ${summary.used}장`}
-        onBack={() => router.back()}
+        // An open gathering shows its count on the line below.
+        subtitle={open ? gatheringCaption(detail) : `${gatheringCaption(detail)} · ${summary.used}장`}
+        onBack={back}
         right={
           selected ? (
             <Button title="취소" variant="text" size="sm" onPress={() => setSelected(null)} />
           ) : (
-            <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {open && (
+                <Button title="모임 끝내기" variant="outline" size="sm" loading={ending} onPress={() => confirmEnd(detail)} />
+              )}
+              <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
+            </View>
           )
         }
       />
 
       <View style={{ flex: 1 }}>
+        {/* How full the gathering is, while photos are still coming in. */}
+        {open && (
+          <View style={[styles.line, styles.live]}>
+            <LiveMark />
+            <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={type.caption}>
+              사진 {summary.countLabel}
+            </Text>
+          </View>
+        )}
         <View>
           <ScrollView
             horizontal
@@ -317,20 +344,11 @@ export default function AlbumScreen() {
                     uploaderId
                       ? undefined
                       : open
-                        ? '카메라로 찍으면 바로 여기에 모여요.'
+                        ? '사진을 찍거나 고르면 바로 여기에 모여요.'
                         : importing === 'ended'
-                          ? '모임 사진을 가져올 수 있는 기간이 끝났어요.'
-                          : '기본 카메라로 찍은 사진이 있다면 가져와 보세요.'
+                          ? '사진을 올릴 수 있는 기간이 끝났어요.'
+                          : '휴대폰에 남은 사진이 있다면 골라서 올려 주세요.'
                   }>
-                  {!uploaderId && importing === 'open' && (
-                    <Button
-                      title="모임 사진 가져오기"
-                      variant="outline"
-                      size="md"
-                      style={{ marginTop: spacing.xl }}
-                      onPress={() => router.push(`/gatherings/${detail.id}/import`)}
-                    />
-                  )}
                 </EmptyState>
               }
               ListFooterComponent={
@@ -364,7 +382,7 @@ export default function AlbumScreen() {
             size="md"
             style={{ paddingHorizontal: spacing.lg }}
             disabled={selectedPhotos.length === 0 || working !== null}
-            onPress={() => void save(selectedPhotos)}
+            onPress={() => save(selectedPhotos)}
           />
           <Button
             title="앨범에서 빼기"
@@ -376,31 +394,29 @@ export default function AlbumScreen() {
         </View>
       ) : open ? (
         <View style={styles.bar}>
-          <Button
-            title="카메라 열기"
-            icon="camera"
-            style={{ flex: 1 }}
-            onPress={() => router.push(`/gatherings/${detail.id}/camera`)}
-          />
+          <PhotoActions gatheringId={detail.id} />
         </View>
-      ) : summary.used > 0 ? (
-        // A finished gathering: receiving its photos is the one thing left to do.
-        <View style={styles.bar}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={type.bodyMedium}>
-              사진 {summary.used}장 · 전부 원본
-            </Text>
-            <Text numberOfLines={1} style={type.small}>
-              {summary.lockedCount > 0 ? '잠긴 친구 사진은 빼고 저장해요' : '내 휴대폰에 원본 그대로 저장해요'}
-            </Text>
+      ) : summary.used > 0 || importing === 'open' ? (
+        // A finished gathering: receiving its photos, and adding the ones still missing.
+        <View style={[styles.bar, styles.stacked]}>
+          {summary.used > 0 && (
+            <View>
+              <Text numberOfLines={1} style={type.bodyMedium}>
+                사진 {summary.used}장 · 전부 원본
+              </Text>
+              <Text numberOfLines={1} style={type.small}>
+                {summary.lockedCount > 0 ? '잠긴 친구 사진은 빼고 저장해요' : '내 휴대폰에 원본 그대로 저장해요'}
+              </Text>
+            </View>
+          )}
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            {importing === 'open' && (
+              <Button title="사진 고르기" icon="image" variant="outline" size="md" style={{ flex: 1 }} onPress={choose} />
+            )}
+            {summary.used > 0 && (
+              <Button title="전체 저장" icon="download" size="md" style={{ flex: 1 }} onPress={() => save('all')} />
+            )}
           </View>
-          <Button
-            title="전체 저장"
-            icon="download"
-            size="md"
-            loading={working !== null}
-            onPress={() => void save('all')}
-          />
         </View>
       ) : null}
 
@@ -413,34 +429,23 @@ export default function AlbumScreen() {
             setSelected(new Set());
           }}
         />
-        <SheetItem title="모임 전체를 원본으로 저장" icon="download" onPress={() => void save('all')} />
+        <SheetItem title="모임 전체를 원본으로 저장" icon="download" onPress={() => save('all')} />
         {importing === 'open' && (
           <SheetItem
-            title="모임 사진 가져오기"
+            title="사진 고르기"
             icon="image"
             onPress={() => {
+              choose();
               setMenuOpen(false);
-              router.push(`/gatherings/${detail.id}/import`);
             }}
           />
         )}
         {importing === 'ended' && (
           <Text style={[type.caption, { paddingVertical: spacing.sm }]}>
-            모임 사진 가져오기는{' '}
-            {detail.importDeadline ? `${formatDateTime(detail.importDeadline)}에 ` : ''}끝났어요. 모임이 끝난 뒤 정해진
-            기간에만 가져올 수 있어요.
+            사진 올리기는 {detail.importDeadline ? `${formatDateTime(detail.importDeadline)}에 ` : ''}끝났어요.
           </Text>
         )}
-        {open && (
-          <SheetItem
-            title="모임 끝내기"
-            icon="close"
-            onPress={() => {
-              setMenuOpen(false);
-              confirmEnd(detail);
-            }}
-          />
-        )}
+        {roomId && room.data && <ShareRoomButton roomId={roomId} roomName={room.data.name} />}
       </Sheet>
 
       {viewerIndex !== null && viewable.length > 0 && (
@@ -485,6 +490,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   line: { paddingHorizontal: GUTTER, paddingVertical: spacing.xs },
+  live: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  stacked: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
   working: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 36 },
   bar: {
     paddingHorizontal: GUTTER,

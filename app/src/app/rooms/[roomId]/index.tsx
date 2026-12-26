@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { deletionNotice, pastLockedNotice } from '../../../album/banners';
 import { limitSummary } from '../../../album/limit';
-import { saveAndTell } from '../../../album/savePhotos';
+import { saveMany } from '../../../album/save';
 import { api } from '../../../api';
 import { ApiError, errorMessage } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
@@ -31,13 +31,18 @@ import {
 } from '../../../ui/components';
 import { formatDate, formatTime } from '../../../ui/format';
 import { COVER_PHOTO_COUNT, CoverStrip } from '../../../ui/PhotoThumb';
+import { PinHint } from '../../../ui/PinHint';
 import { colors, GUTTER, spacing, type } from '../../../ui/theme';
+import { ShareRoomButton } from '../../../ui/ShareRoomButton';
+import { useBack } from '../../../ui/useBack';
 import { useRefetchOnFocus } from '../../../ui/useRefetchOnFocus';
+import { PhotoActions } from '../../../upload/PhotoActions';
 import { UploadNotice } from '../../../upload/UploadNotice';
 
 export default function RoomScreen() {
   const { roomId } = useLocalSearchParams<{ roomId: string }>();
   const router = useRouter();
+  const back = useBack('/');
   const queryClient = useQueryClient();
   const { confirmEnd, ending } = useEndGathering();
   const { state } = useAuth();
@@ -76,7 +81,7 @@ export default function RoomScreen() {
     mutationFn: () => api.startGathering(roomId),
     onSuccess: (gathering) => {
       refreshAll();
-      router.push(`/gatherings/${gathering.id}/camera`);
+      router.push(`/gatherings/${gathering.id}`);
     },
     onError: (error) => {
       // Someone else started one first; show it.
@@ -101,12 +106,17 @@ export default function RoomScreen() {
   // Set when the room stopped being a subscribed room: existing photos are kept until then.
   const keptUntil = !subscribed ? (coverage.data?.retentionUntil ?? null) : null;
 
+  // Held back until the open gathering's own count is known, so it is not counted twice.
+  const pastLocked =
+    openGathering && !openDetail.data ? null : pastLockedNotice(room.data, summary?.lockedCount ?? 0);
+  const deletion = deletionNotice(room.data);
+
   return (
     <Screen>
       <Header
         title={name}
         subtitle={`${memberCount}명${subscribed ? ' · 구독 방' : ''}`}
-        onBack={() => router.back()}
+        onBack={back}
         right={<IconButton name="settings" label="방 설정" onPress={() => router.push(`/rooms/${roomId}/manage`)} />}
       />
       <ScrollView
@@ -125,11 +135,9 @@ export default function RoomScreen() {
               </Text>
             </View>
             <View style={{ gap: spacing.sm }}>
-              <Button
-                title="카메라 열기"
-                icon="camera"
-                onPress={() => router.push(`/gatherings/${openGathering.id}/camera`)}
-              />
+              <View style={{ flexDirection: 'row' }}>
+                <PhotoActions gatheringId={openGathering.id} />
+              </View>
               <View style={{ flexDirection: 'row', gap: spacing.sm }}>
                 <Button
                   title="앨범 보기"
@@ -147,19 +155,36 @@ export default function RoomScreen() {
                   onPress={() => confirmEnd(openGathering)}
                 />
               </View>
+              <ShareRoomButton roomId={roomId} roomName={name} />
             </View>
           </Section>
         ) : (
           <Section style={styles.hero}>
             <View style={{ gap: spacing.xs }}>
               <Text style={type.display}>오늘 모였나요?</Text>
-              <Text style={[type.body, { color: colors.grey }]}>모임을 시작하면 방 친구들에게 알림이 가요.</Text>
+              <Text style={[type.body, { color: colors.grey }]}>모임을 시작하고 방 링크를 친구들에게 보내 주세요.</Text>
             </View>
-            <Button title="모임 시작하기" onPress={() => start.mutate()} loading={start.isPending} />
+            <View style={{ gap: spacing.sm }}>
+              <Button title="모임 시작하기" onPress={() => start.mutate()} loading={start.isPending} />
+              <ShareRoomButton roomId={roomId} roomName={name} />
+            </View>
           </Section>
         )}
 
+        <PinHint />
         <UploadNotice />
+
+        {summary?.state === 'near' && openGathering && (
+          <View style={{ marginBottom: spacing.sm }}>
+            <Banner
+              tone="neutral"
+              title={`한도 임박 · ${summary.countLabel}`}
+              message="한도를 넘은 사진은 친구들에게 잠겨 보여요"
+              action="구독 보기"
+              onAction={() => router.push(`${paywall}&gatheringId=${openGathering.id}`)}
+            />
+          </View>
+        )}
 
         {summary && summary.lockedCount > 0 && openGathering && (
           <View style={{ marginBottom: spacing.sm }}>
@@ -168,6 +193,28 @@ export default function RoomScreen() {
               message={`${summary.lockedCount}장이 잠겨 있어요${lockDays ? ` · ${lockDays} 안에 구독하면 풀려요` : ''}`}
               action="전부 보기"
               onAction={() => router.push(`${paywall}&gatheringId=${openGathering.id}`)}
+            />
+          </View>
+        )}
+
+        {pastLocked && (
+          <View style={{ marginBottom: spacing.sm }}>
+            <Banner
+              title={`지난 모임 사진 ${pastLocked.count}장이 잠겨 있어요`}
+              message={`${formatDate(pastLocked.expiresAt)}부터 지워져요. 그 전에 구독하면 모두 풀려요`}
+              action="구독 보기"
+              onAction={() => router.push(paywall)}
+            />
+          </View>
+        )}
+
+        {deletion && (
+          <View style={{ marginBottom: spacing.sm }}>
+            <Banner
+              title={`사진 ${deletion.photoCount}장이 곧 지워져요`}
+              message={`${formatDate(deletion.at)}부터 지워져요. 그 전에 내려받거나 구독해 주세요`}
+              action="구독 보기"
+              onAction={() => router.push(paywall)}
             />
           </View>
         )}
@@ -259,14 +306,7 @@ function GatheringEntry({ gathering, onPress }: { gathering: Gathering; onPress:
     enabled: total > 0,
   });
   const photos = cover.data?.photos ?? [];
-  // Progress text while this gathering's photos are being saved.
-  const [saving, setSaving] = useState<string | null>(null);
   const label = gatheringCaption(gathering);
-
-  async function saveAll() {
-    await saveAndTell({ gatheringId: gathering.id }, setSaving);
-    setSaving(null);
-  }
 
   // Each gathering is its own album: its photos, its name, then which gathering of the room
   // it was and when. The save button sits beside the text, outside the pressable album.
@@ -282,8 +322,8 @@ function GatheringEntry({ gathering, onPress }: { gathering: Gathering; onPress:
           <Text numberOfLines={1} style={type.bodyMedium}>
             {gathering.name}
           </Text>
-          <Text numberOfLines={1} accessibilityLiveRegion="polite" style={type.caption}>
-            {saving ?? `${label} · ${total > 0 ? `${total}장` : '사진 없음'}`}
+          <Text numberOfLines={1} style={type.caption}>
+            {label} · {total > 0 ? `${total}장` : '사진 없음'}
           </Text>
         </View>
       </Pressable>
@@ -294,9 +334,8 @@ function GatheringEntry({ gathering, onPress }: { gathering: Gathering; onPress:
           icon="download"
           variant="outline"
           size="sm"
-          loading={saving !== null}
           style={styles.entrySave}
-          onPress={() => void saveAll()}
+          onPress={() => saveMany({ gatheringId: gathering.id })}
         />
       )}
     </View>

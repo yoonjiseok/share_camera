@@ -13,7 +13,7 @@ export class ApiError extends Error {
 }
 
 const MESSAGES: Record<ApiError['code'], string> = {
-  UNAUTHORIZED: '로그인이 만료됐어요. 다시 로그인해 주세요.',
+  UNAUTHORIZED: '연결이 끊겼어요. 페이지를 새로고침해 주세요.',
   FORBIDDEN: '이 방의 멤버만 할 수 있어요.',
   NOT_FOUND: '찾을 수 없어요. 이미 사라졌을 수 있어요.',
   VALIDATION: '입력한 내용을 다시 확인해 주세요.',
@@ -24,10 +24,20 @@ const MESSAGES: Record<ApiError['code'], string> = {
   PHOTO_LOCKED: '잠긴 사진이에요. 방을 구독하면 볼 수 있어요.',
   GATHERING_CLOSED: '이미 끝난 모임이에요.',
   UPLOAD_INCOMPLETE: '사진이 아직 다 올라가지 않았어요. 잠시 뒤 다시 시도해 주세요.',
+  KAKAO_REQUIRED: '카카오 로그인이 필요해요.',
+  KAKAO_ALREADY_LINKED: '이미 다른 카카오 계정이 연결돼 있어요.',
+  RATE_LIMITED: '요청이 잠시 몰렸어요. 조금 뒤에 다시 시도해 주세요.',
   INTERNAL: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
   NETWORK: '인터넷 연결을 확인하고 다시 시도해 주세요.',
   UNKNOWN: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
 };
+
+// For answers where the server's own sentence says more than the code: which password rule,
+// how long a lock lasts.
+export function serverMessage(error: unknown): string {
+  if (error instanceof ApiError && error.message !== error.code) return error.message;
+  return errorMessage(error);
+}
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return MESSAGES[error.code] ?? MESSAGES.UNKNOWN;

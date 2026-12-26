@@ -20,14 +20,6 @@ public class RoomController {
 
     public record RoomListResponse(List<RoomResponse> rooms) {}
 
-    public record NotificationsRequest(
-            Boolean gathering,
-            Boolean newPhoto,
-            Boolean limit,
-            Boolean lockedExpiring,
-            Boolean summary,
-            Boolean reminder) {}
-
     private final RoomService roomService;
 
     public RoomController(RoomService roomService) {
@@ -57,14 +49,6 @@ public class RoomController {
             @PathVariable("roomId") UUID roomId,
             @RequestBody RoomNameRequest request) {
         return roomService.rename(userId, roomId, request.name());
-    }
-
-    @PatchMapping("/v1/rooms/{roomId}/notifications")
-    public RoomDetailResponse.Notifications updateNotifications(
-            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
-            @PathVariable("roomId") UUID roomId,
-            @RequestBody NotificationsRequest request) {
-        return roomService.updateNotifications(userId, roomId, request);
     }
 
     @PostMapping("/v1/rooms/{roomId}/leave")

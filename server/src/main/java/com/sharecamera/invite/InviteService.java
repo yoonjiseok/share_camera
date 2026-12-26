@@ -1,5 +1,7 @@
 package com.sharecamera.invite;
 
+import com.sharecamera.auth.PinService;
+import com.sharecamera.auth.SessionService;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
@@ -8,8 +10,11 @@ import com.sharecamera.config.AppProperties;
 import com.sharecamera.room.RoomResponse;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.subscription.RoomCoverage;
+import com.sharecamera.user.UserResponse;
+import com.sharecamera.user.UserService;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,6 +27,8 @@ public class InviteService {
     public record InviteResponse(String code, String url, Instant expiresAt) {}
 
     public record InvitePreviewResponse(String roomName, int memberCount, boolean valid) {}
+
+    public record Joined(SessionService.Session session, UserResponse user, RoomResponse room) {}
 
     private record InviteRow(UUID roomId, Instant expiresAt, boolean revoked) {
         boolean usableAt(Instant now) {
@@ -38,8 +45,21 @@ public class InviteService {
     private final RoomService roomService;
     private final RoomCoverage coverage;
     private final AppProperties.Invite config;
+    private final UserService userService;
+    private final SessionService sessions;
+    private final PinService pins;
 
-    public InviteService(JdbcClient jdbc, RoomService roomService, RoomCoverage coverage, AppProperties properties) {
+    public InviteService(
+            JdbcClient jdbc,
+            RoomService roomService,
+            RoomCoverage coverage,
+            UserService userService,
+            SessionService sessions,
+            PinService pins,
+            AppProperties properties) {
+        this.pins = pins;
+        this.userService = userService;
+        this.sessions = sessions;
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.coverage = coverage;
@@ -94,7 +114,7 @@ public class InviteService {
         return new InviteResponse(code, inviteUrl(code), expiresAt);
     }
 
-    /** Public (no login): what the invite landing screen shows before joining. */
+    /** Public (no login): what the join screen shows before joining. */
     @Transactional(readOnly = true)
     public InvitePreviewResponse preview(String code) {
         InviteRow invite = findInvite(code);
@@ -105,6 +125,53 @@ public class InviteService {
             throw inviteNotFound();
         }
         return new InvitePreviewResponse(room.name(), room.memberCount(), invite.usableAt(Db.now()));
+    }
+
+    /**
+     * CLAUDE.md "참여": creates the participant, joins the invite's room under the same rules as
+     * {@link #accept} and starts a session, all or nothing.
+     */
+    @Transactional
+    public Joined join(String code, String nickname, String profileColor, Boolean ageConfirmed, String pin) {
+        // An unknown code is answered before anything about the person is checked or stored.
+        findInvite(code);
+        if (pin != null) {
+            PinService.requireAcceptable(pin);
+        }
+        UUID userId = userService.createGuest(nickname, profileColor, ageConfirmed);
+        if (pin != null) {
+            // Before the room is locked: hashing is slow on purpose.
+            pins.setInitial(userId, pin);
+        }
+        RoomResponse room = accept(userId, code);
+        return new Joined(sessions.issue(userId), userService.get(userId), room);
+    }
+
+    /** Public (no login): the members of a usable invite's room who can be recovered. */
+    public List<PinService.PinMember> membersWithPin(String code) {
+        return pins.membersWithPin(usableRoom(code).id());
+    }
+
+    /** Public (no login): brings a member of the invite's room back with their password. */
+    public Joined recover(String code, UUID memberId, String pin) {
+        RoomResponse room = usableRoom(code);
+        SessionService.Session session = pins.recover(room.id(), memberId, pin);
+        return new Joined(session, userService.get(session.userId()), room);
+    }
+
+    /** Unknown code or deleted room: NOT_FOUND. Expired or replaced: INVITE_INVALID. */
+    private RoomResponse usableRoom(String code) {
+        InviteRow invite = findInvite(code);
+        RoomResponse room;
+        try {
+            room = roomService.getRoom(invite.roomId());
+        } catch (ApiException e) {
+            throw inviteNotFound();
+        }
+        if (!invite.usableAt(Db.now())) {
+            throw inviteInvalid();
+        }
+        return room;
     }
 
     /**

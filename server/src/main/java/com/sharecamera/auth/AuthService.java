@@ -1,217 +1,155 @@
 package com.sharecamera.auth;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.UuidV7;
-import com.sharecamera.config.AppProperties;
-import com.sharecamera.user.UserResponse;
-import com.sharecamera.user.UserService;
-import java.time.Duration;
+import com.sharecamera.user.AccountMerger;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+/** The ways into a participant other than joining: Kakao login and Kakao link. See also {@link PinService}. */
 @Service
 public class AuthService {
 
-    public record LoginResponse(
-            String accessToken,
-            String refreshToken,
-            UserResponse user,
-            // Explicit name: Jackson would otherwise treat the "is" accessor as property "newUser".
-            @JsonProperty("isNewUser") boolean isNewUser) {}
+    public record KakaoLogin(SessionService.Session session, boolean isNewUser) {}
 
-    public record TokenPair(String accessToken, String refreshToken) {}
+    /** @param merged the caller was merged into the participant who already had this Kakao account */
+    public record KakaoLink(SessionService.Session session, boolean merged) {}
 
-    private record ResolvedUser(UUID userId, boolean created) {}
+    private static final String KAKAO = "kakao";
 
-    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
-
-    private final SocialTokenVerifier verifier;
-    private final ProviderAccountClient providerClient;
-    private final TokenCipher cipher;
-    private final TokenService tokenService;
-    private final UserService userService;
+    private final KakaoLoginClient kakaoClient;
+    private final SessionService sessions;
+    private final AccountMerger merger;
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
-    private final Duration refreshTokenTtl;
 
     public AuthService(
-            SocialTokenVerifier verifier,
-            ProviderAccountClient providerClient,
-            TokenCipher cipher,
-            TokenService tokenService,
-            UserService userService,
+            KakaoLoginClient kakaoClient,
+            SessionService sessions,
+            AccountMerger merger,
             JdbcClient jdbc,
-            TransactionTemplate tx,
-            AppProperties properties) {
-        this.verifier = verifier;
-        this.providerClient = providerClient;
-        this.cipher = cipher;
-        this.tokenService = tokenService;
-        this.userService = userService;
+            TransactionTemplate tx) {
+        this.kakaoClient = kakaoClient;
+        this.sessions = sessions;
+        this.merger = merger;
         this.jdbc = jdbc;
         this.tx = tx;
-        this.refreshTokenTtl = properties.auth().refreshTokenTtl();
     }
 
-    public LoginResponse login(String providerValue, String token, String authorizationCode) {
-        AuthProvider provider = AuthProvider.fromWire(providerValue);
-        if (token == null || token.isBlank()) {
-            throw new ApiException(ErrorCode.VALIDATION, "로그인 정보가 비어 있어요.");
-        }
-        // Network call to the provider happens outside the database transaction.
-        String providerUserId = verifier.verify(provider, token);
-        if (providerUserId == null || providerUserId.isBlank()) {
-            throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인 정보를 확인할 수 없어요. 다시 로그인해 주세요.");
-        }
-
-        String appleRefreshTokenEnc = appleRefreshToken(provider, providerUserId, authorizationCode);
-
+    /** Logs in as the participant linked to this Kakao account; a first login creates one. */
+    public KakaoLogin login(String code, String redirectUri) {
+        // Network calls to Kakao happen outside the database transaction.
+        String kakaoUserId = verify(code, redirectUri);
         return tx.execute(status -> {
-            ResolvedUser resolved = findOrCreateUser(provider, providerUserId);
-            if (appleRefreshTokenEnc != null) {
-                jdbc.sql("""
-                                UPDATE auth_identities SET apple_refresh_token_enc = :token
-                                 WHERE provider = :provider AND provider_user_id = :providerUserId
-                                """)
-                        .param("token", appleRefreshTokenEnc)
-                        .param("provider", provider.wire())
-                        .param("providerUserId", providerUserId)
-                        .update();
+            Optional<UUID> existing = findByKakao(kakaoUserId);
+            if (existing.isPresent()) {
+                return new KakaoLogin(sessions.issue(existing.get()), false);
             }
-            TokenPair tokens = issueTokens(resolved.userId());
-            return new LoginResponse(
-                    tokens.accessToken(),
-                    tokens.refreshToken(),
-                    userService.get(resolved.userId()),
-                    resolved.created());
+            UUID userId = UuidV7.generate();
+            jdbc.sql("INSERT INTO users (id, status, created_at) VALUES (:id, 'active', :now)")
+                    .param("id", userId)
+                    .param("now", Db.ts(Db.now()))
+                    .update();
+            if (insertIdentity(userId, kakaoUserId)) {
+                return new KakaoLogin(sessions.issue(userId), true);
+            }
+            // Lost the race against another first login: drop the row just created and use the winner's.
+            jdbc.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
+            return new KakaoLogin(sessions.issue(requireByKakao(kakaoUserId)), false);
         });
     }
 
     /**
-     * Apple requires the app's tokens to be revoked when the account is deleted, which needs a
-     * refresh token. It is obtained here from the login's authorization code and returned
-     * encrypted. Optional by design: without the code, without the Apple keys, or when
-     * Apple cannot be reached, the login goes on and null is returned.
+     * Links the Kakao account to the caller. When the account already belongs to another
+     * participant, the caller is merged into that one (CLAUDE.md "카카오 연결") and the answer
+     * is a session for it.
      */
-    private String appleRefreshToken(AuthProvider provider, String providerUserId, String authorizationCode) {
-        if (provider != AuthProvider.APPLE
-                || authorizationCode == null
-                || authorizationCode.isBlank()
-                || !providerClient.appleEnabled()
-                || !cipher.enabled()) {
-            return null;
-        }
-        try {
-            ProviderAccountClient.AppleTokens tokens = providerClient.exchangeAppleCode(authorizationCode);
-            // The code must belong to the account that is logging in.
-            if (!providerUserId.equals(tokens.subject())) {
-                log.warn("Apple authorization code belongs to another account than the identity token; ignored");
-                return null;
-            }
-            return cipher.encrypt(tokens.refreshToken());
-        } catch (RuntimeException e) {
-            // Type only: the message could contain the code or a token.
-            log.warn("Apple authorization code exchange failed: {}", e.getClass().getSimpleName());
-            return null;
-        }
-    }
-
-    /** Rotation: the presented refresh token is revoked and a new pair is issued. */
-    public TokenPair refresh(String refreshToken) {
-        if (refreshToken == null || refreshToken.isBlank()) {
-            throw new ApiException(ErrorCode.VALIDATION, "로그인 정보가 비어 있어요.");
-        }
-        String hash = tokenService.hashRefreshToken(refreshToken);
-
+    public KakaoLink link(UUID userId, String code, String redirectUri) {
+        String kakaoUserId = verify(code, redirectUri);
         return tx.execute(status -> {
-            Instant now = Db.now();
-            // Single statement so the same refresh token cannot be used twice concurrently.
-            Optional<UUID> userId = jdbc.sql("""
-                            UPDATE refresh_tokens
-                               SET revoked_at = :now
-                             WHERE token_hash = :hash
-                               AND revoked_at IS NULL
-                               AND expires_at > :now
-                            RETURNING user_id
-                            """)
-                    .param("now", Db.ts(now))
-                    .param("hash", hash)
-                    .query((rs, n) -> Db.uuid(rs, "user_id"))
-                    .optional();
-            if (userId.isEmpty() || !userService.isActive(userId.get())) {
+            // Serializes two links of the same participant.
+            boolean active = !jdbc.sql("SELECT id FROM users WHERE id = :id AND status = 'active' FOR UPDATE")
+                    .param("id", userId)
+                    .query((rs, n) -> Db.uuid(rs, "id"))
+                    .list()
+                    .isEmpty();
+            if (!active) {
                 throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
             }
-            return issueTokens(userId.get());
+            Optional<String> linked = jdbc.sql(
+                            "SELECT provider_user_id FROM auth_identities WHERE user_id = :userId AND provider = 'kakao'")
+                    .param("userId", userId)
+                    .query(String.class)
+                    .optional();
+            if (linked.isPresent()) {
+                if (!linked.get().equals(kakaoUserId)) {
+                    throw new ApiException(ErrorCode.KAKAO_ALREADY_LINKED, "이미 다른 카카오 계정이 연결되어 있어요.");
+                }
+                return new KakaoLink(sessions.issue(userId), false);
+            }
+            // ON CONFLICT waits for a concurrent link of the same account before deciding.
+            if (insertIdentity(userId, kakaoUserId)) {
+                return new KakaoLink(sessions.issue(userId), false);
+            }
+            UUID target = requireByKakao(kakaoUserId);
+            merger.merge(userId, target, Db.now());
+            return new KakaoLink(sessions.issue(target), true);
         });
     }
 
-    private ResolvedUser findOrCreateUser(AuthProvider provider, String providerUserId) {
-        Optional<UUID> existing = findUserId(provider, providerUserId);
-        if (existing.isPresent()) {
-            return new ResolvedUser(existing.get(), false);
+    private String verify(String code, String redirectUri) {
+        if (code == null || code.isBlank() || redirectUri == null || redirectUri.isBlank()) {
+            throw new ApiException(ErrorCode.VALIDATION, "로그인 정보가 비어 있어요.");
         }
+        String kakaoUserId = kakaoClient.kakaoUserId(code, redirectUri);
+        if (kakaoUserId == null || kakaoUserId.isBlank()) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인 정보를 확인할 수 없어요. 다시 로그인해 주세요.");
+        }
+        return kakaoUserId;
+    }
 
+    /** @return false when the Kakao account already belongs to someone */
+    private boolean insertIdentity(UUID userId, String kakaoUserId) {
         Instant now = Db.now();
-        UUID userId = UuidV7.generate();
-        jdbc.sql("INSERT INTO users (id, status, created_at) VALUES (:id, 'active', :now)")
-                .param("id", userId)
-                .param("now", Db.ts(now))
-                .update();
-        // ON CONFLICT covers two first logins of the same account racing each other.
-        int inserted = jdbc.sql("""
+        boolean inserted = jdbc.sql("""
                         INSERT INTO auth_identities (id, user_id, provider, provider_user_id, created_at)
                         VALUES (:id, :userId, :provider, :providerUserId, :now)
                         ON CONFLICT (provider, provider_user_id) DO NOTHING
                         """)
-                .param("id", UuidV7.generate())
-                .param("userId", userId)
-                .param("provider", provider.wire())
-                .param("providerUserId", providerUserId)
-                .param("now", Db.ts(now))
-                .update();
-        if (inserted == 1) {
-            return new ResolvedUser(userId, true);
+                        .param("id", UuidV7.generate())
+                        .param("userId", userId)
+                        .param("provider", KAKAO)
+                        .param("providerUserId", kakaoUserId)
+                        .param("now", Db.ts(now))
+                        .update()
+                == 1;
+        if (inserted) {
+            // From now on the participant comes back with Kakao: the short password goes.
+            jdbc.sql("UPDATE users SET pin_hash = NULL, pin_failed_count = 0, pin_locked_until = NULL WHERE id = :id")
+                    .param("id", userId)
+                    .update();
         }
-        // Lost the race: drop the user row just created and use the winner's.
-        jdbc.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
-        UUID winner = findUserId(provider, providerUserId)
-                .orElseThrow(() -> new IllegalStateException("auth identity vanished during login"));
-        return new ResolvedUser(winner, false);
+        return inserted;
     }
 
-    private Optional<UUID> findUserId(AuthProvider provider, String providerUserId) {
+    private Optional<UUID> findByKakao(String kakaoUserId) {
         return jdbc.sql("""
                         SELECT user_id FROM auth_identities
-                         WHERE provider = :provider AND provider_user_id = :providerUserId
+                         WHERE provider = 'kakao' AND provider_user_id = :providerUserId
                         """)
-                .param("provider", provider.wire())
-                .param("providerUserId", providerUserId)
+                .param("providerUserId", kakaoUserId)
                 .query((rs, n) -> Db.uuid(rs, "user_id"))
                 .optional();
     }
 
-    private TokenPair issueTokens(UUID userId) {
-        Instant now = Db.now();
-        String refreshToken = tokenService.newRefreshToken();
-        jdbc.sql("""
-                        INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-                        VALUES (:id, :userId, :hash, :expiresAt, :now)
-                        """)
-                .param("id", UuidV7.generate())
-                .param("userId", userId)
-                .param("hash", tokenService.hashRefreshToken(refreshToken))
-                .param("expiresAt", Db.ts(now.plus(refreshTokenTtl)))
-                .param("now", Db.ts(now))
-                .update();
-        return new TokenPair(tokenService.issueAccessToken(userId), refreshToken);
+    private UUID requireByKakao(String kakaoUserId) {
+        return findByKakao(kakaoUserId)
+                .orElseThrow(() -> new IllegalStateException("auth identity vanished during login"));
     }
 }

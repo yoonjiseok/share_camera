@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 
 import { api } from '../api';
-import { errorMessage } from '../api/errors';
+import { errorMessage, serverMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { startKakaoLogin } from '../auth/kakao';
 import { config } from '../config';
-import { updateAppSettings, useAppSettings } from '../settings/appSettings';
 import { Alert } from '../ui/alert';
 import {
   Avatar,
@@ -19,24 +19,30 @@ import {
   Screen,
   Section,
   SectionTitle,
-  SwitchRow,
+  Sheet,
+  SheetItem,
 } from '../ui/components';
 import { formatDate } from '../ui/format';
+import { legalLinks } from '../ui/LegalLinks';
+import { PinPrompt } from '../ui/PinPrompt';
 import { ProfileFields } from '../ui/ProfileFields';
 import { GUTTER, spacing, type } from '../ui/theme';
-import { uploadQueue, useUploadQueue } from '../upload';
+import { useBack } from '../ui/useBack';
+import { useUploadQueue } from '../upload';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const back = useBack('/');
   const queryClient = useQueryClient();
-  const { state, updateProfile, signOut, deleteAccount } = useAuth();
+  const { state, updateProfile, removePin, signOut, deleteAccount } = useAuth();
   const user = state.status === 'signedIn' ? state.user : null;
-  const settings = useAppSettings();
   const waiting = useUploadQueue().items.length;
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [choosingPin, setChoosingPin] = useState(false);
+  const [offeringPin, setOfferingPin] = useState(false);
 
   const blocks = useQuery({ queryKey: ['blocks'], queryFn: api.listBlocks });
   const subscription = useQuery({ queryKey: ['mySubscription'], queryFn: api.getMySubscription });
@@ -64,15 +70,36 @@ export default function SettingsScreen() {
     }
   }
 
+  const unsent = waiting > 0 ? `아직 올리지 못한 사진 ${waiting}장은 올라가지 않아요.` : null;
+
+  function logout() {
+    void signOut().catch((error) => Alert.alert('로그아웃하지 못했어요', errorMessage(error)));
+  }
+
   function confirmLogout() {
-    Alert.alert(
-      '로그아웃할까요?',
-      waiting > 0 ? `아직 올리지 못한 사진 ${waiting}장은 올라가지 않아요.` : undefined,
-      [
-        { text: '취소', style: 'cancel' },
-        { text: '로그아웃', onPress: () => void signOut() },
-      ],
-    );
+    // Without Kakao or a password there is no way back to this participant: offer one first.
+    if (user && !user.kakaoLinked && !user.hasPin) return setOfferingPin(true);
+    const notes = [
+      user && !user.kakaoLinked
+        ? '방의 초대 링크를 열고 \'전에 참여했어요\'를 누른 뒤 비밀번호를 넣으면 다시 돌아올 수 있어요.'
+        : null,
+      unsent,
+    ].filter(Boolean);
+    Alert.alert('로그아웃할까요?', notes.join('\n') || undefined, [
+      { text: '취소', style: 'cancel' },
+      { text: '로그아웃', onPress: logout },
+    ]);
+  }
+
+  function confirmRemovePin() {
+    Alert.alert('비밀번호를 지울까요?', '다른 기기에서는 로그아웃되고, 비밀번호로 돌아올 수 없게 돼요.', [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '지우기',
+        style: 'destructive',
+        onPress: () => void removePin().catch((error) => Alert.alert('비밀번호를 지우지 못했어요', serverMessage(error))),
+      },
+    ]);
   }
 
   function confirmDelete() {
@@ -95,10 +122,6 @@ export default function SettingsScreen() {
   }
 
   const blocked = blocks.data?.users ?? [];
-  const legalLinks = [
-    { title: '개인정보 처리방침', url: config.privacyUrl },
-    { title: '이용약관', url: config.termsUrl },
-  ].filter((item): item is { title: string; url: string } => item.url !== null);
   const mine = subscription.data;
   const subscriptionLabel = !mine
     ? ''
@@ -110,7 +133,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
-      <Header title="설정" onBack={() => router.back()} />
+      <Header title="설정" onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: spacing.huge }} keyboardShouldPersistTaps="handled">
         <Section style={{ gap: spacing.xxl, paddingTop: spacing.lg }}>
           <ProfileFields
@@ -129,6 +152,48 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <SectionTitle>카카오 연결</SectionTitle>
+        <Section>
+          {user?.kakaoLinked ? (
+            <Row last>
+              <Text style={[type.body, { flex: 1 }]}>카카오 계정</Text>
+              <Text style={type.caption}>연결됨</Text>
+            </Row>
+          ) : (
+            <View style={{ gap: spacing.sm, paddingVertical: spacing.sm }}>
+              <Button title="카카오 연결" variant="outline" size="md" onPress={() => startKakaoLogin('settings')} />
+              <Text style={type.caption}>
+                기기를 바꿔도 이어서 쓸 수 있어요{user?.hasPin ? '. 연결하면 비밀번호는 없어져요' : ''}
+              </Text>
+            </View>
+          )}
+        </Section>
+
+        {user && !user.kakaoLinked && (
+          <>
+            <SectionTitle>비밀번호</SectionTitle>
+            <Section>
+              <Row last>
+                <Text style={[type.body, { flex: 1 }]}>{user.hasPin ? '정해 뒀어요' : '아직 없어요'}</Text>
+                <Button
+                  title={user.hasPin ? '바꾸기' : '정하기'}
+                  label={user.hasPin ? '비밀번호 바꾸기' : '비밀번호 정하기'}
+                  variant="outline"
+                  size="sm"
+                  onPress={() => setChoosingPin(true)}
+                />
+                {user.hasPin && (
+                  <Button title="지우기" label="비밀번호 지우기" variant="text" size="sm" onPress={confirmRemovePin} />
+                )}
+              </Row>
+              <Text style={[type.caption, { paddingTop: spacing.xs }]}>
+                다른 기기에서 이어서 쓸 때 필요해요.
+                {user.hasPin ? ' 바꾸거나 지우면 다른 기기에서는 로그아웃돼요.' : ''}
+              </Text>
+            </Section>
+          </>
+        )}
+
         <SectionTitle>구독</SectionTitle>
         <Section>
           {/* Status here; the subscription screen has subscribe, restore and how to cancel. */}
@@ -144,25 +209,6 @@ export default function SettingsScreen() {
             <Text style={type.caption}>{subscriptionLabel}</Text>
             <Chevron />
           </Row>
-        </Section>
-
-        <SectionTitle>사진</SectionTitle>
-        <Section>
-          <SwitchRow
-            title="셀룰러 데이터로 올리기"
-            description={settings.allowCellular ? '어디서든 바로 올려요' : 'Wi-Fi에 연결됐을 때만 올려요'}
-            value={settings.allowCellular}
-            onChange={(allowCellular) => {
-              void updateAppSettings({ allowCellular }).then(() => uploadQueue.drain());
-            }}
-          />
-          <SwitchRow
-            last
-            title="찍은 사진을 사진첩에도 저장"
-            description="앱 카메라로 찍은 사진을 휴대폰에도 남겨요"
-            value={settings.saveToLibrary}
-            onChange={(saveToLibrary) => void updateAppSettings({ saveToLibrary })}
-          />
         </Section>
 
         <SectionTitle>차단한 친구</SectionTitle>
@@ -232,6 +278,30 @@ export default function SettingsScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <PinPrompt visible={choosingPin} onClose={() => setChoosingPin(false)} />
+      <Sheet visible={offeringPin} title="로그아웃하면 돌아올 수 없어요" onClose={() => setOfferingPin(false)}>
+        <Text style={[type.caption, { marginBottom: spacing.sm }]}>
+          비밀번호나 카카오 연결이 없으면 지금의 나로 다시 들어올 수 없고, 내가 올린 사진도 뺄 수 없게 돼요.
+          {unsent ? ` ${unsent}` : ''}
+        </Text>
+        <SheetItem
+          title="비밀번호 먼저 정하기"
+          icon="lock"
+          onPress={() => {
+            setOfferingPin(false);
+            setChoosingPin(true);
+          }}
+        />
+        <SheetItem
+          title="그냥 로그아웃"
+          danger
+          onPress={() => {
+            setOfferingPin(false);
+            logout();
+          }}
+        />
+      </Sheet>
     </Screen>
   );
 }

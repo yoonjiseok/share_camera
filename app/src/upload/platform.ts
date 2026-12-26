@@ -1,134 +1,72 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as BackgroundTask from 'expo-background-task';
-import * as Crypto from 'expo-crypto';
-import { File, Paths } from 'expo-file-system';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import * as Network from 'expo-network';
-import * as TaskManager from 'expo-task-manager';
-import { Image } from 'react-native';
-
-import { PREVIEW_EDGE, THUMB_EDGE } from '../constants';
 import { UploadError } from './errors';
-import type { PreparedFiles, QueueDeps, UploadItem } from './queue';
+import type { PreparedFiles, QueueDeps } from './queue';
+import { addBlob, getBlob, removeBlobs } from './store';
+import { makeCopies } from './thumbnails';
 
-// Native side of the upload queue. The browser preview uses platform.web.ts.
+// Browser side of the upload queue: hashing, downscaled copies, transfer, network, locking.
 
-const STORAGE_KEY = 'sharecamera.uploadQueue';
-const BACKGROUND_TASK = 'sharecamera.uploadQueue';
-
-const exists = (uri: string) => {
-  try {
-    return new File(uri).exists;
-  } catch {
-    return false;
-  }
-};
-
-// Originals live in the app's documents folder, whose absolute path can change after an
-// app update on iOS. Stored paths are re-pointed at the current folder by file name.
-function relocate(uri: string): string {
-  if (exists(uri)) return uri;
-  const moved = new File(Paths.document, uri.slice(uri.lastIndexOf('/') + 1));
-  return moved.exists ? moved.uri : uri;
-}
-
-export const storage: QueueDeps['storage'] = {
-  async load() {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    const items = raw ? (JSON.parse(raw) as UploadItem[]) : [];
-    return items.map((item) => {
-      const { prepared } = item;
-      // The downscaled copies sit in the cache folder and may have been cleared: make them again.
-      const copiesGone = prepared && !(exists(prepared.thumbUri) && exists(prepared.previewUri));
-      return { ...item, originalUri: relocate(item.originalUri), prepared: copiesGone ? undefined : prepared };
-    });
-  },
-  save: (items) => AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items)),
-};
-
-async function downscale(uri: string, width: number, height: number, edge: number, compress: number) {
-  const scale = Math.min(1, edge / Math.max(width, height));
-  const resize = width >= height ? { width: Math.round(width * scale) } : { height: Math.round(height * scale) };
-  const result = await manipulateAsync(uri, [{ resize }], { compress, format: SaveFormat.JPEG });
-  return result.uri;
-}
+// A transfer that has not finished in this time is given up and tried again: at least a
+// minute, plus the time the file takes at 50KB/s.
+const transferTimeout = (bytes: number) => 60_000 + bytes / 50;
 
 function toHex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function original(key: string): Promise<Blob> {
+  const blob = await getBlob(key).catch(() => null);
+  if (!blob) throw new UploadError('FILE');
+  return blob;
+}
+
 export const files: QueueDeps['files'] = {
+  add: addBlob,
+
   async prepare(item): Promise<PreparedFiles> {
+    const blob = await original(item.originalKey);
+    let contentHash: string;
     try {
-      // The hash covers the exact bytes that are uploaded; the original is never re-encoded.
-      const bytes = await new File(item.originalUri).bytes();
-      const contentHash = toHex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes));
-      const { width, height } = await Image.getSize(item.originalUri);
-      const [thumbUri, previewUri] = [
-        await downscale(item.originalUri, width, height, THUMB_EDGE, 0.7),
-        await downscale(item.originalUri, width, height, PREVIEW_EDGE, 0.85),
-      ];
-      return { thumbUri, previewUri, contentHash, byteSize: bytes.byteLength, width, height };
+      // The hash covers the exact bytes that are uploaded.
+      contentHash = toHex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
     } catch {
       throw new UploadError('FILE');
     }
+    const { thumb, preview, width, height } = await makeCopies(blob);
+    const thumbKey = await addBlob(thumb);
+    const previewKey = await addBlob(preview).catch(async (error) => {
+      await removeBlobs([thumbKey]);
+      throw error;
+    });
+    return { thumbKey, previewKey, contentHash, byteSize: blob.size, width, height };
   },
 
-  async put(url, uri, contentType) {
-    let status: number;
+  async put(url, key, contentType) {
+    const body = await original(key);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), transferTimeout(body.size));
     try {
-      // iOS: a background URL session keeps the transfer going while the app is suspended.
-      const result = await new File(uri).upload(url, {
-        httpMethod: 'PUT',
+      const response = await fetch(url, {
+        method: 'PUT',
         headers: { 'Content-Type': contentType },
-        sessionType: 'background',
+        body,
+        signal: abort.signal,
       });
-      status = result.status;
+      if (!response.ok) throw new Error();
     } catch {
       throw new UploadError('UPLOAD_PUT');
+    } finally {
+      clearTimeout(timer);
     }
-    if (status < 200 || status >= 300) throw new UploadError('UPLOAD_PUT');
   },
 
-  async remove(uris) {
-    for (const uri of uris) {
-      try {
-        const file = new File(uri);
-        if (file.exists) file.delete();
-      } catch {
-        // Already gone.
-      }
-    }
-  },
+  remove: removeBlobs,
 };
 
-export const network: QueueDeps['network'] = {
-  async get() {
-    const state = await Network.getNetworkStateAsync();
-    return {
-      online: state.isConnected === true && state.isInternetReachable !== false,
-      cellular: state.type === Network.NetworkStateType.CELLULAR,
-    };
-  },
+export const network: QueueDeps['network'] = { online: () => navigator.onLine };
+
+// Web Locks keeps two tabs from sending the same photo. Without it the server still
+// refuses to store the same photo twice.
+export const lock: QueueDeps['lock'] = async (task) => {
+  if (!navigator.locks) return task();
+  await navigator.locks.request('sharecamera-upload', task);
 };
-
-export function onNetworkChange(listener: () => void): () => void {
-  const subscription = Network.addNetworkStateListener(listener);
-  return () => subscription.remove();
-}
-
-// Lets the OS wake the app now and then to finish the queue after it was closed.
-// Must be called at module load (global scope), before the app renders.
-export function registerBackgroundDrain(drain: () => Promise<void>): void {
-  TaskManager.defineTask(BACKGROUND_TASK, async () => {
-    try {
-      await drain();
-      return BackgroundTask.BackgroundTaskResult.Success;
-    } catch {
-      return BackgroundTask.BackgroundTaskResult.Failed;
-    }
-  });
-  void BackgroundTask.registerTaskAsync(BACKGROUND_TASK, { minimumInterval: 15 }).catch(() => {
-    // Background tasks are unavailable (e.g. simulator, restricted by the user).
-  });
-}

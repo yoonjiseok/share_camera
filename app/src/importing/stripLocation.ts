@@ -1,27 +1,37 @@
-import { File, Paths } from 'expo-file-system';
-
 import { UploadError } from '../upload/errors';
-import { removeGpsMetadata } from './exifGps';
+import { readTakenAt, removeGpsMetadata } from './exifGps';
+import { detectFormat, MIME_TYPES } from './imageFormat';
 
-// THE one place where location is removed from an imported photo before upload.
-// Reads the file, wipes GPS data in place (see exifGps.ts: no re-encoding, same size),
-// and writes the result to an app-owned file. The source file is never modified.
-// Throws UploadError('LOCATION') when it cannot be sure the location is gone.
-export async function stripLocationToFile(sourceUri: string, extension: string): Promise<string> {
-  let bytes: Uint8Array;
+export type StrippedPhoto = {
+  // The bytes to upload: the chosen file with its location wiped, never re-encoded.
+  blob: Blob;
+  mimeType: string;
+  // Capture time written in the file, or null.
+  takenAt: string | null;
+};
+
+// THE one place where location is removed before upload: every file the user takes or
+// chooses passes through here before it is hashed, queued or sent. Nothing assumes the
+// browser or the photo picker already removed it.
+// Throws UploadError: 'FILE' cannot be read, 'FORMAT' not an accepted image,
+// 'LOCATION' the location may still be in it.
+export async function stripLocation(file: Blob): Promise<StrippedPhoto> {
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    bytes = await new File(sourceUri).bytes();
+    bytes = new Uint8Array(await file.arrayBuffer());
   } catch {
     throw new UploadError('FILE');
   }
-  if (!removeGpsMetadata(bytes).ok) throw new UploadError('LOCATION');
+  const format = detectFormat(bytes);
+  if (!format) throw new UploadError('FORMAT');
+  const takenAt = readTakenAt(bytes);
+  let ok = false;
   try {
-    const name = `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
-    const out = new File(Paths.document, name);
-    out.create({ overwrite: true });
-    out.write(bytes);
-    return out.uri;
+    ({ ok } = removeGpsMetadata(bytes));
   } catch {
-    throw new UploadError('FILE');
+    // A damaged file that reads out of bounds is treated as "cannot be sure".
   }
+  if (!ok) throw new UploadError('LOCATION');
+  const mimeType = MIME_TYPES[format];
+  return { blob: new Blob([bytes], { type: mimeType }), mimeType, takenAt };
 }

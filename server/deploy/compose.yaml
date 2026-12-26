@@ -42,9 +42,12 @@ services:
       PORT: "8080"
       # Beta only (CLAUDE.md "정기 작업"): daily database export into the storage bucket.
       DB_EXPORT_ENABLED: "true"
+      # The port below is only reachable through our reverse proxy, which appends the client's
+      # address to X-Forwarded-For; rate limits use that address.
+      APP_RATELIMIT_TRUSTEDPROXY: "true"
     ports:
       # Loopback only. TLS is terminated in front of this (a reverse proxy on the machine or a
-      # Lightsail load balancer); the invite host must be served over https for app links.
+      # Lightsail load balancer), on the same domain as the web build's static files.
       - "127.0.0.1:8080:8080"
     read_only: true
     tmpfs:

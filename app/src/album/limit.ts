@@ -1,5 +1,4 @@
 import type { GatheringDetail, Photo } from '../api/types';
-import { NEAR_LIMIT_RATIO } from '../constants';
 
 // Display logic only. The server decides the limit and which photos are locked;
 // nothing here is sent back or used to allow or refuse an upload.
@@ -17,15 +16,15 @@ export type LimitSummary = {
 };
 
 export function limitSummary(
-  gathering: Pick<GatheringDetail, 'photoLimit' | 'visibleCount' | 'lockedCount'>,
+  gathering: Pick<GatheringDetail, 'photoLimit' | 'limitWarningAt' | 'visibleCount' | 'lockedCount'>,
 ): LimitSummary {
-  const { photoLimit: limit, lockedCount } = gathering;
+  const { photoLimit: limit, limitWarningAt, lockedCount } = gathering;
   const used = gathering.visibleCount + lockedCount;
   if (limit === null) {
     return { state: 'unlimited', used, limit, lockedCount, countLabel: `${used}장` };
   }
   const state: LimitState =
-    lockedCount > 0 || used > limit ? 'over' : used >= limit * NEAR_LIMIT_RATIO ? 'near' : 'ok';
+    lockedCount > 0 || used > limit ? 'over' : limitWarningAt !== null && used >= limitWarningAt ? 'near' : 'ok';
   return { state, used, limit, lockedCount, countLabel: `${used} / ${limit}장` };
 }
 

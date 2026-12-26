@@ -245,7 +245,7 @@ class GatheringTest extends IntegrationTest {
     @Test
     void startRequiresAgeConfirmation() throws Exception {
         Session owner = newUser("방장");
-        Session unconfirmed = login("kakao", uniqueProviderUserId());
+        Session unconfirmed = login(uniqueProviderUserId());
         String roomId = createRoom(owner, "우리 방");
         join(unconfirmed, roomId, owner);
 

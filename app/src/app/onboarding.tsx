@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { AgeCheck } from '../ui/AgeCheck';
 import { Alert } from '../ui/alert';
 import { Button, Screen } from '../ui/components';
-import { Icon } from '../ui/Icon';
 import { ProfileFields } from '../ui/ProfileFields';
-import { colors, GUTTER, spacing, TOUCH, type } from '../ui/theme';
+import { colors, GUTTER, spacing, type } from '../ui/theme';
 
+// Only for a participant that a Kakao login just created: joining from a link asks for the
+// profile on the join screen itself.
 export default function OnboardingScreen() {
   const { state, updateProfile, signOut } = useAuth();
   const user = state.status === 'signedIn' ? state.user : null;
@@ -48,30 +50,16 @@ export default function OnboardingScreen() {
           onChangeNickname={setNickname}
           onChangeColor={setProfileColor}
         />
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: ageConfirmed }}
-          onPress={() => setAgeConfirmed((value) => !value)}
-          style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-          <View
-            style={{
-              width: 20,
-              height: 20,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: ageConfirmed ? colors.ink : colors.lineStrong,
-              backgroundColor: ageConfirmed ? colors.ink : colors.surface,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}>
-            {ageConfirmed && <Icon name="check" size={12} color={colors.surface} strokeWidth={2} />}
-          </View>
-          <Text style={type.body}>만 14세 이상이에요 (필수)</Text>
-        </Pressable>
+        <AgeCheck checked={ageConfirmed} onToggle={() => setAgeConfirmed((value) => !value)} />
         <View style={{ flex: 1 }} />
         <View style={{ gap: spacing.xs }}>
           <Button title="시작하기" onPress={submit} disabled={!canSubmit} loading={saving} />
-          <Button title="다른 계정으로 로그인" variant="text" size="sm" onPress={() => void signOut()} />
+          <Button
+            title="다른 계정으로 로그인"
+            variant="text"
+            size="sm"
+            onPress={() => void signOut().catch((error) => Alert.alert('로그아웃하지 못했어요', errorMessage(error)))}
+          />
         </View>
       </ScrollView>
     </Screen>

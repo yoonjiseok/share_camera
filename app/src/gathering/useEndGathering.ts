@@ -6,8 +6,8 @@ import { errorMessage } from '../api/errors';
 import type { Gathering } from '../api/types';
 import { Alert } from '../ui/alert';
 
-// "모임 끝내기", shared by the room, album and camera screens. After ending, offers
-// to bring in photos taken with the phone's own camera during the gathering.
+// "모임 끝내기", shared by the room and album screens. After ending, offers to add the
+// photos that are still only on the phone.
 export function useEndGathering() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -34,7 +34,7 @@ export function useEndGathering() {
   });
 
   function confirmEnd(gathering: Pick<Gathering, 'id' | 'roomId'>) {
-    Alert.alert('모임을 끝낼까요?', '끝낸 뒤에는 이 모임에 이어서 찍을 수 없어요.', [
+    Alert.alert('모임을 끝낼까요?', '끝난 뒤에도 얼마 동안은 사진첩에서 골라 올릴 수 있어요.', [
       { text: '취소', style: 'cancel' },
       { text: '모임 끝내기', onPress: () => end.mutate(gathering) },
     ]);

@@ -12,7 +12,7 @@ import { Avatar, IconButton, Sheet, SheetItem } from '../ui/components';
 import { formatDateTime } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { colors, font, spacing, type } from '../ui/theme';
-import { savePhotos } from './savePhotos';
+import { saveOne } from './save';
 import { forgetUrl, stableUrl } from './stableUrl';
 
 // The chosen sentence is sent to the server as the report's reason, for the operator to read.
@@ -68,16 +68,8 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
   async function save() {
     if (busy) return;
     setBusy(true);
-    try {
-      const result = await savePhotos([photo]);
-      if (result.denied) Alert.alert('저장할 수 없어요', '설정에서 사진 추가를 허용해 주세요.');
-      else if (result.failed) Alert.alert('저장하지 못했어요', '잠시 뒤 다시 시도해 주세요.');
-      else Alert.alert('원본으로 저장했어요');
-    } catch (error) {
-      Alert.alert('저장하지 못했어요', errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    await saveOne(photo);
+    setBusy(false);
   }
 
   function confirmRemove() {

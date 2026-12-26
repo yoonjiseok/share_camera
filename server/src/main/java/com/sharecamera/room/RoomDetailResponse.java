@@ -5,7 +5,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Room fields plus members, the open gathering and the caller's notification switches, as one flat JSON object. */
+/**
+ * Room fields plus members, the open gathering and what the banners need, as one flat JSON
+ * object.
+ *
+ * @param lockedPhotos the room's locked photos; null when there are none
+ * @param photoDeletion the next photos the free retention will delete; null in a subscribed
+ *     room and while no ended gathering has photos
+ * @param deletionNoticeDays how long before a deletion the "삭제 예정" banner is shown
+ */
 public record RoomDetailResponse(
         UUID id,
         String name,
@@ -16,28 +24,28 @@ public record RoomDetailResponse(
         boolean subscribed,
         List<Member> members,
         GatheringResponse openGathering,
-        Notifications notifications) {
+        LockedPhotos lockedPhotos,
+        PhotoDeletion photoDeletion,
+        int deletionNoticeDays) {
 
     public record Member(UUID userId, String nickname, String profileColor, Instant joinedAt) {}
 
+    /** @param expiresAt when the first of them is deleted */
+    public record LockedPhotos(int count, Instant expiresAt) {}
+
     /**
-     * The caller's per-room notification switches, one per notification kind.
-     *
-     * @param lockedExpiring the "삭제 예정" kind: locked photos about to be deleted, and the
-     *     notice before a lapsed subscription's grace period ends
-     * @param summary the summary after a gathering ended
-     * @param reminder the nudge when the room has not met for a while
+     * @param at from when the photos are due (the nightly job after it deletes them)
+     * @param photoCount how many are due then
      */
-    public record Notifications(
-            boolean gathering,
-            boolean newPhoto,
-            boolean limit,
-            boolean lockedExpiring,
-            boolean summary,
-            boolean reminder) {}
+    public record PhotoDeletion(Instant at, int photoCount) {}
 
     public static RoomDetailResponse of(
-            RoomResponse room, List<Member> members, GatheringResponse openGathering, Notifications notifications) {
+            RoomResponse room,
+            List<Member> members,
+            GatheringResponse openGathering,
+            LockedPhotos lockedPhotos,
+            PhotoDeletion photoDeletion,
+            int deletionNoticeDays) {
         return new RoomDetailResponse(
                 room.id(),
                 room.name(),
@@ -48,6 +56,8 @@ public record RoomDetailResponse(
                 room.subscribed(),
                 members,
                 openGathering,
-                notifications);
+                lockedPhotos,
+                photoDeletion,
+                deletionNoticeDays);
     }
 }

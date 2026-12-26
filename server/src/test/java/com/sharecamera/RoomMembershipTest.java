@@ -36,7 +36,7 @@ class RoomMembershipTest extends IntegrationTest {
 
     @Test
     void roomCreationRequiresAgeConfirmation() throws Exception {
-        Session unconfirmed = login("kakao", uniqueProviderUserId());
+        Session unconfirmed = login(uniqueProviderUserId());
 
         assertError(post("/v1/rooms", unconfirmed.accessToken(), Map.of("name", "방")), 403, "AGE_NOT_CONFIRMED");
     }

@@ -4,13 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sharecamera.auth.AuthProvider;
+import com.sharecamera.auth.KakaoLoginClient;
 import com.sharecamera.auth.ProviderAccountClient;
-import com.sharecamera.auth.SocialTokenVerifier;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
-import com.sharecamera.push.PushMessage;
-import com.sharecamera.push.PushSender;
+import com.sharecamera.common.RateLimiter;
 import com.sharecamera.report.OperatorNotifier;
 import com.sharecamera.subscription.RevenueCatClient;
 import java.net.URI;
@@ -32,6 +30,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -62,13 +62,13 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 /**
  * Full application against a real PostgreSQL and a real S3-compatible storage (MinIO), both
  * in Testcontainers, so partial unique indexes, CHECK constraints, row locks and presigned
- * URLs behave as in production. Stubbed: the login provider's token check and account
- * calls (unlink, revoke), the push provider, the operator webhook and RevenueCat's REST API.
- * The clock that decides the push quiet hours is fixed at noon in Seoul unless a test moves it.
+ * URLs behave as in production. Stubbed: Kakao's code exchange and unlink call, the
+ * operator webhook and RevenueCat's REST API. The clock that decides the rate limit windows
+ * is fixed at noon in Seoul unless a test moves it; the limiter is emptied before each test.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({IntegrationTest.FakeVerifierConfig.class, IntegrationTest.RecordingConfig.class})
+@Import({IntegrationTest.FakeKakaoConfig.class, IntegrationTest.RecordingConfig.class})
 public abstract class IntegrationTest {
 
     /** Containers shared by all test classes; stopped by Testcontainers when the JVM exits. */
@@ -119,70 +119,37 @@ public abstract class IntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         // Dummy values for tests only.
         registry.add("app.auth.jwt-secret", () -> "test-only-dummy-secret-test-only-dummy-secret");
-        registry.add("app.auth.kakao.app-id", () -> "0");
-        registry.add("app.auth.apple.client-id", () -> "com.sharecamera.app.test");
+        registry.add("app.auth.kakao.client-id", () -> "test-dummy-client-id");
         registry.add("app.invite.base-url", () -> "https://invite.test");
         registry.add("app.scheduling.enabled", () -> "false");
+        // Cheap password hashing; the real count is the default in application.yml.
+        registry.add("app.pin.iterations", () -> "1000");
         registry.add("app.storage.endpoint", IntegrationTest::storageEndpoint);
         registry.add("app.storage.region", () -> "us-east-1");
         registry.add("app.storage.bucket", () -> BUCKET);
         registry.add("app.storage.access-key-id", () -> "test-dummy-user");
         registry.add("app.storage.secret-access-key", () -> "test-dummy-password");
         registry.add("app.subscription.revenuecat-webhook-auth", () -> WEBHOOK_AUTH);
-        // base64 of 32 dummy bytes ("a" x 32); only encrypts stub tokens in tests.
-        registry.add("app.auth.apple.token-encryption-key", () -> "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=");
-        registry.add("app.links.app-store-url", () -> "https://apps.example.test/app/id0000000000");
-        registry.add("app.links.play-store-url", () -> "https://play.example.test/store/apps/details?id=com.sharecamera.app");
-        registry.add("app.links.ios-team-id", () -> "TESTTEAM01");
-        registry.add("app.links.android-cert-fingerprints", () -> "AA:BB:CC:DD, 11:22:33:44");
     }
 
-    /** Accepts tokens of the form "valid:{providerUserId}" and rejects everything else. */
+    /** Exchanges codes of the form "valid:{kakaoUserId}" and rejects everything else. */
     @TestConfiguration
-    static class FakeVerifierConfig {
+    static class FakeKakaoConfig {
         @Bean
         @Primary
-        SocialTokenVerifier fakeSocialTokenVerifier() {
-            return (AuthProvider provider, String token) -> {
-                if (token.startsWith("valid:")) {
-                    return token.substring("valid:".length());
+        KakaoLoginClient fakeKakaoLoginClient() {
+            return (String code, String redirectUri) -> {
+                if (code.startsWith("valid:")) {
+                    return code.substring("valid:".length());
                 }
-                throw new ApiException(ErrorCode.UNAUTHORIZED, "invalid test token");
+                throw new ApiException(ErrorCode.UNAUTHORIZED, "invalid test code");
             };
         }
     }
 
-    /** Remembers every push instead of calling FCM. */
-    public static class RecordingPushSender implements PushSender {
-
-        public record Sent(List<String> pushTokens, PushMessage message) {}
-
-        private final List<Sent> sent = new CopyOnWriteArrayList<>();
-        /** Tokens to report as unregistered on the next send that includes them. */
-        public final Set<String> unregistered = ConcurrentHashMap.newKeySet();
-
-        @Override
-        public List<String> send(List<String> pushTokens, PushMessage message) {
-            sent.add(new Sent(List.copyOf(pushTokens), message));
-            return pushTokens.stream().filter(unregistered::contains).toList();
-        }
-
-        /** Messages delivered to this token, oldest first. */
-        public List<PushMessage> to(String pushToken) {
-            return sent.stream()
-                    .filter(s -> s.pushTokens().contains(pushToken))
-                    .map(Sent::message)
-                    .toList();
-        }
-
-        public List<String> kindsTo(String pushToken) {
-            return to(pushToken).stream().map(m -> m.data().get("kind")).toList();
-        }
-    }
-
     /**
-     * The time of day the push code sees. Noon in Seoul by default, so the tests behave the
-     * same whenever they run; a test that needs the night sets it and puts it back.
+     * The time the rate limiter sees. Noon in Seoul by default; a test that needs a later
+     * window moves it and puts it back.
      */
     public static class TestClock extends Clock {
 
@@ -241,41 +208,17 @@ public abstract class IntegrationTest {
         }
     }
 
-    /**
-     * Stands in for Kakao's unlink API and Apple's token / revoke endpoints. An Apple
-     * authorization code "code:{sub}" is exchanged for a fresh dummy refresh token of that account.
-     */
+    /** Stands in for Kakao's unlink API. */
     public static class StubProviderAccountClient implements ProviderAccountClient {
 
         public volatile boolean kakaoEnabled = true;
-        public volatile boolean appleEnabled = true;
-        /** Makes unlink and revoke calls fail, as when the provider is unreachable. */
+        /** Makes unlink calls fail, as when Kakao is unreachable. */
         public volatile boolean failUnlink;
-        public volatile boolean failExchange;
         public final List<String> kakaoUnlinked = new CopyOnWriteArrayList<>();
-        public final List<String> appleRevoked = new CopyOnWriteArrayList<>();
-        /** Refresh tokens handed out, by Apple account. */
-        public final Map<String, String> appleRefreshTokens = new ConcurrentHashMap<>();
 
         @Override
         public boolean kakaoEnabled() {
             return kakaoEnabled;
-        }
-
-        @Override
-        public boolean appleEnabled() {
-            return appleEnabled;
-        }
-
-        @Override
-        public AppleTokens exchangeAppleCode(String authorizationCode) {
-            if (failExchange || !authorizationCode.startsWith("code:")) {
-                throw new IllegalStateException("apple token endpoint down (test)");
-            }
-            String subject = authorizationCode.substring("code:".length());
-            String refreshToken = "dummy-apple-refresh-" + UUID.randomUUID();
-            appleRefreshTokens.put(subject, refreshToken);
-            return new AppleTokens(refreshToken, subject);
         }
 
         @Override
@@ -284,14 +227,6 @@ public abstract class IntegrationTest {
                 throw new IllegalStateException("kakao down (test)");
             }
             kakaoUnlinked.add(kakaoUserId);
-        }
-
-        @Override
-        public void revokeApple(String refreshToken) {
-            if (failUnlink) {
-                throw new IllegalStateException("apple down (test)");
-            }
-            appleRevoked.add(refreshToken);
         }
     }
 
@@ -322,12 +257,6 @@ public abstract class IntegrationTest {
     static class RecordingConfig {
         @Bean
         @Primary
-        RecordingPushSender recordingPushSender() {
-            return new RecordingPushSender();
-        }
-
-        @Bean
-        @Primary
         TestClock testClock() {
             return new TestClock();
         }
@@ -351,6 +280,7 @@ public abstract class IntegrationTest {
         }
     }
 
+    /** @param refreshToken the value of the refresh cookie */
     protected record Session(String accessToken, String refreshToken, String userId, boolean isNewUser) {}
 
     protected record Response(int status, JsonNode body) {}
@@ -365,7 +295,7 @@ public abstract class IntegrationTest {
     protected JdbcClient jdbc;
 
     @Autowired
-    protected RecordingPushSender pushes;
+    protected RateLimiter rateLimiter;
 
     @Autowired
     protected TestClock clock;
@@ -380,6 +310,15 @@ public abstract class IntegrationTest {
     protected StubRevenueCatClient revenueCat;
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    static final String REFRESH_COOKIE = "refresh_token";
+    static final String REDIRECT_URI = "https://web.test/kakao";
+
+    @BeforeEach
+    void emptyRateLimiter() {
+        clock.reset();
+        rateLimiter.reset();
+    }
 
     protected Response call(HttpMethod method, String path, String accessToken, Object body) throws Exception {
         return callWithAuthorization(method, path, accessToken == null ? null : "Bearer " + accessToken, body);
@@ -399,11 +338,44 @@ public abstract class IntegrationTest {
         return new Response(response.getStatus(), content.isEmpty() ? null : objectMapper.readTree(content));
     }
 
-    /** A request without login whose answer is not JSON (the invite landing page). */
-    protected MockHttpServletResponse getRaw(String path) throws Exception {
-        return mockMvc.perform(MockMvcRequestBuilders.request(HttpMethod.GET, URI.create(path)))
-                .andReturn()
-                .getResponse();
+    /** The whole servlet response of a JSON request, to look at headers and cookies. */
+    protected MockHttpServletResponse exchange(
+            HttpMethod method, String path, Object body, Map<String, String> headers, String refreshCookie)
+            throws Exception {
+        MockHttpServletRequestBuilder request = MockMvcRequestBuilders.request(method, URI.create(path));
+        headers.forEach(request::header);
+        if (refreshCookie != null) {
+            request.cookie(new Cookie(REFRESH_COOKIE, refreshCookie));
+        }
+        if (body != null) {
+            request.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body));
+        }
+        return mockMvc.perform(request).andReturn().getResponse();
+    }
+
+    protected JsonNode json(MockHttpServletResponse response) throws Exception {
+        String content = response.getContentAsString(StandardCharsets.UTF_8);
+        return content.isEmpty() ? null : objectMapper.readTree(content);
+    }
+
+    protected Response asResponse(MockHttpServletResponse response) throws Exception {
+        return new Response(response.getStatus(), json(response));
+    }
+
+    protected MockHttpServletResponse refresh(String refreshCookie) throws Exception {
+        return exchange(
+                HttpMethod.POST, "/v1/auth/refresh", null, Map.of("X-Requested-With", "sharecamera"), refreshCookie);
+    }
+
+    /** A successful session answer as a Session: the body's token and user, the cookie's refresh token. */
+    protected Session session(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).isEqualTo(200);
+        JsonNode body = json(response);
+        return new Session(
+                body.get("accessToken").asText(),
+                response.getCookie(REFRESH_COOKIE).getValue(),
+                body.get("user").get("id").asText(),
+                body.path("isNewUser").asBoolean());
     }
 
     protected Response get(String path, String accessToken) throws Exception {
@@ -436,37 +408,39 @@ public abstract class IntegrationTest {
         return "test-" + UUID.randomUUID();
     }
 
-    /** Logs in through the real endpoint with the stubbed provider check. */
-    protected Session login(String provider, String providerUserId) throws Exception {
-        return login(provider, providerUserId, null);
+    /** Logs in with Kakao through the real endpoint with the stubbed code exchange. */
+    protected Session login(String kakaoUserId) throws Exception {
+        return session(exchange(
+                HttpMethod.POST,
+                "/v1/auth/kakao",
+                Map.of("code", "valid:" + kakaoUserId, "redirectUri", REDIRECT_URI),
+                Map.of(),
+                null));
     }
 
-    protected Session login(String provider, String providerUserId, String authorizationCode) throws Exception {
-        Map<String, Object> request = new HashMap<>();
-        request.put("provider", provider);
-        request.put("token", "valid:" + providerUserId);
-        if (authorizationCode != null) {
-            request.put("authorizationCode", authorizationCode);
-        }
-        Response response = post("/v1/auth/login", null, request);
-        assertThat(response.status()).isEqualTo(200);
-        JsonNode body = response.body();
-        return new Session(
-                body.get("accessToken").asText(),
-                body.get("refreshToken").asText(),
-                body.get("user").get("id").asText(),
-                body.get("isNewUser").asBoolean());
-    }
-
-    /** A fresh user who has a nickname and has confirmed their age. */
+    /** A fresh Kakao user who has a nickname and has confirmed their age. */
     protected Session newUser(String nickname) throws Exception {
-        Session session = login("kakao", uniqueProviderUserId());
+        Session session = login(uniqueProviderUserId());
         Response response = patch(
                 "/v1/me",
                 session.accessToken(),
                 Map.of("nickname", nickname, "profileColor", "#FF8800", "ageConfirmed", true));
         assertThat(response.status()).isEqualTo(200);
         return session;
+    }
+
+    protected MockHttpServletResponse joinRequest(String code, String nickname) throws Exception {
+        return exchange(
+                HttpMethod.POST,
+                "/v1/invites/" + code + "/join",
+                Map.of("nickname", nickname, "profileColor", "#3366FF", "ageConfirmed", true),
+                Map.of(),
+                null);
+    }
+
+    /** A participant without login who joins the member's room. */
+    protected Session newGuest(String nickname, String roomId, Session member) throws Exception {
+        return session(joinRequest(createInvite(member, roomId), nickname));
     }
 
     protected String createRoom(Session owner, String name) throws Exception {
@@ -627,16 +601,7 @@ public abstract class IntegrationTest {
                 .single();
     }
 
-    // ---- devices and subscriptions
-
-    /** Registers a device and returns its (dummy) push token. */
-    protected String registerDevice(Session user) throws Exception {
-        String pushToken = "dummy-push-" + UUID.randomUUID();
-        assertThat(post("/v1/devices", user.accessToken(), Map.of("platform", "ios", "pushToken", pushToken))
-                        .status())
-                .isEqualTo(204);
-        return pushToken;
-    }
+    // ---- subscriptions
 
     /** A RevenueCat webhook body in the documented shape, with only the fields a test needs. */
     protected static Map<String, Object> revenueCatEvent(

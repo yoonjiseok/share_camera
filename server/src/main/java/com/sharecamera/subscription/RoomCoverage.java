@@ -1,7 +1,6 @@
 package com.sharecamera.subscription;
 
 import com.sharecamera.common.Db;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -78,7 +77,7 @@ public class RoomCoverage {
         // that is becoming subscribed right now.
         lockRoom(roomId);
         jdbc.sql("""
-                        UPDATE rooms SET coverage_ended_at = NULL, coverage_notice_sent_at = NULL
+                        UPDATE rooms SET coverage_ended_at = NULL
                          WHERE id = :id AND coverage_ended_at IS NOT NULL
                         """)
                 .param("id", roomId)
@@ -111,34 +110,11 @@ public class RoomCoverage {
         if (isSubscribed(roomId)) {
             return false;
         }
-        jdbc.sql("UPDATE rooms SET coverage_ended_at = :now, coverage_notice_sent_at = NULL WHERE id = :id")
+        jdbc.sql("UPDATE rooms SET coverage_ended_at = :now WHERE id = :id")
                 .param("now", Db.ts(now))
                 .param("id", roomId)
                 .update();
         return true;
-    }
-
-    /**
-     * Rooms whose grace period after the coverage end is over within {@code notice} and that
-     * still have photos, each returned once per coverage end: the room is marked in the same
-     * statement.
-     */
-    public List<UUID> claimGraceEndingNotices(Instant now, Duration grace, Duration notice) {
-        return jdbc.sql("""
-                        UPDATE rooms r
-                           SET coverage_notice_sent_at = :now
-                         WHERE r.deleted_at IS NULL
-                           AND r.coverage_ended_at IS NOT NULL AND r.coverage_notice_sent_at IS NULL
-                           AND r.coverage_ended_at > :endedAfter AND r.coverage_ended_at <= :endedUntil
-                           AND EXISTS (SELECT 1 FROM photos p WHERE p.room_id = r.id AND p.status = 'ready')
-                        RETURNING r.id
-                        """)
-                // grace end = coverage_ended_at + grace must lie in (now, now + notice].
-                .param("now", Db.ts(now))
-                .param("endedAfter", Db.ts(now.minus(grace)))
-                .param("endedUntil", Db.ts(now.minus(grace).plus(notice)))
-                .query((rs, n) -> Db.uuid(rs, "id"))
-                .list();
     }
 
     /** Takes the room's row lock for the rest of the transaction. */

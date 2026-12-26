@@ -18,11 +18,9 @@ public class GatheringController {
     public record GatheringListResponse(List<GatheringResponse> gatherings) {}
 
     private final GatheringService gatheringService;
-    private final GatheringNotifier gatheringNotifier;
 
-    public GatheringController(GatheringService gatheringService, GatheringNotifier gatheringNotifier) {
+    public GatheringController(GatheringService gatheringService) {
         this.gatheringService = gatheringService;
-        this.gatheringNotifier = gatheringNotifier;
     }
 
     @PostMapping("/v1/rooms/{roomId}/gatherings")
@@ -30,19 +28,13 @@ public class GatheringController {
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
             @PathVariable("roomId") UUID roomId,
             @RequestBody(required = false) StartGatheringRequest request) {
-        GatheringResponse gathering = gatheringService.start(userId, roomId, request == null ? null : request.name());
-        // Called after the start transaction has committed.
-        gatheringNotifier.gatheringStarted(gathering, userId);
-        return gathering;
+        return gatheringService.start(userId, roomId, request == null ? null : request.name());
     }
 
     @PostMapping("/v1/gatherings/{gatheringId}/end")
     public GatheringResponse end(
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("gatheringId") UUID gatheringId) {
-        GatheringResponse gathering = gatheringService.end(userId, gatheringId);
-        // Called after the end transaction has committed.
-        gatheringNotifier.sendDueSummaries();
-        return gathering;
+        return gatheringService.end(userId, gatheringId);
     }
 
     @GetMapping("/v1/gatherings/{gatheringId}")

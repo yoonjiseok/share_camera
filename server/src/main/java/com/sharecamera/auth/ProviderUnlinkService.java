@@ -15,8 +15,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 /**
- * Disconnects the app from a withdrawn user's Kakao / Apple account (store review
- * requirement). Withdrawal itself never waits for or depends on the provider:
+ * Disconnects the app from a withdrawn user's Kakao account. Withdrawal
+ * itself never waits for or depends on the provider:
  *
  * 1. Inside the withdrawal transaction, {@link #enqueue} parks what the provider call needs
  *    in provider_unlinks (the login identities themselves are deleted there and then).
@@ -37,7 +37,6 @@ public class ProviderUnlinkService {
 
     private final JdbcClient jdbc;
     private final ProviderAccountClient client;
-    private final TokenCipher cipher;
     private final OperatorNotifier operatorNotifier;
     private final Duration retryInterval;
     private final Duration giveUpAfter;
@@ -45,57 +44,37 @@ public class ProviderUnlinkService {
     public ProviderUnlinkService(
             JdbcClient jdbc,
             ProviderAccountClient client,
-            TokenCipher cipher,
             OperatorNotifier operatorNotifier,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.client = client;
-        this.cipher = cipher;
         this.operatorNotifier = operatorNotifier;
         this.retryInterval = properties.auth().unlink().retryInterval();
         this.giveUpAfter = properties.auth().unlink().giveUpAfter();
     }
 
     /**
-     * Queues an unlink for each of the user's identities the server is able to unlink. Must
-     * run in the withdrawal transaction, before the identities are deleted.
-     *
-     * Skipped (nothing queued): Kakao without an admin key; Apple without its keys, or
-     * without a stored refresh token (the login did not send an authorization code).
+     * Queues an unlink of the user's Kakao identity. Must run in the withdrawal transaction,
+     * before the identity is deleted. Nothing is queued without a linked account or without
+     * the admin key.
      */
     public void enqueue(UUID userId, Instant now) {
-        record Identity(String provider, String providerUserId, String appleRefreshTokenEnc) {}
-        List<Identity> identities = jdbc.sql("""
-                        SELECT provider, provider_user_id, apple_refresh_token_enc
-                          FROM auth_identities WHERE user_id = :userId
-                        """)
+        if (!client.kakaoEnabled()) {
+            return;
+        }
+        List<String> kakaoUserIds = jdbc.sql(
+                        "SELECT provider_user_id FROM auth_identities WHERE user_id = :userId AND provider = 'kakao'")
                 .param("userId", userId)
-                .query((rs, n) -> new Identity(
-                        rs.getString("provider"),
-                        rs.getString("provider_user_id"),
-                        rs.getString("apple_refresh_token_enc")))
+                .query(String.class)
                 .list();
-        for (Identity identity : identities) {
-            String payload = null;
-            if (identity.provider().equals(AuthProvider.KAKAO.wire()) && client.kakaoEnabled()) {
-                payload = identity.providerUserId();
-            } else if (identity.provider().equals(AuthProvider.APPLE.wire())
-                    && client.appleEnabled()
-                    && cipher.enabled()) {
-                // Stays encrypted while it waits.
-                payload = identity.appleRefreshTokenEnc();
-            }
-            if (payload == null) {
-                continue;
-            }
+        for (String kakaoUserId : kakaoUserIds) {
             jdbc.sql("""
                             INSERT INTO provider_unlinks (id, user_id, provider, payload, next_attempt_at, created_at)
-                            VALUES (:id, :userId, :provider, :payload, :now, :now)
+                            VALUES (:id, :userId, 'kakao', :payload, :now, :now)
                             """)
                     .param("id", UuidV7.generate())
                     .param("userId", userId)
-                    .param("provider", identity.provider())
-                    .param("payload", payload)
+                    .param("payload", kakaoUserId)
                     .param("now", Db.ts(now))
                     .update();
         }
@@ -149,11 +128,7 @@ public class ProviderUnlinkService {
         int done = 0;
         for (Open unlink : open) {
             try {
-                if (unlink.provider().equals(AuthProvider.KAKAO.wire())) {
-                    client.unlinkKakao(unlink.payload());
-                } else {
-                    client.revokeApple(cipher.decrypt(unlink.payload()));
-                }
+                client.unlinkKakao(unlink.payload());
             } catch (RuntimeException e) {
                 failed(unlink, now, e);
                 continue;

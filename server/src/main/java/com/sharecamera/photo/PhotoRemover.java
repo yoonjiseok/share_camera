@@ -32,6 +32,7 @@ public class PhotoRemover {
     public static final String REASON_LOCK_EXPIRED = "lock_expired";
     public static final String REASON_FREE_RETENTION = "free_retention";
     public static final String REASON_PENDING_EXPIRED = "pending_expired";
+    public static final String REASON_MERGED_DUPLICATE = "merged_duplicate";
 
     private record Target(
             UUID id,
@@ -67,6 +68,15 @@ public class PhotoRemover {
     @Transactional
     public boolean removeByUploader(UUID photoId, UUID uploaderId, Instant now) {
         return removeIf(photoId, REASON_UPLOADER_REMOVED, now, target -> target.uploaderId().equals(uploaderId));
+    }
+
+    /**
+     * Two participants became one and both had uploaded this file into the gathering: the
+     * second copy goes (see AccountMerger).
+     */
+    @Transactional
+    public boolean removeMergedDuplicate(UUID photoId, UUID uploaderId, Instant now) {
+        return removeIf(photoId, REASON_MERGED_DUPLICATE, now, target -> target.uploaderId().equals(uploaderId));
     }
 
     /** Withdrawal (CLAUDE.md "탈퇴"): every photo the user uploaded, in every room, pending ones included. */

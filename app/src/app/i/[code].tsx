@@ -1,58 +1,93 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
 
 import { api } from '../../api';
-import { errorMessage } from '../../api/errors';
-import { useAuth } from '../../auth/AuthContext';
-import { isInviteCode, savePendingInvite } from '../../invite/pendingInvite';
-import { Alert } from '../../ui/alert';
+import { ApiError, errorMessage, serverMessage } from '../../api/errors';
+import { isProfileComplete, useAuth } from '../../auth/AuthContext';
+import { pinProblem } from '../../auth/pin';
+import { isInviteCode } from '../../invite/link';
+import { AgeCheck } from '../../ui/AgeCheck';
 import { Button, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
+import { LegalLinks } from '../../ui/LegalLinks';
+import { PinField } from '../../ui/PinField';
+import { ProfileFields } from '../../ui/ProfileFields';
+import { Recover } from '../../ui/Recover';
 import { GUTTER, spacing, type } from '../../ui/theme';
 
-// Opened from https://<INVITE_HOST>/i/{code} or sharecamera://i/{code}.
+// The invite link and QR, {site}/i/{code}. With a session one tap joins; without one, a
+// nickname, a colour and the age confirmation on this same screen.
 export default function InviteScreen() {
   const params = useLocalSearchParams<{ code: string }>();
   const code = isInviteCode(params.code) ? params.code : null;
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { state, needsOnboarding } = useAuth();
-  const signedIn = state.status === 'signedIn';
+  const { state, join, updateProfile } = useAuth();
+  const user = state.status === 'signedIn' ? state.user : null;
+  // Whether the form is needed is settled when the screen opens, so it does not vanish
+  // while joining creates the session.
+  const [needsProfile] = useState(() => !user || !isProfileComplete(user));
+
+  const [nickname, setNickname] = useState(user?.nickname ?? '');
+  const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [pin, setPinValue] = useState('');
+  // "전에 참여했어요": only offered without a session.
+  const [returning, setReturning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
 
   const preview = useQuery({
     queryKey: ['invitePreview', code],
     queryFn: () => api.getInvitePreview(code as string),
     enabled: code !== null,
+    retry: false,
   });
 
-  const accept = useMutation({
-    mutationFn: () => api.acceptInvite(code as string),
-    onSuccess: (room) => {
-      void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-      router.dismissTo('/');
-      router.push(`/rooms/${room.id}`);
-    },
-    onError: (error) => Alert.alert('방에 들어가지 못했어요', errorMessage(error)),
-  });
+  const ready = user !== null && isProfileComplete(user);
+  // Into the room once the session is in place, with the room list behind it.
+  useEffect(() => {
+    if (!joinedRoomId || !ready) return;
+    void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+    router.dismissTo('/');
+    router.push(`/rooms/${joinedRoomId}`);
+  }, [joinedRoomId, ready, router, queryClient]);
+
+  const trimmed = nickname.trim();
+  const canSubmit = !needsProfile || Boolean(trimmed && profileColor && ageConfirmed);
 
   async function enter() {
-    if (!code) return;
-    if (signedIn && !needsOnboarding) {
-      accept.mutate();
-      return;
+    if (!code || !canSubmit || busy) return;
+    const problem = !user && pin ? pinProblem(pin) : null;
+    if (problem) return setFailure(problem);
+    setBusy(true);
+    setFailure(null);
+    try {
+      if (!user && profileColor) {
+        const body = { nickname: trimmed, profileColor, ageConfirmed: true as const, ...(pin ? { pin } : {}) };
+        setJoinedRoomId((await join(code, body)).id);
+      } else {
+        if (needsProfile && profileColor) await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
+        setJoinedRoomId((await api.acceptInvite(code)).id);
+      }
+    } catch (error) {
+      if (isGone(error)) setGone(true);
+      else setFailure(joinFailure(error));
+      setBusy(false);
     }
-    // Finish login / onboarding first; the root layout continues this invite afterwards.
-    await savePendingInvite(code);
-    router.replace(signedIn ? '/onboarding' : '/login');
   }
 
-  const goHome = () => router.replace(signedIn && !needsOnboarding ? '/' : signedIn ? '/onboarding' : '/login');
+  const goHome = () => router.replace('/');
 
+  if (joinedRoomId) return <Loading />;
   if (code !== null && preview.isPending) return <Loading />;
   if (code !== null && preview.isError && !isGone(preview.error)) {
     return <ErrorState message={errorMessage(preview.error)} onRetry={() => void preview.refetch()} />;
   }
-  if (!preview.data?.valid) {
+  if (gone || !preview.data?.valid) {
     return (
       <Screen>
         <EmptyState
@@ -64,29 +99,95 @@ export default function InviteScreen() {
     );
   }
 
+  if (returning && !user && code !== null) {
+    return (
+      <Recover
+        code={code}
+        roomName={preview.data.roomName}
+        onBack={() => setReturning(false)}
+        onJoined={setJoinedRoomId}
+        onGone={() => setGone(true)}
+      />
+    );
+  }
+
+  const heading = (
+    <View style={{ alignItems: 'center', gap: spacing.sm }}>
+      <Text style={type.label}>초대받은 모임방</Text>
+      <Text accessibilityRole="header" style={[type.display, { textAlign: 'center' }]}>
+        {preview.data.roomName}
+      </Text>
+      <Text style={type.caption}>친구 {preview.data.memberCount}명이 함께하고 있어요</Text>
+    </View>
+  );
+  const notice = failure && (
+    <Text accessibilityLiveRegion="polite" role="alert" style={[type.caption, { textAlign: 'center' }]}>
+      {failure}
+    </Text>
+  );
+
+  if (!needsProfile) {
+    return (
+      <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
+        <View style={{ flex: 1, justifyContent: 'center' }}>{heading}</View>
+        <View style={{ gap: spacing.xs }}>
+          {notice}
+          <Button title="방에 들어가기" onPress={() => void enter()} loading={busy} />
+          <Button title="나중에 할게요" variant="text" size="sm" onPress={goHome} />
+        </View>
+      </Screen>
+    );
+  }
+
   return (
-    <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.sm }}>
-        <Text style={type.label}>초대받은 모임방</Text>
-        <Text accessibilityRole="header" style={[type.display, { textAlign: 'center' }]}>
-          {preview.data.roomName}
-        </Text>
-        <Text style={type.caption}>친구 {preview.data.memberCount}명이 함께하고 있어요</Text>
-      </View>
-      <View style={{ gap: spacing.xs }}>
-        {!signedIn && (
-          <Text style={[type.caption, { textAlign: 'center', marginBottom: spacing.sm }]}>
-            로그인한 뒤 바로 이 방으로 이어져요.
-          </Text>
+    <Screen>
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: spacing.xxxl, paddingBottom: spacing.lg, gap: spacing.xxxl, flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled">
+        {heading}
+        <ProfileFields
+          nickname={nickname}
+          profileColor={profileColor}
+          onChangeNickname={setNickname}
+          onChangeColor={setProfileColor}
+        />
+        {!user && (
+          <View style={{ gap: spacing.xs, marginTop: -spacing.sm }}>
+            <Text style={type.label}>비밀번호 (선택)</Text>
+            <PinField
+              label="비밀번호 6자리 (선택)"
+              placeholder="비밀번호 6자리 (선택)"
+              value={pin}
+              onChange={(value) => {
+                setPinValue(value);
+                setFailure(null);
+              }}
+            />
+            <Text style={type.small}>다른 기기에서 이어서 쓸 때 필요해요</Text>
+          </View>
         )}
-        <Button title="방에 들어가기" onPress={() => void enter()} loading={accept.isPending} />
-        <Button title="나중에 할게요" variant="text" size="sm" onPress={goHome} />
-      </View>
+        <AgeCheck checked={ageConfirmed} onToggle={() => setAgeConfirmed((value) => !value)} />
+        <View style={{ flex: 1 }} />
+        <View style={{ gap: spacing.sm }}>
+          {notice}
+          <Button title="들어가기" disabled={!canSubmit} loading={busy} onPress={() => void enter()} />
+          {!user && <Button title="전에 참여했어요" variant="text" size="sm" onPress={() => setReturning(true)} />}
+          <LegalLinks />
+        </View>
+      </ScrollView>
     </Screen>
   );
 }
 
 function isGone(error: unknown): boolean {
-  const code = (error as { code?: string }).code;
-  return code === 'NOT_FOUND' || code === 'INVITE_INVALID';
+  return error instanceof ApiError && (error.code === 'NOT_FOUND' || error.code === 'INVITE_INVALID');
+}
+
+function joinFailure(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'ROOM_FULL') {
+    return '방 인원이 가득 찼어요. 방에 있는 친구에게 알려 주세요.';
+  }
+  // Which rule a password broke is in the server's sentence.
+  if (error instanceof ApiError && error.code === 'VALIDATION') return serverMessage(error);
+  return errorMessage(error);
 }

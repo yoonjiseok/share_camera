@@ -27,7 +27,7 @@ const lockedOther = (id: string, lockExpiresAt = '2027-01-24T00:00:00Z') =>
 
 describe('limitSummary', () => {
   it('shows used / limit while under the limit', () => {
-    expect(limitSummary({ photoLimit: 100, visibleCount: 64, lockedCount: 0 })).toEqual({
+    expect(limitSummary({ photoLimit: 100, limitWarningAt: 80, visibleCount: 64, lockedCount: 0 })).toEqual({
       state: 'ok',
       used: 64,
       limit: 100,
@@ -36,19 +36,19 @@ describe('limitSummary', () => {
     });
   });
 
-  it('flags "한도 임박" from 90% of the limit', () => {
-    expect(limitSummary({ photoLimit: 100, visibleCount: 89, lockedCount: 0 }).state).toBe('ok');
-    expect(limitSummary({ photoLimit: 100, visibleCount: 90, lockedCount: 0 }).state).toBe('near');
-    expect(limitSummary({ photoLimit: 100, visibleCount: 100, lockedCount: 0 }).state).toBe('near');
+  it('flags "한도 임박" from the count the server sends', () => {
+    expect(limitSummary({ photoLimit: 100, limitWarningAt: 80, visibleCount: 79, lockedCount: 0 }).state).toBe('ok');
+    expect(limitSummary({ photoLimit: 100, limitWarningAt: 80, visibleCount: 80, lockedCount: 0 }).state).toBe('near');
+    expect(limitSummary({ photoLimit: 100, limitWarningAt: 80, visibleCount: 100, lockedCount: 0 }).state).toBe('near');
   });
 
   it('counts locked photos as used and reports them', () => {
-    const summary = limitSummary({ photoLimit: 100, visibleCount: 100, lockedCount: 37 });
+    const summary = limitSummary({ photoLimit: 100, limitWarningAt: 80, visibleCount: 100, lockedCount: 37 });
     expect(summary).toMatchObject({ state: 'over', used: 137, lockedCount: 37, countLabel: '137 / 100장' });
   });
 
   it('shows no limit for a subscribed room or the first gathering', () => {
-    expect(limitSummary({ photoLimit: null, visibleCount: 250, lockedCount: 0 })).toMatchObject({
+    expect(limitSummary({ photoLimit: null, limitWarningAt: null, visibleCount: 250, lockedCount: 0 })).toMatchObject({
       state: 'unlimited',
       limit: null,
       countLabel: '250장',
@@ -56,7 +56,7 @@ describe('limitSummary', () => {
   });
 
   it('uses the limit the server sends, not a built-in number', () => {
-    expect(limitSummary({ photoLimit: 50, visibleCount: 45, lockedCount: 0 })).toMatchObject({
+    expect(limitSummary({ photoLimit: 50, limitWarningAt: 45, visibleCount: 45, lockedCount: 0 })).toMatchObject({
       state: 'near',
       countLabel: '45 / 50장',
     });

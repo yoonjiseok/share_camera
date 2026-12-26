@@ -29,6 +29,7 @@ public class GatheringService {
     private final Duration autoCloseAfter;
     private final Duration importWindow;
     private final int freeLimit;
+    private final int limitWarningAt;
 
     public GatheringService(
             JdbcClient jdbc,
@@ -43,6 +44,7 @@ public class GatheringService {
         this.autoCloseAfter = properties.gathering().autoCloseAfter();
         this.importWindow = properties.gathering().importWindow();
         this.freeLimit = properties.limit().freePhotosPerGathering();
+        this.limitWarningAt = properties.limit().approachingAt();
     }
 
     @Transactional
@@ -152,6 +154,7 @@ public class GatheringService {
                 gathering.endedAt(),
                 readyCount,
                 limitApplies ? freeLimit : null,
+                limitApplies ? limitWarningAt : null,
                 readyCount - lockedCount,
                 lockedCount,
                 limitExempt,

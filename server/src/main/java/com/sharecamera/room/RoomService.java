@@ -11,10 +11,11 @@ import com.sharecamera.subscription.RoomCoverage;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -39,17 +40,26 @@ public class RoomService {
     private final UserService userService;
     private final RoomCoverage coverage;
     private final int maxMembers;
+    private final Duration freeRetention;
+    private final Duration grace;
+    private final int deletionNoticeDays;
 
     public RoomService(JdbcClient jdbc, UserService userService, RoomCoverage coverage, AppProperties properties) {
         this.jdbc = jdbc;
         this.userService = userService;
         this.coverage = coverage;
         this.maxMembers = properties.room().maxMembers();
+        this.freeRetention = properties.limit().freeRetention();
+        this.grace = properties.subscription().grace();
+        this.deletionNoticeDays = (int) properties.limit().deletionNotice().toDays();
     }
 
     @Transactional
     public RoomResponse create(UUID userId, String name) {
         userService.requireAgeConfirmed(userId);
+        if (!userService.get(userId).kakaoLinked()) {
+            throw new ApiException(ErrorCode.KAKAO_REQUIRED, "방을 만들려면 카카오 계정을 연결해 주세요.");
+        }
         String roomName = requireRoomName(name);
 
         UUID roomId = UuidV7.generate();
@@ -113,53 +123,63 @@ public class RoomService {
                 .optional()
                 .orElse(null);
 
-        return RoomDetailResponse.of(room, members, openGathering, notifications(userId, roomId));
+        return RoomDetailResponse.of(
+                room,
+                members,
+                openGathering,
+                lockedPhotos(roomId),
+                room.subscribed() ? null : photoDeletion(roomId),
+                deletionNoticeDays);
     }
 
-    /** Switches the caller's notifications for this room. Null fields are left unchanged. */
-    @Transactional
-    public RoomDetailResponse.Notifications updateNotifications(
-            UUID userId, UUID roomId, RoomController.NotificationsRequest changes) {
-        requireMember(roomId, userId);
-        jdbc.sql("""
-                        UPDATE room_members
-                           SET notify_gathering = COALESCE(:gathering, notify_gathering),
-                               notify_new_photo = COALESCE(:newPhoto, notify_new_photo),
-                               notify_limit = COALESCE(:limit, notify_limit),
-                               notify_locked_expiring = COALESCE(:lockedExpiring, notify_locked_expiring),
-                               notify_summary = COALESCE(:summary, notify_summary),
-                               notify_reminder = COALESCE(:reminder, notify_reminder)
-                         WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
-                        """)
-                .param("gathering", changes.gathering(), Types.BOOLEAN)
-                .param("newPhoto", changes.newPhoto(), Types.BOOLEAN)
-                .param("limit", changes.limit(), Types.BOOLEAN)
-                .param("lockedExpiring", changes.lockedExpiring(), Types.BOOLEAN)
-                .param("summary", changes.summary(), Types.BOOLEAN)
-                .param("reminder", changes.reminder(), Types.BOOLEAN)
-                .param("roomId", roomId)
-                .param("userId", userId)
-                .update();
-        return notifications(userId, roomId);
-    }
-
-    private RoomDetailResponse.Notifications notifications(UUID userId, UUID roomId) {
+    private RoomDetailResponse.LockedPhotos lockedPhotos(UUID roomId) {
         return jdbc.sql("""
-                        SELECT notify_gathering, notify_new_photo, notify_limit, notify_locked_expiring,
-                               notify_summary, notify_reminder
-                          FROM room_members
-                         WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
+                        SELECT count(*) AS photo_count, min(lock_expires_at) AS expires_at FROM photos
+                         WHERE room_id = :roomId AND locked AND status = 'ready'
+                        HAVING count(*) > 0
                         """)
                 .param("roomId", roomId)
-                .param("userId", userId)
-                .query((rs, n) -> new RoomDetailResponse.Notifications(
-                        rs.getBoolean("notify_gathering"),
-                        rs.getBoolean("notify_new_photo"),
-                        rs.getBoolean("notify_limit"),
-                        rs.getBoolean("notify_locked_expiring"),
-                        rs.getBoolean("notify_summary"),
-                        rs.getBoolean("notify_reminder")))
-                .single();
+                .query((rs, n) -> new RoomDetailResponse.LockedPhotos(
+                        rs.getInt("photo_count"), Db.instant(rs, "expires_at")))
+                .optional()
+                .orElse(null);
+    }
+
+    /**
+     * The same rule as the daily free-retention job: a gathering's photos are due the retention
+     * after it ended, but not before the grace after the room's coverage ended.
+     */
+    private RoomDetailResponse.PhotoDeletion photoDeletion(UUID roomId) {
+        Instant coverageEndedAt = jdbc.sql("SELECT coverage_ended_at FROM rooms WHERE id = :id")
+                .param("id", roomId)
+                .query((rs, n) -> Optional.ofNullable(Db.instant(rs, "coverage_ended_at")))
+                .single()
+                .orElse(null);
+        record Ended(Instant endedAt, int photoCount) {}
+        List<Ended> gatherings = jdbc.sql("""
+                        SELECT g.ended_at, count(*) AS photo_count FROM gatherings g
+                          JOIN photos p ON p.gathering_id = g.id AND p.status = 'ready'
+                         WHERE g.room_id = :roomId AND g.status = 'closed'
+                         GROUP BY g.id
+                        """)
+                .param("roomId", roomId)
+                .query((rs, n) -> new Ended(Db.instant(rs, "ended_at"), rs.getInt("photo_count")))
+                .list();
+        Instant first = null;
+        int count = 0;
+        for (Ended gathering : gatherings) {
+            Instant due = gathering.endedAt().plus(freeRetention);
+            if (coverageEndedAt != null && coverageEndedAt.plus(grace).isAfter(due)) {
+                due = coverageEndedAt.plus(grace);
+            }
+            if (first == null || due.isBefore(first)) {
+                first = due;
+                count = gathering.photoCount();
+            } else if (due.equals(first)) {
+                count += gathering.photoCount();
+            }
+        }
+        return first == null ? null : new RoomDetailResponse.PhotoDeletion(first, count);
     }
 
     @Transactional

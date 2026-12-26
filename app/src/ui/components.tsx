@@ -1,12 +1,9 @@
 import { type ReactNode, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -16,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './Icon';
-import { colors, font, GUTTER, HAIRLINE, radius, spacing, TOUCH, type } from './theme';
+import { colors, font, GUTTER, HAIRLINE, PAGE_WIDTH, radius, spacing, TOUCH, type } from './theme';
 
 export function Screen({
   children,
@@ -151,8 +148,6 @@ export function Button({
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: loading }}
       disabled={inactive}
-      // Small buttons are drawn slimmer than a touch target; the slop makes up the difference.
-      hitSlop={size === 'sm' && !quiet ? 4 : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
@@ -303,41 +298,6 @@ export function Chevron({ color = colors.faint }: { color?: string }) {
   return <Icon name="chevron" size={16} color={color} />;
 }
 
-export function SwitchRow({
-  title,
-  description,
-  value,
-  onChange,
-  disabled,
-  last,
-}: {
-  title: string;
-  description?: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
-  last?: boolean;
-}) {
-  return (
-    <Row last={last}>
-      <View style={{ flex: 1, paddingVertical: spacing.md }}>
-        <Text style={type.body}>{title}</Text>
-        {description && <Text style={type.caption}>{description}</Text>}
-      </View>
-      <Switch
-        accessibilityLabel={title}
-        value={value}
-        onValueChange={onChange}
-        disabled={disabled}
-        trackColor={{ true: colors.ink, false: colors.lineStrong }}
-        thumbColor={colors.surface}
-        ios_backgroundColor={colors.lineStrong}
-        {...(Platform.OS === 'web' ? { activeThumbColor: colors.surface } : null)}
-      />
-    </Row>
-  );
-}
-
 export function Centered({ children, dark }: { children: ReactNode; dark?: boolean }) {
   return (
     <View style={[styles.centered, { backgroundColor: dark ? colors.night : colors.surface }]}>
@@ -421,8 +381,6 @@ export function Banner({
           <Pressable
             accessibilityRole="button"
             onPress={onAction}
-            // The link is drawn as one line of text; the slop makes it a full touch target.
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             style={({ pressed }) => [styles.bannerAction, pressed && { opacity: 0.5 }]}>
             <Text style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 21, letterSpacing: -0.1, color: ink }}>
               {action}
@@ -450,12 +408,15 @@ export function Sheet({
 }) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityLabel="닫기" style={styles.sheetBackdrop} onPress={onClose} />
-      <SafeAreaView edges={['bottom']} style={styles.sheet}>
-        <View aria-hidden style={styles.sheetGrip} />
-        {title && <Text style={[type.heading, { marginBottom: spacing.sm }]}>{title}</Text>}
-        {children}
-      </SafeAreaView>
+      {/* The dimming covers the whole window; on a desktop the sheet is only as wide as the page. */}
+      <View style={styles.sheetScrim}>
+        <Pressable accessibilityLabel="닫기" style={styles.sheetBackdrop} onPress={onClose} />
+        <SafeAreaView edges={['bottom']} style={styles.sheet}>
+          <View aria-hidden style={styles.sheetGrip} />
+          {title && <Text style={[type.heading, { marginBottom: spacing.sm }]}>{title}</Text>}
+          {children}
+        </SafeAreaView>
+      </View>
     </Modal>
   );
 }
@@ -496,7 +457,7 @@ type TextPromptProps = {
   onClose: () => void;
 };
 
-// Single-line text prompt. Alert.prompt is iOS only, so this covers every platform.
+// Single-line text prompt.
 export function TextPrompt(props: TextPromptProps) {
   return (
     <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onClose}>
@@ -521,7 +482,7 @@ function TextPromptBody({
   const trimmed = value.trim();
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.backdrop}>
+    <View style={styles.backdrop}>
       <View style={styles.prompt}>
         <View style={{ gap: spacing.xs }}>
           <Text style={type.heading}>{title}</Text>
@@ -551,13 +512,13 @@ function TextPromptBody({
           />
         </View>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
-// Browser preview only: a modal moves focus to its first control, and the browser then draws
-// its own focus ring around it. A phone has no such ring. React Native's types do not list 'none'.
-export const noFocusRing: ViewStyle = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : {};
+// A modal moves focus to its first control, and the browser then draws
+// its own focus ring around it, which means nothing on a touch screen. React Native's types do not list 'none'.
+export const noFocusRing = { outlineStyle: 'none' } as unknown as ViewStyle;
 
 export const styles = StyleSheet.create({
   screen: { flex: 1 },
@@ -578,7 +539,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
   },
-  buttonSmall: { minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill },
+  buttonSmall: { minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill },
   buttonSmallQuiet: { minHeight: TOUCH },
   buttonOutline: { borderWidth: HAIRLINE, borderColor: colors.lineStrong, backgroundColor: 'transparent' },
   section: { paddingHorizontal: GUTTER },
@@ -611,7 +572,8 @@ export const styles = StyleSheet.create({
     gap: 2,
   },
   bannerTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  bannerAction: { flexDirection: 'row', alignItems: 'center', gap: 1 },
+  // One line of text in a full-height touch target that does not make the banner taller.
+  bannerAction: { flexDirection: 'row', alignItems: 'center', gap: 1, minHeight: TOUCH, marginVertical: -11.5 },
   // Underlined field: no box.
   input: {
     minHeight: 48,
@@ -625,9 +587,13 @@ export const styles = StyleSheet.create({
     color: colors.ink,
   },
   backdrop: { flex: 1, justifyContent: 'center', padding: spacing.xxl, backgroundColor: colors.scrim },
-  prompt: { backgroundColor: colors.surface, borderRadius: radius.sheet, padding: spacing.xxl, gap: spacing.lg },
-  sheetBackdrop: { flex: 1, backgroundColor: colors.scrim, ...noFocusRing },
+  prompt: { width: '100%', maxWidth: PAGE_WIDTH, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: radius.sheet, padding: spacing.xxl, gap: spacing.lg },
+  sheetScrim: { flex: 1, backgroundColor: colors.scrim },
+  sheetBackdrop: { flex: 1, ...noFocusRing },
   sheet: {
+    width: '100%',
+    maxWidth: PAGE_WIDTH,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,

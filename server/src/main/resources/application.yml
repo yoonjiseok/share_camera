@@ -16,32 +16,29 @@ app:
   auth:
     jwt-secret: ${JWT_SECRET}
     access-token-ttl: 30m
-    refresh-token-ttl: 30d
+    # Hypothesis value: the browser stays signed in this long, extended on every use.
+    refresh-token-ttl: 365d
     kakao:
-      app-id: ${KAKAO_APP_ID}
+      # REST API key of the Kakao app, and its client secret when one is switched on there.
+      client-id: ${KAKAO_CLIENT_ID}
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+      token-url: https://kauth.kakao.com/oauth/token
       token-info-url: https://kapi.kakao.com/v1/user/access_token_info
       # Optional: the Kakao app's admin key. Empty = Kakao accounts are not unlinked on withdrawal.
       admin-key: ${KAKAO_ADMIN_KEY:}
       unlink-url: https://kapi.kakao.com/v1/user/unlink
-    apple:
-      client-id: ${APPLE_CLIENT_ID}
-      issuer: https://appleid.apple.com
-      jwks-url: https://appleid.apple.com/auth/keys
-      # Optional as a group (token revocation on withdrawal). Any of the four empty = Apple
-      # refresh tokens are neither obtained at login nor revoked on withdrawal.
-      team-id: ${APPLE_TEAM_ID:}
-      key-id: ${APPLE_KEY_ID:}
-      # PEM text of the Sign in with Apple private key (the .p8 file's content).
-      private-key: ${APPLE_PRIVATE_KEY:}
-      # base64 of 32 random bytes; stored Apple refresh tokens are encrypted with it.
-      token-encryption-key: ${APPLE_TOKEN_ENCRYPTION_KEY:}
-      token-url: https://appleid.apple.com/auth/token
-      revoke-url: https://appleid.apple.com/auth/revoke
     unlink:
       # A provider unlink that failed at withdrawal is retried this often, and given up
       # (identifier erased, operator notified) this long after the withdrawal.
       retry-interval: PT1H
       give-up-after: 7d
+  pin:
+    # PBKDF2-HMAC-SHA256 rounds for the 6-digit password. Raising it affects new hashes only.
+    iterations: 600000
+    # Hypothesis value ("되찾기용 비밀번호"): wrong passwords in a row, and how long recovery
+    # of that participant is then refused.
+    max-failures: 5
+    lockout: 10m
   room:
     # Hypothesis value (CLAUDE.md "가설 값"): room max members.
     max-members: 10
@@ -54,7 +51,7 @@ app:
     # Hypothesis value: auto close after this long since the last photo.
     auto-close-after: 3h
     auto-close-check-interval: PT5M
-    # Hypothesis value (new): how long after a gathering closed "import" uploads are still accepted.
+    # Hypothesis value: how long after a gathering closed uploads are still accepted.
     import-window: 24h
   limit:
     # Hypothesis value: free photos per gathering, counted across the whole room.
@@ -63,11 +60,11 @@ app:
     locked-retention: 30d
     # Hypothesis value: free rooms keep a gathering's photos this long after it ended.
     free-retention: 30d
-    # Hypothesis value: "locked photos will be deleted" notice this long before removal.
+    # Hypothesis value: the "삭제 예정" banner is shown this long before removal.
     deletion-notice: 3d
     # Hypothesis value: pending rows older than this are deleted.
     pending-retention: 7d
-    # Hypothesis value (new): the "limit approaching" push is sent when a gathering reaches this many photos.
+    # Hypothesis value: the "한도 임박" banner is shown from this many photos.
     approaching-at: 80
   storage:
     # Cloudflare R2 S3 endpoint, e.g. https://<ACCOUNT_ID>.r2.cloudflarestorage.com
@@ -83,25 +80,6 @@ app:
     view-url-ttl: 15m
     original-url-ttl: 5m
     deletion-interval: PT1H
-  push:
-    # Firebase service account JSON (the file's content). Empty = push sending is a no-op.
-    fcm-credentials-json: ${FCM_CREDENTIALS_JSON:}
-    # New-photo pushes are batched per gathering: sent after this long without a new photo,
-    # or at the latest max-delay after the first unsent photo.
-    new-photo-quiet-period: 1m
-    new-photo-max-delay: 5m
-    new-photo-flush-interval: PT15S
-    # Hypothesis value (new): quiet hours. Pushes that can wait are not sent between these
-    # times of day (HH:mm, in quiet-zone). A gathering summary that falls into the window is
-    # sent when it ends. Same start and end = no quiet hours.
-    quiet-start: "22:00"
-    quiet-end: "09:00"
-    quiet-zone: Asia/Seoul
-    # A summary that could not be sent within this long after the gathering ended is dropped
-    # (the server was down); it would only confuse.
-    summary-max-delay: 24h
-    # Hypothesis value (new): a room is nudged to meet again when its last gathering ended this long ago.
-    reminder-after: 21d
   subscription:
     # Hypothesis value: monthly price shown by the app (the store decides what is charged).
     price-krw: 3900
@@ -124,25 +102,24 @@ app:
     # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
     operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}
   jobs:
-    # Nightly clean-up (locked photo expiry, free retention, pending cleanup). Sends no pushes.
+    # Nightly clean-up (locked photo expiry, free retention, pending cleanup).
     daily-cron: "0 0 4 * * *"
-    # Hypothesis value (new): when the once-a-day pushes go out (deletion notices, the nudge to
-    # meet again). Must lie outside the push quiet hours.
-    daytime-push-cron: "0 0 12 * * *"
     daily-zone: Asia/Seoul
-  links:
-    # Store pages shown on the invite landing page (GET /i/{code}). Empty = no button.
-    app-store-url: ${APP_STORE_URL:}
-    play-store-url: ${PLAY_STORE_URL:}
-    # Custom URL scheme of the app: the landing page's "open in app" link is {scheme}://i/{code}.
-    app-scheme: sharecamera
-    # /.well-known/apple-app-site-association (404 while the team id is empty).
-    ios-team-id: ${APPLE_TEAM_ID:}
-    ios-bundle-id: com.sharecamera.app
-    # /.well-known/assetlinks.json (404 while there is no fingerprint). Comma-separated SHA-256
-    # fingerprints of the Android signing certificates.
-    android-package: com.sharecamera.app
-    android-cert-fingerprints: ${ANDROID_CERT_SHA256:}
+  rate-limit:
+    # true only when our own reverse proxy is in front: then the client address is the last
+    # X-Forwarded-For entry. Otherwise the header is ignored.
+    trusted-proxy: false
+    # Per client address. Guests at one event often share an address (venue Wi-Fi, carrier NAT).
+    guest-join: { max: 300, window: 10m }
+    recovery: { max: 20, window: 10m }
+    recovery-members: { max: 60, window: 10m }
+    kakao-login: { max: 60, window: 10m }
+    # Per participant. One album selection can be hundreds of photos.
+    upload-start: { max: 600, window: 10m }
+    report: { max: 10, window: 10m }
+  cors:
+    # Comma-separated origins, other than the API's own, that may call with the cookie.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
   backup:
     # Beta period only: daily pg_dump of the whole database into the storage bucket.
     enabled: ${DB_EXPORT_ENABLED:false}

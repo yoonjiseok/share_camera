@@ -1,5 +1,8 @@
-import { isInWindow, mimeTypeOf, parseExifDate } from './candidates';
-import { removeGpsMetadata } from './exifGps';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { parseExifDate, readTakenAt, removeGpsMetadata } from './exifGps';
+import { detectFormat } from './imageFormat';
 
 // Builds a minimal little-endian EXIF block: IFD0 with Make, a GPS pointer and Orientation,
 // followed by a GPS directory with a latitude ref (inline) and a latitude (3 rationals, stored outside).
@@ -97,28 +100,155 @@ describe('removeGpsMetadata', () => {
   });
 });
 
-describe('import candidates', () => {
-  const window = { from: new Date('2026-12-25T09:00:00Z'), to: new Date('2026-12-25T12:00:00Z') };
+const text = (value: string) => Array.from(value, (char) => char.charCodeAt(0));
+// Small files written by Apple's ImageIO with a GPS position (Seoul city hall), a capture
+// time and orientation 6. They are not photos from a phone.
+const fixture = (name: string) => new Uint8Array(readFileSync(join(__dirname, '__fixtures__', name)));
 
-  it('marks photos taken during the gathering', () => {
-    expect(isInWindow('2026-12-25T10:30:00Z', window)).toBe(true);
-    expect(isInWindow('2026-12-25T08:59:59Z', window)).toBe(false);
-    expect(isInWindow('2026-12-25T12:00:01Z', window)).toBe(false);
+// True when a TIFF block still has a GPS directory pointer (tag 0x8825, either byte order).
+const hasGpsPointer = (bytes: Uint8Array) => {
+  const found = (pattern: number[]) => bytes.some((_, at) => pattern.every((byte, i) => bytes[at + i] === byte));
+  return found([0x88, 0x25, 0x00, 0x04, 0, 0, 0, 1]) || found([0x25, 0x88, 0x04, 0x00, 1, 0, 0, 0]);
+};
+
+// The latitude 37.5665 as ImageIO stores it: degrees as a rational, big-endian.
+const hasLatitudeDegrees = (bytes: Uint8Array) =>
+  bytes.some((_, at) => [0, 0, 0, 37, 0, 0, 0, 1].every((byte, i) => bytes[at + i] === byte));
+
+describe.each(['gps.jpg', 'gps.heic'])('ImageIO fixture %s', (name) => {
+  it('has GPS data to begin with', () => {
+    expect(hasGpsPointer(fixture(name))).toBe(true);
   });
 
-  it('treats a photo without a capture time as outside the gathering', () => {
-    expect(isInWindow(null, window)).toBe(false);
+  it('loses the GPS data and keeps its size', () => {
+    const original = fixture(name);
+    const bytes = original.slice();
+
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: true });
+    expect(bytes.length).toBe(original.length);
+    expect(hasGpsPointer(bytes)).toBe(false);
+    expect(hasLatitudeDegrees(bytes)).toBe(false);
+    // Only a small part of the file (the GPS entries) changed.
+    expect(bytes.filter((byte, at) => byte !== original[at]).length).toBeLessThan(160);
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: false });
+  });
+
+  it('gives the capture time', () => {
+    expect(readTakenAt(fixture(name))).toBe(new Date(2026, 11, 25, 14, 3, 59).toISOString());
+  });
+});
+
+describe('PNG', () => {
+  // Without the XMP text copy, only the eXIf chunk (a bare TIFF block) holds the position.
+  const withoutXmp = () => {
+    const bytes = fixture('gps.png');
+    const view = new DataView(bytes.buffer);
+    const parts: number[] = Array.from(bytes.subarray(0, 8));
+    for (let at = 8; at < bytes.length; at += 12 + view.getUint32(at)) {
+      const chunk = bytes.subarray(at, at + 12 + view.getUint32(at));
+      if (String.fromCharCode(...chunk.subarray(4, 8)) !== 'iTXt') parts.push(...chunk);
+    }
+    return new Uint8Array(parts);
+  };
+
+  it('refuses the ImageIO file, which also writes the position as XMP text', () => {
+    expect(removeGpsMetadata(fixture('gps.png')).ok).toBe(false);
+  });
+
+  it('wipes the eXIf chunk and repairs its checksum', () => {
+    const original = withoutXmp();
+    const bytes = original.slice();
+
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: true });
+    expect(bytes.length).toBe(original.length);
+    expect(hasGpsPointer(bytes)).toBe(false);
+    expect(hasLatitudeDegrees(bytes)).toBe(false);
+
+    const view = new DataView(bytes.buffer);
+    let checked = 0;
+    for (let at = 8; at < bytes.length; at += 12 + view.getUint32(at)) {
+      const end = at + 8 + view.getUint32(at);
+      expect(view.getUint32(end)).toBe(crc32(bytes.subarray(at + 4, end)));
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(2);
+  });
+
+  it('refuses a truncated file', () => {
+    expect(removeGpsMetadata(withoutXmp().slice(0, 100)).ok).toBe(false);
+  });
+});
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+describe('WebP', () => {
+  const webp = (tiff: Uint8Array) => {
+    const bytes = new Uint8Array([...text('RIFF'), 0, 0, 0, 0, ...text('WEBP'), ...text('EXIF'), 0, 0, 0, 0, ...tiff]);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(4, bytes.length - 8, true);
+    view.setUint32(16, tiff.length, true);
+    return bytes;
+  };
+
+  it('wipes an EXIF chunk that holds a bare TIFF block', () => {
+    const bytes = webp(exifBlock({ withGps: true }));
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: true });
+    expect(Array.from(bytes.slice(20 + 140, 20 + 164)).every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('refuses an EXIF chunk it does not understand', () => {
+    expect(removeGpsMetadata(webp(new Uint8Array(32).fill(7))).ok).toBe(false);
+  });
+});
+
+describe('video appended to a photo', () => {
+  const location = text('+37.5665+126.9780/');
+  const atom = [0, 0, 0, 12 + location.length, 0xa9, ...text('xyz'), 0, location.length, 0x15, 0xc7, ...location];
+  const motion = (extra: number[]) =>
+    new Uint8Array([...jpegWith(exifBlock({ withGps: false })), 0, 0, 0, 12, ...text('ftypmp42'), ...extra]);
+
+  it('wipes the location atom', () => {
+    const bytes = motion(atom);
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: true });
+    expect(Buffer.from(bytes).includes('+37.5665')).toBe(false);
+  });
+
+  it('refuses other location atoms it does not rewrite', () => {
+    expect(removeGpsMetadata(motion([0, 0, 0, 16, ...text('loci'), 0, 0, 0, 0, 0, 0, 0, 0])).ok).toBe(false);
+  });
+});
+
+describe('formats', () => {
+  it('recognises the accepted image formats by their content', () => {
+    expect(detectFormat(fixture('gps.jpg'))).toBe('jpeg');
+    expect(detectFormat(fixture('gps.heic'))).toBe('heic');
+    expect(detectFormat(fixture('gps.png'))).toBe('png');
+    expect(detectFormat(new Uint8Array([...text('RIFF'), 0, 0, 0, 0, ...text('WEBP')]))).toBe('webp');
+  });
+
+  it('refuses anything else: video, GIF, TIFF, text', () => {
+    for (const bytes of [
+      [0, 0, 0, 24, ...text('ftypmp42'), 0, 0, 0, 0],
+      [0, 0, 0, 20, ...text('ftypqt  '), 0, 0, 0, 0],
+      text('GIF89a......'),
+      [0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 0, 0, 0, 0],
+      text('hello world!'),
+    ]) {
+      expect(removeGpsMetadata(new Uint8Array(bytes)).ok).toBe(false);
+    }
   });
 
   it('reads EXIF capture times', () => {
     expect(parseExifDate('2026:12:25 14:03:59')).toBe(new Date(2026, 11, 25, 14, 3, 59).toISOString());
+    expect(parseExifDate('0000:00:00 00:00:00')).toBeNull();
     expect(parseExifDate('not a date')).toBeNull();
     expect(parseExifDate(undefined)).toBeNull();
-  });
-
-  it('names the upload type after the file', () => {
-    expect(mimeTypeOf('IMG_0012.HEIC')).toBe('image/heic');
-    expect(mimeTypeOf('photo.jpg')).toBe('image/jpeg');
-    expect(mimeTypeOf('blob')).toBe('image/jpeg');
   });
 });

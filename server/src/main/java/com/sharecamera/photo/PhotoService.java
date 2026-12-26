@@ -3,10 +3,9 @@ package com.sharecamera.photo;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
+import com.sharecamera.common.RateLimiter;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
-import com.sharecamera.push.NewPhotoBatcher;
-import com.sharecamera.push.PushNotifier;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
 import com.sharecamera.subscription.RoomCoverage;
@@ -33,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Photo upload flow, album listing, hearts and removal (CLAUDE.md "사진이 올라가는 순서").
  * Limit and lock are decided here, on the server, at upload completion; counts sent by the
- * app are never used.
+ * browser are never used.
  */
 @Service
 public class PhotoService {
@@ -107,11 +106,7 @@ public class PhotoService {
         }
     }
 
-    private record GatheringRow(
-            UUID id, UUID roomId, String status, boolean limitExempt, Instant startedAt, Instant endedAt) {}
-
-    /** What upload completion decided, for the notifications sent after the commit. */
-    private record Completion(boolean changed, boolean locked, boolean limitApplies, int photoCount) {}
+    private record GatheringRow(UUID id, UUID roomId, String status, boolean limitExempt, Instant endedAt) {}
 
     private static final String PHOTO_SELECT = """
             SELECT p.id, p.gathering_id, p.room_id, p.uploader_id, p.status, p.source, p.width, p.height,
@@ -134,8 +129,7 @@ public class PhotoService {
     private final RoomCoverage coverage;
     private final PhotoStorage storage;
     private final PhotoRemover remover;
-    private final NewPhotoBatcher newPhotoBatcher;
-    private final PushNotifier pushNotifier;
+    private final RateLimiter rateLimiter;
     private final AppProperties.Limit limits;
     private final AppProperties.Storage storageConfig;
     private final AppProperties.Gathering gatheringConfig;
@@ -148,8 +142,7 @@ public class PhotoService {
             RoomCoverage coverage,
             PhotoStorage storage,
             PhotoRemover remover,
-            NewPhotoBatcher newPhotoBatcher,
-            PushNotifier pushNotifier,
+            RateLimiter rateLimiter,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.tx = tx;
@@ -158,8 +151,7 @@ public class PhotoService {
         this.coverage = coverage;
         this.storage = storage;
         this.remover = remover;
-        this.newPhotoBatcher = newPhotoBatcher;
-        this.pushNotifier = pushNotifier;
+        this.rateLimiter = rateLimiter;
         this.limits = properties.limit();
         this.storageConfig = properties.storage();
         this.gatheringConfig = properties.gathering();
@@ -170,6 +162,7 @@ public class PhotoService {
      * content hash in this gathering, or creates a pending row with three upload addresses.
      */
     public UploadStartResponse start(UUID userId, UUID gatheringId, StartUploadRequest request) {
+        rateLimiter.uploadStart(userId);
         validate(request);
         GatheringRow gathering = findGathering(gatheringId);
         roomService.requireMember(gathering.roomId(), userId);
@@ -182,7 +175,7 @@ public class PhotoService {
         }
 
         Instant now = Db.now();
-        requireAcceptingUploads(gathering, request, now);
+        requireAcceptingUploads(gathering, now);
 
         UUID photoId = UuidV7.generate();
         String prefix = "photos/" + gathering.roomId() + "/" + gatheringId + "/" + photoId + "/";
@@ -212,7 +205,7 @@ public class PhotoService {
                     .param("now", Db.ts(now))
                     .update();
         } catch (DuplicateKeyException e) {
-            // The same photo was started twice at once (camera queue and import): use the winner's row.
+            // The same photo was started twice at once ("찍기" and "고르기"): use the winner's row.
         }
         PhotoRow row = findLive(gatheringId, userId, request.contentHash())
                 .orElseThrow(() -> new IllegalStateException("photo row vanished during upload start"));
@@ -241,23 +234,14 @@ public class PhotoService {
         }
 
         Instant now = Db.now();
-        Completion completion = tx.execute(status -> finish(photo, now));
-        if (completion.changed()) {
-            if (!completion.locked()) {
-                newPhotoBatcher.photoReady(photo.gatheringId(), userId, now);
-            }
-            if (completion.limitApplies() && completion.photoCount() == limits.approachingAt()) {
-                pushNotifier.limitApproaching(
-                        photo.gatheringId(), completion.photoCount(), limits.freePhotosPerGathering());
-            }
-        }
+        tx.executeWithoutResult(status -> finish(photo, now));
         return toResponse(findLivePhoto(photoId, userId), userId);
     }
 
-    private Completion finish(PhotoRow photo, Instant now) {
+    private void finish(PhotoRow photo, Instant now) {
         // Without this lock two uploads finishing together at 99 photos could both be judged the 100th.
         GatheringRow gathering = jdbc.sql("""
-                        SELECT id, room_id, status, limit_exempt, started_at, ended_at FROM gatherings
+                        SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings
                          WHERE id = :id FOR UPDATE
                         """)
                 .param("id", photo.gatheringId())
@@ -273,7 +257,7 @@ public class PhotoService {
         }
         if (status.equals("ready")) {
             // A concurrent completion of the same photo won.
-            return new Completion(false, false, false, 0);
+            return;
         }
 
         // Photos that were not taken out; locked ones count, pending ones do not exist for the room yet.
@@ -297,7 +281,7 @@ public class PhotoService {
                         Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("id", photo.id())
                 .update();
-        // Photos imported after the gathering closed do not move its last-activity time.
+        // Photos uploaded after the gathering closed do not move its last-activity time.
         jdbc.sql("""
                         UPDATE gatherings
                            SET photo_count = :count,
@@ -308,7 +292,6 @@ public class PhotoService {
                 .param("now", Db.ts(now))
                 .param("id", gathering.id())
                 .update();
-        return new Completion(true, locked, limitApplies, count + 1);
     }
 
     /** Ready photos of a gathering, hiding photos of users the viewer blocked. */
@@ -369,7 +352,7 @@ public class PhotoService {
         return new PhotoListResponse(photos, nextCursor);
     }
 
-    /** Address of the original file, for saving to the phone. */
+    /** Address of the original file, for downloading. */
     public OriginalUrlResponse originalUrl(UUID userId, UUID photoId) {
         PhotoRow photo = requireReadyForMember(photoId, userId);
         Instant expiresAt = Instant.now().plus(storageConfig.originalUrlTtl());
@@ -432,22 +415,15 @@ public class PhotoService {
         return photo;
     }
 
-    private void requireAcceptingUploads(GatheringRow gathering, StartUploadRequest request, Instant now) {
+    /**
+     * CLAUDE.md "사진이 올라가는 순서": uploads are accepted while the gathering is open and for
+     * the upload window after it ended. When the photo was taken plays no part.
+     */
+    private void requireAcceptingUploads(GatheringRow gathering, Instant now) {
         if (gathering.status().equals("open")) {
             return;
         }
-        // "모임 사진 가져오기" happens after the gathering ended, so uploads are accepted for a
-        // configured time after it closed: imports always, and camera photos that were taken
-        // during the gathering but were still waiting in the upload queue (no connection)
-        // when it ended. The taken-at time comes from the app; limit and lock are still
-        // decided by the server when the upload completes.
-        boolean windowOpen = gathering.endedAt() != null
-                && now.isBefore(gathering.endedAt().plus(gatheringConfig.importWindow()));
-        boolean takenDuringGathering = gathering.endedAt() != null
-                && !request.takenAt().isBefore(gathering.startedAt())
-                && !request.takenAt().isAfter(gathering.endedAt());
-        boolean accepted = windowOpen && (request.source().equals("import") || takenDuringGathering);
-        if (!accepted) {
+        if (gathering.endedAt() == null || !now.isBefore(gathering.endedAt().plus(gatheringConfig.importWindow()))) {
             throw new ApiException(ErrorCode.GATHERING_CLOSED, "끝난 모임에는 사진을 올릴 수 없어요.");
         }
     }
@@ -466,7 +442,7 @@ public class PhotoService {
                 && request.mimeType().startsWith("image/")
                 && request.mimeType().length() <= 100
                 && request.takenAt() != null
-                && ("camera".equals(request.source()) || "import".equals(request.source()));
+                && ("camera".equals(request.source()) || "picker".equals(request.source()));
         if (!valid) {
             throw new ApiException(ErrorCode.VALIDATION, "사진 정보가 올바르지 않아요.");
         }
@@ -526,7 +502,7 @@ public class PhotoService {
     }
 
     private GatheringRow findGathering(UUID gatheringId) {
-        return jdbc.sql("SELECT id, room_id, status, limit_exempt, started_at, ended_at FROM gatherings WHERE id = :id")
+        return jdbc.sql("SELECT id, room_id, status, limit_exempt, ended_at FROM gatherings WHERE id = :id")
                 .param("id", gatheringId)
                 .query(PhotoService::mapGathering)
                 .optional()
@@ -539,7 +515,6 @@ public class PhotoService {
                 Db.uuid(rs, "room_id"),
                 rs.getString("status"),
                 rs.getBoolean("limit_exempt"),
-                Db.instant(rs, "started_at"),
                 Db.instant(rs, "ended_at"));
     }
 

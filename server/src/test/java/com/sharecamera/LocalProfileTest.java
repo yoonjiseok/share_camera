@@ -41,8 +41,16 @@ class LocalProfileTest {
 
     @Test
     void devLoginAndSubscriptionSwitchWorkWithTheLocalProfile() throws Exception {
-        JsonNode login = call("POST", "/v1/auth/login", null, Map.of("provider", "kakao", "token", "dev:preview-user"));
-        String token = login.get("accessToken").asText();
+        MockHttpServletResponse loginResponse = mockMvc.perform(
+                        MockMvcRequestBuilders.post("/v1/auth/kakao")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"code\":\"dev:preview-user\",\"redirectUri\":\"http://localhost:8081/kakao\"}"))
+                .andReturn()
+                .getResponse();
+        assertThat(loginResponse.getStatus()).isEqualTo(200);
+        // Plain http on localhost: the cookie must not be Secure here.
+        assertThat(loginResponse.getCookie("refresh_token").getSecure()).isFalse();
+        String token = objectMapper.readTree(loginResponse.getContentAsString()).get("accessToken").asText();
         call("PATCH", "/v1/me", token, Map.of("nickname", "미리보기", "ageConfirmed", true));
         String roomId = call("POST", "/v1/rooms", token, Map.of("name", "미리보기 방")).get("id").asText();
         assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
@@ -61,6 +69,23 @@ class LocalProfileTest {
         assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("subscribed").asBoolean()).isFalse();
         assertThat(call("GET", "/v1/rooms/" + roomId + "/subscription", token, null).get("coverageEndedAt").isNull())
                 .isFalse();
+
+        // A participant without login joins the dev user's room.
+        String code = call("POST", "/v1/rooms/" + roomId + "/invites", token, null).get("code").asText();
+        JsonNode guest = call(
+                "POST",
+                "/v1/invites/" + code + "/join",
+                null,
+                Map.of("nickname", "하객", "profileColor", "#000000", "ageConfirmed", true));
+        assertThat(guest.get("user").get("kakaoLinked").asBoolean()).isFalse();
+
+        MockHttpServletResponse preflight = mockMvc.perform(
+                        MockMvcRequestBuilders.options("/v1/auth/refresh")
+                                .header("Origin", "http://localhost:8081")
+                                .header("Access-Control-Request-Method", "POST"))
+                .andReturn()
+                .getResponse();
+        assertThat(preflight.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
 
         // And on again.
         assertThat(call("POST", "/v1/dev/me/subscription", token, Map.of("active", true)).get("status").asText())

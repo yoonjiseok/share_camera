@@ -4,21 +4,22 @@ import type { components } from './schema';
 
 type Schemas = components['schemas'];
 
-export type AuthProvider = Schemas['LoginRequest']['provider'];
-export type LoginRequest = Schemas['LoginRequest'];
+export type Session = Schemas['SessionResponse'];
+export type KakaoRequest = Schemas['KakaoRequest'];
+export type KakaoLoginResponse = Schemas['KakaoLoginResponse'];
+export type KakaoLinkResponse = Schemas['KakaoLinkResponse'];
+export type JoinRequest = Schemas['JoinRequest'];
+export type JoinResponse = Schemas['JoinResponse'];
+export type PinMember = Schemas['PinMemberList']['members'][number];
 export type User = Schemas['User'];
 export type Room = Schemas['Room'];
 export type Member = Schemas['Member'];
 export type RoomDetail = Schemas['RoomDetail'];
-export type RoomNotifications = Schemas['RoomNotifications'];
 export type Gathering = Schemas['Gathering'];
 export type GatheringDetail = Schemas['GatheringDetail'];
 export type Invite = Schemas['Invite'];
 export type InvitePreview = Schemas['InvitePreview'];
-export type TokenPair = Schemas['TokenPair'];
-export type LoginResponse = Schemas['LoginResponse'];
 export type UpdateMeRequest = Schemas['UpdateMeRequest'];
-export type DevicePlatform = Schemas['RegisterDeviceRequest']['platform'];
 export type Photo = Schemas['Photo'];
 export type PhotoSource = Photo['source'];
 export type PhotoPage = Schemas['PhotoList'];

@@ -13,23 +13,16 @@ import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.config.AppProperties;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
-import java.util.HexFormat;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
-/** Issues and checks the server's own access JWT (HS256) and creates opaque refresh tokens. */
+/** Issues and checks the server's own access JWT (HS256). */
 @Component
 public class TokenService {
-
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final JWSSigner signer;
     private final JWSVerifier verifier;
@@ -47,10 +40,14 @@ public class TokenService {
         this.accessTokenTtl = properties.auth().accessTokenTtl();
     }
 
-    public String issueAccessToken(UUID userId) {
+    /** @param sessionId the browser's session; null in a token issued before sessions had one */
+    public record AccessToken(UUID userId, UUID sessionId) {}
+
+    public String issueAccessToken(UUID userId, UUID sessionId) {
         Instant now = Instant.now();
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .subject(userId.toString())
+                .claim("sid", sessionId.toString())
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plus(accessTokenTtl)))
                 .build();
@@ -63,8 +60,8 @@ public class TokenService {
         return jwt.serialize();
     }
 
-    /** @return the user id in the token; throws UNAUTHORIZED when the token is invalid or expired. */
-    public UUID parseAccessToken(String token) {
+    /** @return who the token is for; throws UNAUTHORIZED when the token is invalid or expired. */
+    public AccessToken parseAccessToken(String token) {
         try {
             SignedJWT jwt = SignedJWT.parse(token);
             if (!JWSAlgorithm.HS256.equals(jwt.getHeader().getAlgorithm()) || !jwt.verify(verifier)) {
@@ -76,25 +73,10 @@ public class TokenService {
             if (expiresAt == null || subject == null || !expiresAt.after(new Date())) {
                 throw unauthorized();
             }
-            return UUID.fromString(subject);
+            String session = claims.getStringClaim("sid");
+            return new AccessToken(UUID.fromString(subject), session == null ? null : UUID.fromString(session));
         } catch (ParseException | JOSEException | IllegalArgumentException e) {
             throw unauthorized();
-        }
-    }
-
-    public String newRefreshToken() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    /** Only this hash is stored; the refresh token itself never reaches the database. */
-    public String hashRefreshToken(String refreshToken) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(refreshToken.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         }
     }
 

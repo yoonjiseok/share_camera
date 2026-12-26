@@ -1,12 +1,12 @@
 import type { GatheringDetail } from '../api/types';
 
-// "모임 사진 가져오기" is offered after a gathering ended, until the server's deadline.
-// Display only: the server refuses an import that arrives too late.
+// Choosing photos stays possible after a gathering ended, until the server's deadline.
+// Display only: the server refuses an upload that arrives too late.
 export type ImportAvailability =
-  // The gathering is still open: photos are taken with the app camera.
+  // The gathering is still open.
   | 'notYet'
   | 'open'
-  // The import period is over.
+  // The upload period is over.
   | 'ended';
 
 export function importAvailability(

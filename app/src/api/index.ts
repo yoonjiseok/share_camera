@@ -1,52 +1,86 @@
-import { tokenStore } from '../auth/tokenStore';
 import { config } from '../config';
 import { createApiClient } from './client';
 import type {
   BlockedUser,
-  DevicePlatform,
   Gathering,
   GatheringDetail,
   HeartState,
   Invite,
   InvitePreview,
-  LoginRequest,
-  LoginResponse,
+  JoinRequest,
+  JoinResponse,
+  KakaoLinkResponse,
+  KakaoLoginResponse,
+  KakaoRequest,
   MySubscription,
   OriginalUrl,
   Photo,
   PhotoPage,
   PhotoSort,
+  PinMember,
   Room,
   RoomCoverage,
   RoomDetail,
-  RoomNotifications,
+  Session,
   UpdateMeRequest,
   UploadStart,
   UploadStartRequest,
   User,
 } from './types';
 
-let sessionExpiredHandler: () => void = () => {};
+type SessionHandlers = { onSession: (session: Session) => void; onSessionEnded: () => void };
 
-export function setSessionExpiredHandler(handler: () => void) {
-  sessionExpiredHandler = handler;
+const noHandlers: SessionHandlers = { onSession: () => {}, onSessionEnded: () => {} };
+let handlers = noHandlers;
+
+export function setSessionHandlers(next: SessionHandlers | null) {
+  handlers = next ?? noHandlers;
 }
 
 const client = createApiClient({
   baseUrl: config.apiBaseUrl,
-  tokenStore,
-  onSessionExpired: () => sessionExpiredHandler(),
+  onSession: (session) => handlers.onSession(session),
+  onSessionEnded: () => handlers.onSessionEnded(),
 });
+
+// For answers that start a session: they carry the access token and set the cookie.
+async function starting<T extends { accessToken: string }>(response: Promise<T>): Promise<T> {
+  const result = await response;
+  client.setAccessToken(result.accessToken);
+  return result;
+}
 
 const id = encodeURIComponent;
 
 export const api = {
-  // Credentials come from the provider's own login and must never be logged.
-  login: (body: LoginRequest) => client.request<LoginResponse>('POST', '/v1/auth/login', { body, auth: false }),
+  restoreSession: () => client.restore(),
+  logout: () => client.logout(),
+  // The Kakao code must never be logged.
+  loginWithKakao: (body: KakaoRequest) =>
+    starting(client.request<KakaoLoginResponse>('POST', '/v1/auth/kakao', { body, auth: false })),
+  linkKakao: (body: KakaoRequest) =>
+    starting(client.request<KakaoLinkResponse>('POST', '/v1/me/kakao', { body })),
+  // Join without a login: creates the participant and the session in one step.
+  joinAsGuest: (code: string, body: JoinRequest) =>
+    starting(client.request<JoinResponse>('POST', `/v1/invites/${id(code)}/join`, { body, auth: false })),
+
+  // Coming back on another device: who can, and proving it with the password. The password
+  // goes in the body only.
+  listMembersWithPin: (code: string) =>
+    client.request<{ members: PinMember[] }>('GET', `/v1/invites/${id(code)}/members-with-pin`, { auth: false }),
+  recover: (code: string, userId: string, pin: string) =>
+    starting(
+      client.request<JoinResponse>('POST', `/v1/invites/${id(code)}/recover`, { body: { userId, pin }, auth: false }),
+    ),
+  setPin: (pin: string) => client.request<void>('PUT', '/v1/me/pin', { body: { pin } }),
+  removePin: () => client.request<void>('DELETE', '/v1/me/pin'),
 
   getMe: () => client.request<User>('GET', '/v1/me'),
   updateMe: (body: UpdateMeRequest) => client.request<User>('PATCH', '/v1/me', { body }),
-  deleteMe: () => client.request<void>('DELETE', '/v1/me'),
+  deleteMe: async () => {
+    await client.request<void>('DELETE', '/v1/me');
+    client.setAccessToken(null);
+  },
 
   createRoom: (name: string) => client.request<Room>('POST', '/v1/rooms', { body: { name } }),
   listRooms: () => client.request<{ rooms: Room[] }>('GET', '/v1/rooms'),
@@ -104,21 +138,12 @@ export const api = {
   setBlocked: (userId: string, blocked: boolean) =>
     client.request<void>(blocked ? 'PUT' : 'DELETE', `/v1/blocks/${id(userId)}`),
 
-  updateRoomNotifications: (roomId: string, changes: Partial<RoomNotifications>) =>
-    client.request<RoomNotifications>('PATCH', `/v1/rooms/${id(roomId)}/notifications`, {
-      body: changes,
-    }),
   // The caller's own subscription. One subscription covers every room the person is in.
   getMySubscription: () => client.request<MySubscription>('GET', '/v1/me/subscription'),
   // Whether a current member's subscription covers this room, and who that is.
   getRoomCoverage: (roomId: string) =>
     client.request<RoomCoverage>('GET', `/v1/rooms/${id(roomId)}/subscription`),
-  // Browser preview only: exists on a server started with the "local" profile.
+  // Placeholder payment: exists only on a server started with the "local" profile.
   devSetMySubscription: (active: boolean) =>
     client.request<unknown>('POST', '/v1/dev/me/subscription', { body: { active } }),
-
-  registerDevice: (platform: DevicePlatform, pushToken: string) =>
-    client.request<void>('POST', '/v1/devices', { body: { platform, pushToken } }),
-  unregisterDevice: (pushToken: string) =>
-    client.request<void>('DELETE', '/v1/devices', { body: { pushToken } }),
 };

@@ -1,47 +1,61 @@
 import { ApiError } from './errors';
-import type { ApiErrorCode, TokenPair } from './types';
-
-export type TokenStore = {
-  get(): Promise<TokenPair | null>;
-  set(tokens: TokenPair): Promise<void>;
-  clear(): Promise<void>;
-};
+import type { ApiErrorCode, Session } from './types';
 
 type ClientOptions = {
   baseUrl: string;
-  tokenStore: TokenStore;
-  // Called after the refresh token was rejected and stored tokens were cleared.
-  onSessionExpired: () => void;
+  // A refresh returned a session (page load, or an access token that ran out).
+  onSession: (session: Session) => void;
+  // The server no longer accepts the refresh cookie of a session this page was using.
+  onSessionEnded: () => void;
   fetchFn?: typeof fetch;
+  wait?: (ms: number) => Promise<void>;
 };
 
 type RequestOptions = {
   body?: unknown;
-  // false for login, refresh and invite preview.
+  // false for joining, logging in and the invite preview.
   auth?: boolean;
 };
 
 export type ApiClient = {
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
+  // New access token from the refresh cookie. Null: there is no session.
+  restore(): Promise<Session | null>;
+  // For calls whose answer starts a session (join, Kakao), and with null after withdrawal.
+  setAccessToken(token: string | null): void;
+  logout(): Promise<void>;
 };
+
+// Two tabs can refresh at the same moment; the loser gets 401 and, a moment later, has the
+// cookie the winner received.
+export const REFRESH_RETRY_MS = 300;
+// Required by the server on the cookie endpoints: another site cannot send it (CSRF).
+const CSRF_HEADER = { 'X-Requested-With': 'sharecamera' };
 
 export function createApiClient({
   baseUrl,
-  tokenStore,
-  onSessionExpired,
+  onSession,
+  onSessionEnded,
   fetchFn = fetch,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }: ClientOptions): ApiClient {
-  let refreshing: Promise<TokenPair | null> | null = null;
+  // In memory only. What survives a reload is the HttpOnly cookie, which scripts cannot read.
+  let accessToken: string | null = null;
+  // Counts sessions set from outside, so a refresh that was already on its way cannot
+  // overwrite a newer one.
+  let generation = 0;
+  let refreshing: Promise<Session | null> | null = null;
 
-  async function send(method: string, path: string, body: unknown, accessToken?: string) {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+  async function send(method: string, path: string, body?: unknown, extra?: Record<string, string>) {
+    const headers: Record<string, string> = { Accept: 'application/json', ...extra };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     try {
       return await fetchFn(`${baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        // The session cookie travels with the calls that set or use it.
+        credentials: 'include',
       });
     } catch {
       throw new ApiError(0, 'NETWORK');
@@ -67,24 +81,34 @@ export function createApiClient({
     return (await response.json()) as T;
   }
 
-  // Returns new tokens, or null when the refresh token itself was rejected.
-  // Concurrent callers share one refresh because the server rotates refresh tokens.
-  function refresh(refreshToken: string): Promise<TokenPair | null> {
-    refreshing ??= (async () => {
-      try {
-        const response = await send('POST', '/v1/auth/refresh', { refreshToken });
-        if (response.status === 401 || response.status === 403) {
-          await tokenStore.clear();
-          onSessionExpired();
-          return null;
-        }
-        const tokens = await parse<TokenPair>(response);
-        await tokenStore.set(tokens);
-        return tokens;
-      } finally {
-        refreshing = null;
-      }
-    })();
+  async function runRefresh(): Promise<Session | null> {
+    const startedAt = generation;
+    const post = () => send('POST', '/v1/auth/refresh', undefined, CSRF_HEADER);
+    let response = await post();
+    if (response.status === 401) {
+      await wait(REFRESH_RETRY_MS);
+      response = await post();
+    }
+    if (startedAt !== generation) return null;
+    if (response.status === 401) {
+      const had = accessToken !== null;
+      accessToken = null;
+      if (had) onSessionEnded();
+      return null;
+    }
+    // Anything else (server error, rate limit) says nothing about the session.
+    const session = await parse<Session>(response);
+    if (startedAt !== generation) return null;
+    accessToken = session.accessToken;
+    onSession(session);
+    return session;
+  }
+
+  // Concurrent callers share one refresh: the server replaces the cookie every time.
+  function restore(): Promise<Session | null> {
+    refreshing ??= runRefresh().finally(() => {
+      refreshing = null;
+    });
     return refreshing;
   }
 
@@ -92,22 +116,31 @@ export function createApiClient({
     const { body, auth = true } = options;
     if (!auth) return parse<T>(await send(method, path, body));
 
-    const tokens = await tokenStore.get();
-    if (!tokens) throw new ApiError(401, 'UNAUTHORIZED');
+    const authorized = (token: string) => send(method, path, body, { Authorization: `Bearer ${token}` });
+    if (accessToken === null) await restore();
+    const used = accessToken;
+    if (used === null) throw new ApiError(401, 'UNAUTHORIZED');
 
-    const response = await send(method, path, body, tokens.accessToken);
+    const response = await authorized(used);
     if (response.status !== 401) return parse<T>(response);
 
     // Another request may have refreshed already while this one was in flight.
-    const current = await tokenStore.get();
-    const next =
-      current && current.accessToken !== tokens.accessToken
-        ? current
-        : await refresh((current ?? tokens).refreshToken);
-    if (!next) throw new ApiError(401, 'UNAUTHORIZED');
-
-    return parse<T>(await send(method, path, body, next.accessToken));
+    if (accessToken === used) await restore();
+    if (accessToken === null) throw new ApiError(401, 'UNAUTHORIZED');
+    return parse<T>(await authorized(accessToken));
   }
 
-  return { request };
+  function setAccessToken(token: string | null) {
+    generation += 1;
+    accessToken = token;
+  }
+
+  async function logout(): Promise<void> {
+    // A refresh still on its way would set a new cookie after the logout cleared it.
+    await refreshing?.catch(() => {});
+    await parse<void>(await send('POST', '/v1/auth/logout', undefined, CSRF_HEADER));
+    setAccessToken(null);
+  }
+
+  return { request, restore, setAccessToken, logout };
 }

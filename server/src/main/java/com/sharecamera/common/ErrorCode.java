@@ -14,6 +14,9 @@ public enum ErrorCode {
     PHOTO_LOCKED(HttpStatus.FORBIDDEN),
     GATHERING_CLOSED(HttpStatus.CONFLICT),
     UPLOAD_INCOMPLETE(HttpStatus.CONFLICT),
+    KAKAO_REQUIRED(HttpStatus.FORBIDDEN),
+    KAKAO_ALREADY_LINKED(HttpStatus.CONFLICT),
+    RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
     INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final HttpStatus status;

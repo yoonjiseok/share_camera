@@ -9,6 +9,8 @@ import java.util.UUID;
  *
  * @param photoLimit the free limit that applies to new uploads of this gathering; null only
  *     while the room is a subscribed room or the gathering is exempt (the room's first gathering)
+ * @param limitWarningAt photo count from which the "한도 임박" banner is shown; null when
+ *     photoLimit is null
  * @param visibleCount photos that are not locked
  * @param lockedCount photos over the limit
  * @param importDeadline when uploads into the closed gathering stop being accepted; null
@@ -26,6 +28,7 @@ public record GatheringDetailResponse(
         Instant endedAt,
         int photoCount,
         Integer photoLimit,
+        Integer limitWarningAt,
         int visibleCount,
         int lockedCount,
         boolean limitExempt,

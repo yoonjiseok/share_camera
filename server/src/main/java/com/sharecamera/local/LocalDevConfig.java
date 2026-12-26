@@ -1,15 +1,12 @@
 package com.sharecamera.local;
 
-import com.sharecamera.auth.AuthProvider;
-import com.sharecamera.auth.SocialTokenVerifier;
+import com.sharecamera.auth.KakaoLoginClient;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.ErrorCode;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Local browser preview only. Active solely with the "local" Spring profile.
@@ -17,28 +14,19 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  */
 @Configuration
 @Profile("local")
-public class LocalDevConfig implements WebMvcConfigurer {
+public class LocalDevConfig {
 
     private static final String DEV_PREFIX = "dev:";
 
-    /** Accepts tokens of the form "dev:{name}" instead of calling Kakao or Apple. */
+    /** Accepts codes of the form "dev:{name}" instead of calling Kakao. */
     @Bean
     @Primary
-    SocialTokenVerifier devSocialTokenVerifier() {
-        return (AuthProvider provider, String token) -> {
-            if (token != null && token.startsWith(DEV_PREFIX) && token.length() > DEV_PREFIX.length()) {
-                return token;
+    KakaoLoginClient devKakaoLoginClient() {
+        return (code, redirectUri) -> {
+            if (code.startsWith(DEV_PREFIX) && code.length() > DEV_PREFIX.length()) {
+                return code;
             }
             throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인하지 못했어요.");
         };
-    }
-
-    /** The Expo web dev server runs on another localhost port. */
-    @Override
-    public void addCorsMappings(CorsRegistry registry) {
-        registry.addMapping("/v1/**")
-                .allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*")
-                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .allowedHeaders("*");
     }
 }

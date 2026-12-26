@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Retries provider unlinks (Kakao unlink, Apple token revocation) that failed at withdrawal. */
+/** Retries Kakao unlinks that failed at withdrawal. */
 @Component
 public class ProviderUnlinkJob {
 

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -21,6 +21,7 @@ import { Button, ErrorState, IconButton, Loading, Screen } from '../ui/component
 import { formatDate, formatMonthlyPrice } from '../ui/format';
 import { LockTile, MoreTile, PhotoThumb } from '../ui/PhotoThumb';
 import { colors, GUTTER, HAIRLINE, PHOTO_GAP, radius, spacing, type } from '../ui/theme';
+import { useBack } from '../ui/useBack';
 
 const BILLING_MESSAGES: Record<BillingError['reason'], string> = {
   not_configured: '아직 이 앱에서 결제를 쓸 수 없어요.',
@@ -33,7 +34,7 @@ const BILLING_MESSAGES: Record<BillingError['reason'], string> = {
 // `roomId` (and `gatheringId` for the locked photos), or from settings without either.
 export default function PaywallScreen() {
   const { roomId, gatheringId } = useLocalSearchParams<{ roomId?: string; gatheringId?: string }>();
-  const router = useRouter();
+  const close = useBack(roomId ? `/rooms/${roomId}` : '/settings');
   const queryClient = useQueryClient();
   const { state } = useAuth();
   const userId = state.status === 'signedIn' ? state.user.id : '';
@@ -153,7 +154,7 @@ export default function PaywallScreen() {
   return (
     <Screen>
       <View style={{ paddingHorizontal: spacing.sm, paddingTop: spacing.xs, alignItems: 'flex-end' }}>
-        <IconButton name="close" label="닫기" onPress={() => router.back()} />
+        <IconButton name="close" label="닫기" onPress={close} />
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: spacing.xxl }}>
         {lockedCount > 0 && (
@@ -253,7 +254,7 @@ export default function PaywallScreen() {
         {active ? (
           <>
             <Button title="구독 관리 · 해지" variant="outline" onPress={() => openSubscriptionManagement()} />
-            <Button title="닫기" variant="text" size="sm" onPress={() => router.back()} />
+            <Button title="닫기" variant="text" size="sm" onPress={close} />
           </>
         ) : (
           <>
@@ -269,7 +270,7 @@ export default function PaywallScreen() {
               onPress={() => void run('purchase')}
             />
             <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-              <Button title="나중에 할게요" variant="text" size="sm" onPress={() => router.back()} />
+              <Button title="나중에 할게요" variant="text" size="sm" onPress={close} />
               <Button
                 title="구매 복원"
                 variant="text"

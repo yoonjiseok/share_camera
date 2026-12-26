@@ -16,6 +16,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class AuthInterceptor implements HandlerInterceptor {
 
     public static final String USER_ID = "userId";
+    public static final String SESSION_ID = "sessionId";
     private static final String BEARER = "Bearer ";
 
     private final TokenService tokenService;
@@ -36,12 +37,14 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (header == null || !header.startsWith(BEARER)) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "로그인이 필요해요.");
         }
-        UUID userId = tokenService.parseAccessToken(header.substring(BEARER.length()).trim());
+        TokenService.AccessToken token = tokenService.parseAccessToken(header.substring(BEARER.length()).trim());
+        UUID userId = token.userId();
         // A withdrawn user's access token stops working immediately, not at expiry.
         if (!userService.isActive(userId)) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
         }
         request.setAttribute(USER_ID, userId);
+        request.setAttribute(SESSION_ID, token.sessionId());
         return true;
     }
 }

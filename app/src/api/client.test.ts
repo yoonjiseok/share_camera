@@ -1,149 +1,158 @@
-import { createApiClient, type TokenStore } from './client';
+import { createApiClient, REFRESH_RETRY_MS } from './client';
 import { ApiError } from './errors';
-import type { TokenPair } from './types';
+import type { Session, User } from './types';
 
-function memoryStore(initial: TokenPair | null): TokenStore & { current: TokenPair | null } {
-  const store = {
-    current: initial,
-    get: async () => store.current,
-    set: async (tokens: TokenPair) => {
-      store.current = tokens;
-    },
-    clear: async () => {
-      store.current = null;
-    },
-  };
-  return store;
-}
+const user: User = {
+  id: 'u1',
+  nickname: '나나',
+  profileColor: '#F3D3DC',
+  ageConfirmed: true,
+  kakaoLinked: false,
+  hasPin: false,
+};
 
 function json(status: number, body?: unknown): Response {
-  return {
-    status,
-    ok: status >= 200 && status < 300,
-    json: async () => body,
-  } as Response;
+  return { status, ok: status >= 200 && status < 300, json: async () => body } as Response;
 }
 
-type Call = { path: string; authorization?: string; body?: unknown };
+const unauthorized = () => json(401, { code: 'UNAUTHORIZED', message: 'expired' });
+const session = (accessToken: string): Session => ({ accessToken, user });
 
-// Fake server: accepts only `validAccess`; refresh swaps old tokens for new ones.
-function fakeServer(options: { validAccess: string; refreshOk: boolean }) {
+type Call = { method: string; path: string; headers: Record<string, string>; init: RequestInit };
+
+// Fake server. `refresh` answers the refresh calls in order (the last one repeats);
+// other calls succeed only with the access token `valid`.
+function setup({ refresh, valid = 'access-1' }: { refresh: (() => Response | Promise<Response>)[]; valid?: string }) {
   const calls: Call[] = [];
+  const server = { valid };
+  let refreshes = 0;
   const fetchFn = (async (url: string, init: RequestInit) => {
     const path = url.replace('https://api.test', '');
     const headers = init.headers as Record<string, string>;
-    const body = init.body ? JSON.parse(init.body as string) : undefined;
-    calls.push({ path, authorization: headers.Authorization, body });
-    if (path === '/v1/auth/refresh') {
-      return options.refreshOk
-        ? json(200, { accessToken: options.validAccess, refreshToken: 'refresh-2' })
-        : json(401, { code: 'UNAUTHORIZED', message: 'expired' });
-    }
-    if (headers.Authorization !== `Bearer ${options.validAccess}`) {
-      return json(401, { code: 'UNAUTHORIZED', message: 'expired' });
-    }
+    calls.push({ method: init.method as string, path, headers, init });
+    if (path === '/v1/auth/refresh') return refresh[Math.min(refreshes++, refresh.length - 1)]();
+    if (path === '/v1/auth/logout') return json(204);
+    if (headers.Authorization !== `Bearer ${server.valid}`) return unauthorized();
     return json(200, { rooms: [] });
   }) as unknown as typeof fetch;
-  return { calls, fetchFn };
+  const onSession = jest.fn();
+  const onSessionEnded = jest.fn();
+  const wait = jest.fn(async () => {});
+  const client = createApiClient({ baseUrl: 'https://api.test', onSession, onSessionEnded, fetchFn, wait });
+  const count = (path: string) => calls.filter((call) => call.path === path).length;
+  return { client, calls, count, server, onSession, onSessionEnded, wait };
 }
 
-const oldTokens = { accessToken: 'access-1', refreshToken: 'refresh-1' };
+const ok = (token: string) => () => json(200, session(token));
 
-describe('api client token refresh', () => {
-  it('refreshes on 401, stores the new tokens and retries the request', async () => {
-    const tokenStore = memoryStore(oldTokens);
-    const server = fakeServer({ validAccess: 'access-2', refreshOk: true });
-    const onSessionExpired = jest.fn();
-    const client = createApiClient({
-      baseUrl: 'https://api.test',
-      tokenStore,
-      onSessionExpired,
-      fetchFn: server.fetchFn,
-    });
+describe('api client session', () => {
+  it('restores from the cookie with credentials and the CSRF header, and no body', async () => {
+    const { client, calls, onSession } = setup({ refresh: [ok('access-1')] });
 
-    await expect(client.request('GET', '/v1/rooms')).resolves.toEqual({ rooms: [] });
+    await expect(client.restore()).resolves.toEqual(session('access-1'));
 
-    expect(server.calls).toEqual([
-      { path: '/v1/rooms', authorization: 'Bearer access-1', body: undefined },
-      { path: '/v1/auth/refresh', authorization: undefined, body: { refreshToken: 'refresh-1' } },
-      { path: '/v1/rooms', authorization: 'Bearer access-2', body: undefined },
-    ]);
-    expect(tokenStore.current).toEqual({ accessToken: 'access-2', refreshToken: 'refresh-2' });
-    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(calls[0].init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(calls[0].init.body).toBeUndefined();
+    expect(calls[0].headers['X-Requested-With']).toBeTruthy();
+    expect(onSession).toHaveBeenCalledWith(session('access-1'));
+    await client.request('GET', '/v1/rooms');
+    expect(calls[1].headers.Authorization).toBe('Bearer access-1');
   });
 
-  it('shares one refresh between concurrent requests', async () => {
-    const tokenStore = memoryStore(oldTokens);
-    const server = fakeServer({ validAccess: 'access-2', refreshOk: true });
-    const client = createApiClient({
-      baseUrl: 'https://api.test',
-      tokenStore,
-      onSessionExpired: jest.fn(),
-      fetchFn: server.fetchFn,
-    });
+  it('shares one refresh between parallel requests', async () => {
+    const { client, count } = setup({ refresh: [ok('access-1')] });
 
-    await Promise.all([
-      client.request('GET', '/v1/rooms'),
-      client.request('GET', '/v1/rooms'),
-      client.request('GET', '/v1/rooms'),
-    ]);
+    await Promise.all([1, 2, 3].map(() => client.request('GET', '/v1/rooms')));
 
-    expect(server.calls.filter((call) => call.path === '/v1/auth/refresh')).toHaveLength(1);
+    expect(count('/v1/auth/refresh')).toBe(1);
+    expect(count('/v1/rooms')).toBe(3);
   });
 
-  it('clears tokens and reports session expiry when the refresh token is rejected', async () => {
-    const tokenStore = memoryStore(oldTokens);
-    const server = fakeServer({ validAccess: 'access-2', refreshOk: false });
-    const onSessionExpired = jest.fn();
-    const client = createApiClient({
-      baseUrl: 'https://api.test',
-      tokenStore,
-      onSessionExpired,
-      fetchFn: server.fetchFn,
-    });
+  it('refreshes once when the access token ran out under parallel requests', async () => {
+    const { client, count, server } = setup({ refresh: [ok('access-1'), ok('access-2')] });
+    await client.restore();
+    server.valid = 'access-2';
 
-    await expect(client.request('GET', '/v1/rooms')).rejects.toMatchObject({
-      status: 401,
-      code: 'UNAUTHORIZED',
-    });
-    expect(tokenStore.current).toBeNull();
-    expect(onSessionExpired).toHaveBeenCalledTimes(1);
+    await expect(Promise.all([1, 2, 3].map(() => client.request('GET', '/v1/rooms')))).resolves.toHaveLength(3);
+
+    expect(count('/v1/auth/refresh')).toBe(2);
   });
 
-  it('keeps tokens when the refresh call fails for a network reason', async () => {
-    const tokenStore = memoryStore(oldTokens);
-    const onSessionExpired = jest.fn();
-    const fetchFn = (async (url: string) => {
-      if (url.endsWith('/v1/auth/refresh')) throw new TypeError('Network request failed');
-      return json(401, { code: 'UNAUTHORIZED', message: 'expired' });
-    }) as unknown as typeof fetch;
-    const client = createApiClient({ baseUrl: 'https://api.test', tokenStore, onSessionExpired, fetchFn });
+  it('retries a refused refresh once, for a tab that lost the race', async () => {
+    const { client, count, wait, onSessionEnded } = setup({ refresh: [unauthorized, ok('access-1')] });
+
+    await expect(client.restore()).resolves.toEqual(session('access-1'));
+
+    expect(wait).toHaveBeenCalledWith(REFRESH_RETRY_MS);
+    expect(count('/v1/auth/refresh')).toBe(2);
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('is signed out after two refusals, and says so only when there was a session', async () => {
+    const visitor = setup({ refresh: [unauthorized] });
+    await expect(visitor.client.restore()).resolves.toBeNull();
+    expect(visitor.count('/v1/auth/refresh')).toBe(2);
+    expect(visitor.onSessionEnded).not.toHaveBeenCalled();
+
+    const member = setup({ refresh: [ok('access-1'), unauthorized] });
+    await member.client.restore();
+    member.server.valid = 'gone';
+    await expect(member.client.request('GET', '/v1/rooms')).rejects.toMatchObject({ status: 401 });
+    expect(member.onSessionEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the session when the refresh fails for another reason', async () => {
+    const { client, server, onSessionEnded } = setup({
+      refresh: [
+        ok('access-1'),
+        () => {
+          throw new TypeError('offline');
+        },
+        ok('access-2'),
+      ],
+    });
+    await client.restore();
+    server.valid = 'access-2';
 
     await expect(client.request('GET', '/v1/rooms')).rejects.toMatchObject({ code: 'NETWORK' });
-    expect(tokenStore.current).toEqual(oldTokens);
-    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(onSessionEnded).not.toHaveBeenCalled();
+    await expect(client.request('GET', '/v1/rooms')).resolves.toEqual({ rooms: [] });
   });
 
-  it('does not attach a token or refresh for unauthenticated endpoints', async () => {
-    const tokenStore = memoryStore(oldTokens);
-    const calls: Call[] = [];
-    const fetchFn = (async (url: string, init: RequestInit) => {
-      calls.push({ path: url, authorization: (init.headers as Record<string, string>).Authorization });
-      return json(404, { code: 'INVITE_INVALID', message: 'gone' });
-    }) as unknown as typeof fetch;
-    const client = createApiClient({
-      baseUrl: 'https://api.test',
-      tokenStore,
-      onSessionExpired: jest.fn(),
-      fetchFn,
+  it('does not let a refresh that was on its way overwrite a newer session', async () => {
+    let answer: (response: Response) => void = () => {};
+    const { client, calls, onSession, server } = setup({
+      refresh: [() => new Promise<Response>((resolve) => (answer = resolve))],
+      valid: 'joined',
     });
+    const pending = client.restore();
+    client.setAccessToken('joined');
+    answer(json(200, session('stale')));
 
-    const error: unknown = await client
-      .request('GET', '/v1/invites/abc', { auth: false })
-      .catch((e: unknown) => e);
+    await expect(pending).resolves.toBeNull();
+    expect(onSession).not.toHaveBeenCalled();
+    await client.request('GET', '/v1/rooms');
+    expect(calls.at(-1)?.headers.Authorization).toBe(`Bearer ${server.valid}`);
+  });
 
-    expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 404, code: 'INVITE_INVALID' });
-    expect(calls).toEqual([{ path: 'https://api.test/v1/invites/abc', authorization: undefined }]);
+  it('logs out on the server and forgets the access token', async () => {
+    const { client, calls } = setup({ refresh: [ok('access-1'), unauthorized] });
+    await client.restore();
+
+    await client.logout();
+
+    const logout = calls.find((call) => call.path === '/v1/auth/logout');
+    expect(logout?.init.credentials).toBe('include');
+    expect(logout?.headers['X-Requested-With']).toBeTruthy();
+    await expect(client.request('GET', '/v1/rooms')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('does not attach a token or refresh for public endpoints', async () => {
+    const { client, calls } = setup({ refresh: [ok('access-1')], valid: 'x' });
+
+    await client.request('GET', '/v1/invites/abc', { auth: false }).catch(() => {});
+
+    expect(calls.map((call) => call.path)).toEqual(['/v1/invites/abc']);
+    expect(calls[0].headers.Authorization).toBeUndefined();
   });
 });
