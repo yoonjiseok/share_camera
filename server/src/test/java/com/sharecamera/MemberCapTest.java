@@ -40,7 +40,9 @@ class MemberCapTest extends IntegrationTest {
         Response room = get("/v1/rooms/" + roomId, owner.accessToken());
         assertThat(room.body().get("memberCount").asInt()).isEqualTo(30);
         assertThat(room.body().get("maxMembers").asInt()).isEqualTo(10);
-        assertThat(room.body().get("members").size()).isEqualTo(30);
+        assertThat(room.body().get("memberPreview").size()).isEqualTo(8);
+        assertThat(get("/v1/rooms/" + roomId + "/members?limit=100", owner.accessToken()).body().get("members").size())
+                .isEqualTo(30);
         assertError(asResponse(joinRequest(createInvite(owner, roomId), "새 사람")), 409, "ROOM_FULL");
     }
 

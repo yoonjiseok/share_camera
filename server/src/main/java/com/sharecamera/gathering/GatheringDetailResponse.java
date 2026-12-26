@@ -35,5 +35,6 @@ public record GatheringDetailResponse(
         Instant importDeadline,
         List<UploaderCount> uploaderCounts) {
 
-    public record UploaderCount(UUID userId, int count) {}
+    /** @param nickname null for someone who withdrew */
+    public record UploaderCount(UUID userId, String nickname, String profileColor, int count) {}
 }

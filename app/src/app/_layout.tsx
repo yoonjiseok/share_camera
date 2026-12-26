@@ -1,7 +1,7 @@
 // Each weight is imported from its own folder: the package's index pulls in all nine font files.
 import { NotoSansKR_400Regular } from '@expo-google-fonts/noto-sans-kr/400Regular';
 import { NotoSansKR_500Medium } from '@expo-google-fonts/noto-sans-kr/500Medium';
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { FontDisplay, useFonts } from 'expo-font';
 import { type ErrorBoundaryProps, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -10,6 +10,7 @@ import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SaveSheet } from '../album/SaveSheet';
+import { isRoomClosed } from '../api/errors';
 import { AuthProvider, useAuth } from '../auth/AuthContext';
 import { Button, Centered, EmptyState, ErrorState, Loading } from '../ui/components';
 import { ConfirmHost } from '../ui/ConfirmHost';
@@ -35,8 +36,21 @@ export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
 // The browser tab's title on every screen (matches public/index.html).
 const SITE_TITLE = 'sharecamera · 모임 사진 모으기';
 
+function createQueryClient(): QueryClient {
+  const client: QueryClient = new QueryClient({
+    defaultOptions: { queries: { retry: (count, error) => count < 1 && !isRoomClosed(error) } },
+    // Refused as no member: reload, so that the screen on top finds out and says so.
+    mutationCache: new MutationCache({
+      onError: (error) => {
+        if (isRoomClosed(error)) void client.invalidateQueries();
+      },
+    }),
+  });
+  return client;
+}
+
 export default function RootLayout() {
-  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
+  const [queryClient] = useState(createQueryClient);
   // Not waited for: the system font stands in until these arrive (theme.ts).
   useFonts({
     NotoSansKR_400Regular: { uri: NotoSansKR_400Regular, display: FontDisplay.SWAP },
@@ -101,6 +115,7 @@ function RootStack() {
       <Stack.Protected guard={ready}>
         <Stack.Screen name="rooms/[roomId]/index" />
         <Stack.Screen name="rooms/[roomId]/invite" />
+        <Stack.Screen name="rooms/[roomId]/members" />
         <Stack.Screen name="rooms/[roomId]/manage" />
         <Stack.Screen name="rooms/[roomId]/plan" options={{ presentation: 'modal' }} />
         <Stack.Screen name="new-room" options={{ presentation: 'modal' }} />

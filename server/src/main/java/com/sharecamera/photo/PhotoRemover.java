@@ -5,6 +5,7 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class PhotoRemover {
 
     public static final String REASON_UPLOADER_REMOVED = "uploader_removed";
+    public static final String REASON_CREATOR_REMOVED = "creator_removed";
+    public static final String REASON_KICKED = "kicked";
     public static final String REASON_WITHDRAWN = "withdrawn";
     public static final String REASON_LOCK_EXPIRED = "lock_expired";
     public static final String REASON_FREE_RETENTION = "free_retention";
@@ -42,6 +45,7 @@ public class PhotoRemover {
 
     private record Target(
             UUID id,
+            UUID roomId,
             UUID uploaderId,
             String status,
             boolean locked,
@@ -75,7 +79,55 @@ public class PhotoRemover {
      */
     @Transactional
     public boolean removeByUploader(UUID photoId, UUID uploaderId, Instant now) {
-        return removeIf(photoId, REASON_UPLOADER_REMOVED, now, target -> target.uploaderId().equals(uploaderId));
+        // removed_by refers to the user: that row is locked before the gathering, as everywhere.
+        jdbc.sql("SELECT id FROM users WHERE id = :id FOR KEY SHARE")
+                .param("id", uploaderId)
+                .query()
+                .listOfRows();
+        return removeIf(
+                photoId,
+                REASON_UPLOADER_REMOVED,
+                uploaderId,
+                now,
+                target -> target.uploaderId().equals(uploaderId));
+    }
+
+    /**
+     * The room's creator takes photos out of their room (CLAUDE.md "방 만든 사람이 사진 빼기").
+     * The caller has checked that they may, and holds the user rows and the room row. A photo of
+     * another room, or (with {@code onlyUploader}) of someone else, is never touched.
+     *
+     * @return number of photos that were live and are removed now
+     */
+    @Transactional
+    public int removeByCreator(
+            UUID creatorId, UUID roomId, Collection<UUID> photoIds, UUID onlyUploader, Instant now) {
+        if (photoIds.isEmpty()) {
+            return 0;
+        }
+        // All gatherings first and in one order, so that two such transactions cannot deadlock.
+        jdbc.sql("""
+                        SELECT id FROM gatherings
+                         WHERE id IN (SELECT gathering_id FROM photos WHERE id IN (:ids) AND room_id = :roomId)
+                         ORDER BY id FOR UPDATE
+                        """)
+                .param("ids", photoIds)
+                .param("roomId", roomId)
+                .query()
+                .listOfRows();
+        int removed = 0;
+        for (UUID photoId : photoIds) {
+            if (removeIf(
+                    photoId,
+                    REASON_CREATOR_REMOVED,
+                    creatorId,
+                    now,
+                    target -> target.roomId().equals(roomId)
+                            && (onlyUploader == null || target.uploaderId().equals(onlyUploader)))) {
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /**
@@ -84,7 +136,7 @@ public class PhotoRemover {
      */
     @Transactional
     public boolean removeMergedDuplicate(UUID photoId, UUID uploaderId, Instant now) {
-        return removeIf(photoId, REASON_MERGED_DUPLICATE, now, target -> target.uploaderId().equals(uploaderId));
+        return removeIf(photoId, REASON_MERGED_DUPLICATE, null, now, target -> target.uploaderId().equals(uploaderId));
     }
 
     /** Withdrawal (CLAUDE.md "탈퇴"): every photo the user uploaded, in every room, pending ones included. */
@@ -101,7 +153,7 @@ public class PhotoRemover {
                 .list();
         int removed = 0;
         for (UUID photoId : photoIds) {
-            if (removeIf(photoId, REASON_WITHDRAWN, now, target -> target.uploaderId().equals(uploaderId))) {
+            if (removeIf(photoId, REASON_WITHDRAWN, uploaderId, now, target -> target.uploaderId().equals(uploaderId))) {
                 removed++;
             }
         }
@@ -118,6 +170,7 @@ public class PhotoRemover {
         return removeIf(
                 photoId,
                 reason,
+                null,
                 now,
                 target -> target.status().equals("pending") && target.uploaderId().equals(uploaderId));
     }
@@ -162,6 +215,7 @@ public class PhotoRemover {
         return removeIf(
                 photoId,
                 REASON_LOCK_EXPIRED,
+                null,
                 now,
                 target -> target.status().equals("ready")
                         && target.locked()
@@ -345,7 +399,7 @@ public class PhotoRemover {
         boolean holds(Target target);
     }
 
-    private boolean removeIf(UUID photoId, String reason, Instant now, Condition condition) {
+    private boolean removeIf(UUID photoId, String reason, UUID removedBy, Instant now, Condition condition) {
         Optional<GatheringRef> gathering = jdbc.sql("""
                         SELECT gathering_id, room_id FROM photos WHERE id = :id AND status <> 'removed'
                         """)
@@ -362,7 +416,7 @@ public class PhotoRemover {
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
         Optional<Target> target = jdbc.sql("""
-                        SELECT id, uploader_id, status, locked, lock_expires_at, original_key, thumb_key, preview_key
+                        SELECT id, room_id, uploader_id, status, locked, lock_expires_at, original_key, thumb_key, preview_key
                           FROM photos
                          WHERE id = :id AND status <> 'removed'
                            FOR UPDATE
@@ -370,6 +424,7 @@ public class PhotoRemover {
                 .param("id", photoId)
                 .query((rs, n) -> new Target(
                         Db.uuid(rs, "id"),
+                        Db.uuid(rs, "room_id"),
                         Db.uuid(rs, "uploader_id"),
                         rs.getString("status"),
                         rs.getBoolean("locked"),
@@ -384,10 +439,12 @@ public class PhotoRemover {
 
         jdbc.sql("""
                         UPDATE photos
-                           SET status = 'removed', removed_at = :now, locked = false, lock_expires_at = NULL
+                           SET status = 'removed', removed_at = :now, removed_by = :removedBy,
+                               locked = false, lock_expires_at = NULL
                          WHERE id = :id
                         """)
                 .param("now", Db.ts(now))
+                .param("removedBy", removedBy, java.sql.Types.OTHER)
                 .param("id", photoId)
                 .update();
         queueFiles(target.get().originalKey(), target.get().thumbKey(), target.get().previewKey(), reason, now);

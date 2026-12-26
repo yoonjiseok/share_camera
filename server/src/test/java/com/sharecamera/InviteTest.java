@@ -69,7 +69,7 @@ class InviteTest extends IntegrationTest {
         assertThat(first.body().get("memberCount").asInt()).isEqualTo(2);
         assertThat(second.status()).isEqualTo(200);
         assertThat(second.body().get("memberCount").asInt()).isEqualTo(2);
-        assertThat(get("/v1/rooms/" + roomId, friend.accessToken()).body().get("members")).hasSize(2);
+        assertThat(get("/v1/rooms/" + roomId, friend.accessToken()).body().get("memberPreview")).hasSize(2);
     }
 
     @Test

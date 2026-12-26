@@ -7,13 +7,15 @@ import { deletionNotice, pastLockedNotice } from '../../../album/banners';
 import { limitSummary } from '../../../album/limit';
 import { saveMany } from '../../../album/save';
 import { api } from '../../../api';
-import { ApiError, errorMessage } from '../../../api/errors';
+import { ApiError, errorMessage, isRoomClosed } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
 import { gatheringCaption } from '../../../gathering/label';
 import { useEndGathering } from '../../../gathering/useEndGathering';
 import { dayOf, stillKept } from '../../../plan/dates';
 import { useCancelSubscription } from '../../../plan/useCancelSubscription';
 import { usePlans } from '../../../plan/usePlans';
+import { NewLinkSuggestion } from '../../../room/NewLinkSuggestion';
+import { RoomClosed } from '../../../room/RoomClosed';
 import { Alert } from '../../../ui/alert';
 import {
   Avatar,
@@ -54,7 +56,9 @@ export default function RoomScreen() {
   // No websockets: a gathering a friend starts or ends shows up by reloading while the
   // screen is in view (not while the browser tab is hidden).
   const focused = useIsFocused();
-  const refetchInterval = focused ? OPEN_GATHERING_POLL_MS : false;
+  // A room that refuses us is not asked again.
+  const refetchInterval = (query: { state: { error: unknown } }) =>
+    focused && !isRoomClosed(query.state.error) ? OPEN_GATHERING_POLL_MS : false;
   const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId), refetchInterval });
   const gatherings = useQuery({
     queryKey: ['gatherings', roomId],
@@ -89,18 +93,20 @@ export default function RoomScreen() {
       router.push(`/gatherings/${gathering.id}`);
     },
     onError: (error) => {
+      if (isRoomClosed(error)) return;
       // Someone else started one first; show it.
       if (error instanceof ApiError && error.code === 'GATHERING_ALREADY_OPEN') refreshAll();
       Alert.alert('모임을 시작하지 못했어요', errorMessage(error));
     },
   });
 
+  if ([room.error, gatherings.error, openDetail.error].some(isRoomClosed)) return <RoomClosed roomId={roomId} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, members, memberCount, openGathering, plan, prepaid, subscription, createdByMe } = room.data;
+  const { name, memberPreview, memberCount, openGathering, plan, prepaid, subscription, createdByMe } = room.data;
   // An event room is its album: one gathering, nothing to start or end.
   if (prepaid) return <AlbumView gatheringId={prepaid.eventGatheringId} asRoom />;
   const past = (gatherings.data?.gatherings ?? [])
@@ -178,6 +184,7 @@ export default function RoomScreen() {
           </Section>
         )}
 
+        {room.data.inviteLinkPredatesKick && <NewLinkSuggestion roomId={roomId} />}
         <PinHint />
         <UploadNotice />
 
@@ -233,7 +240,7 @@ export default function RoomScreen() {
             label={`친구 ${memberCount}명, 친구 초대하기`}
             onPress={() => router.push(`/rooms/${roomId}/invite`)}>
             <View style={{ flexDirection: 'row' }}>
-              {members.slice(0, 5).map((member, index) => (
+              {memberPreview.slice(0, 5).map((member, index) => (
                 <View
                   key={member.userId}
                   style={{ marginLeft: index === 0 ? 0 : -8, borderRadius: 16, borderWidth: 2, borderColor: colors.surface }}>

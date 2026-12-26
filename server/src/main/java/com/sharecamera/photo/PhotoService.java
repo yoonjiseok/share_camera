@@ -6,6 +6,7 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.RateLimiter;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.moderation.ModerationService;
 import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
@@ -147,6 +148,7 @@ public class PhotoService {
     private final RoomPlans plans;
     private final PhotoStorage storage;
     private final PhotoRemover remover;
+    private final ModerationService moderation;
     private final RateLimiter rateLimiter;
     private final AppProperties.Limit limits;
     private final AppProperties.Storage storageConfig;
@@ -161,6 +163,7 @@ public class PhotoService {
             RoomPlans plans,
             PhotoStorage storage,
             PhotoRemover remover,
+            ModerationService moderation,
             RateLimiter rateLimiter,
             AppProperties properties) {
         this.jdbc = jdbc;
@@ -170,6 +173,7 @@ public class PhotoService {
         this.plans = plans;
         this.storage = storage;
         this.remover = remover;
+        this.moderation = moderation;
         this.rateLimiter = rateLimiter;
         this.limits = properties.limit();
         this.storageConfig = properties.storage();
@@ -197,7 +201,11 @@ public class PhotoService {
             if (!row.ready()) {
                 // A resumed upload is accepted under the same rule as a new one.
                 requireAccepted(gathering, terms, now);
-                declare(row.id(), request);
+                tx.executeWithoutResult(status -> {
+                    userService.lockActive(userId);
+                    roomService.lockMembership(gathering.roomId(), userId);
+                    declare(row.id(), request);
+                });
             }
             return startResponse(row, userId);
         }
@@ -218,6 +226,8 @@ public class PhotoService {
 
     private void insertPending(UUID userId, GatheringRow gathering, StartUploadRequest request, Instant now) {
         userService.lockActive(userId);
+        // A kick waits for this insert and then removes the row, or has happened and refuses it.
+        roomService.lockMembership(gathering.roomId(), userId);
         requirePendingPlace(userId, gathering.roomId());
         UUID photoId = UuidV7.generate();
         // Staging keys: the only ones upload addresses are made for. Completion copies away.
@@ -318,11 +328,12 @@ public class PhotoService {
         if (!photo.uploaderId().equals(userId)) {
             throw new ApiException(ErrorCode.FORBIDDEN, "내가 올린 사진만 완료할 수 있어요.");
         }
+        // Someone who left the room meanwhile no longer adds photos to it, nor gets addresses
+        // of one already there.
+        roomService.requireMember(photo.roomId(), userId);
         if (photo.ready()) {
             return toResponse(photo, userId);
         }
-        // Someone who left the room meanwhile no longer adds photos to it.
-        roomService.requireMember(photo.roomId(), userId);
         requireAccepted(findGathering(photo.gatheringId()), plans.terms(photo.roomId()), Db.now());
 
         // Network calls to the storage happen before the database transaction starts.
@@ -393,6 +404,8 @@ public class PhotoService {
                 .param("id", photo.roomId())
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
+        // A kick holds the room lock too: either it sees this photo, or this sees the kick.
+        roomService.requireMember(photo.roomId(), photo.uploaderId());
         RoomPlans.Terms terms = plans.terms(photo.roomId());
         // Without this lock two uploads finishing together at 99 photos could both be judged the 100th.
         GatheringRow gathering = jdbc.sql("""
@@ -603,13 +616,34 @@ public class PhotoService {
         return new HeartResponse(heartCount, hearted);
     }
 
-    /** "내 사진 빼기": only the uploader; the photo disappears for everyone and its files are queued for deletion. */
+    /**
+     * "내 사진 빼기" by the uploader, or the room's creator taking out anyone's photo. Either way
+     * the photo disappears for everyone and its files are queued for deletion. For the creator,
+     * someone else's photo that is already gone is a success.
+     */
     public void remove(UUID userId, UUID photoId) {
-        PhotoRow photo = findLivePhoto(photoId, userId);
-        if (!photo.uploaderId().equals(userId)) {
+        record Row(UUID roomId, UUID uploaderId, boolean removed) {}
+        Row photo = jdbc.sql("""
+                        SELECT room_id, uploader_id, status = 'removed' AS removed FROM photos WHERE id = :id
+                        """)
+                .param("id", photoId)
+                .query((rs, n) -> new Row(
+                        Db.uuid(rs, "room_id"), Db.uuid(rs, "uploader_id"), rs.getBoolean("removed")))
+                .optional()
+                .orElseThrow(PhotoService::photoNotFound);
+        if (photo.uploaderId().equals(userId)) {
+            // To its uploader a photo that was taken out does not exist any more.
+            if (photo.removed()) {
+                throw photoNotFound();
+            }
+            remover.removeByUploader(photoId, userId, Db.now());
+        } else if (roomService.isCreator(photo.roomId(), userId) && roomService.isMember(photo.roomId(), userId)) {
+            moderation.removePhotos(userId, photo.roomId(), List.of(photoId));
+        } else if (photo.removed()) {
+            throw photoNotFound();
+        } else {
             throw new ApiException(ErrorCode.FORBIDDEN, "내가 올린 사진만 뺄 수 있어요.");
         }
-        remover.removeByUploader(photoId, userId, Db.now());
     }
 
     /** A ready photo in a room the viewer is in, and not locked for the viewer. */

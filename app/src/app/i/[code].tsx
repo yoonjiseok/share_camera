@@ -38,6 +38,8 @@ export default function InviteScreen() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
+  // The room's creator kicked this participant: no form and no button to try again.
+  const [kicked, setKicked] = useState(false);
   const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
 
   const preview = useQuery({
@@ -77,7 +79,10 @@ export default function InviteScreen() {
       }
     } catch (error) {
       if (isGone(error)) setGone(true);
-      else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
+      else if (error instanceof ApiError && error.code === 'KICKED_FROM_ROOM') {
+        setKicked(true);
+        void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+      } else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
         // The server has no confirmation for this participant: ask on the form.
         setNeedsProfile(true);
         setFailure(errorMessage(error));
@@ -99,6 +104,16 @@ export default function InviteScreen() {
         <EmptyState
           title="쓸 수 없는 초대예요"
           message={'링크가 만료됐거나 새 링크로 바뀌었어요.\n친구에게 새 링크를 부탁해 주세요.'}>
+          <Button title="닫기" variant="outline" size="md" onPress={goHome} style={{ marginTop: spacing.lg }} />
+        </EmptyState>
+      </Screen>
+    );
+  }
+
+  if (kicked) {
+    return (
+      <Screen>
+        <EmptyState title="들어갈 수 없는 방이에요" message={errorMessage(new ApiError(403, 'KICKED_FROM_ROOM'))}>
           <Button title="닫기" variant="outline" size="md" onPress={goHome} style={{ marginTop: spacing.lg }} />
         </EmptyState>
       </Screen>

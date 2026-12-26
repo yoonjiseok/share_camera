@@ -4,9 +4,10 @@ import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { api } from '../../../api';
-import { errorMessage } from '../../../api/errors';
+import { errorMessage, isRoomClosed } from '../../../api/errors';
 import { ROOM_NAME_MAX_LENGTH } from '../../../constants';
 import { PLAN_NAMES } from '../../../plan/wording';
+import { RoomClosed } from '../../../room/RoomClosed';
 import { Alert } from '../../../ui/alert';
 import {
   Button,
@@ -38,7 +39,9 @@ export default function RoomManageScreen() {
       void queryClient.invalidateQueries({ queryKey: ['room', roomId] });
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
     },
-    onError: (error) => Alert.alert('이름을 바꾸지 못했어요', errorMessage(error)),
+    onError: (error) => {
+      if (!isRoomClosed(error)) Alert.alert('이름을 바꾸지 못했어요', errorMessage(error));
+    },
   });
 
   const leave = useMutation({
@@ -50,12 +53,13 @@ export default function RoomManageScreen() {
     onError: (error) => Alert.alert('방에서 나가지 못했어요', errorMessage(error)),
   });
 
+  if (isRoomClosed(room.error)) return <RoomClosed roomId={roomId} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, plan, createdByMe, subscription } = room.data;
+  const { name, plan, createdByMe, subscription, memberCount } = room.data;
 
   // An event room is renamed by its creator only.
   const mayRename = plan !== 'prepaid' || createdByMe;
@@ -82,11 +86,15 @@ export default function RoomManageScreen() {
             {mayRename && <Chevron />}
           </Row>
           <Row
-            last
             label={createdByMe && plan === 'free' ? '방 종류 바꾸기' : '방 종류'}
             onPress={() => router.push(`/rooms/${roomId}/plan`)}>
             <Text style={[type.body, { flex: 1 }]}>{createdByMe && plan === 'free' ? '방 종류 바꾸기' : '방 종류'}</Text>
             <Text style={type.caption}>{PLAN_NAMES[plan]}</Text>
+            <Chevron />
+          </Row>
+          <Row last label={`참여자 ${memberCount}명`} onPress={() => router.push(`/rooms/${roomId}/members`)}>
+            <Text style={[type.body, { flex: 1 }]}>{createdByMe ? '참여자 관리' : '참여자'}</Text>
+            <Text style={type.caption}>{memberCount}명</Text>
             <Chevron />
           </Row>
         </Section>

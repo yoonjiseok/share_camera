@@ -241,6 +241,119 @@ export interface paths {
         patch: operations["renameRoom"];
         trace?: never;
     };
+    "/v1/rooms/{roomId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Current members, a page at a time (any member)
+         * @description Cursor paging. A cursor belongs to the `sort` it came from (400 otherwise); keep `q` the same while paging. With `sort=photos`, counts that change between two pages can repeat or skip a member, so de-duplicate by `userId`.
+         */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/photos/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The room's creator takes out several photos (any uploader)
+         * @description All or nothing: if one id is not a photo of this room, nothing is removed (404). Photos already removed are passed over. 1 to 200 ids. Cannot be undone.
+         */
+        post: operations["removeRoomPhotos"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/members/{userId}/photos/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The room's creator takes out all of one participant's photos in this room
+         * @description No body. Unfinished uploads are included. The participant may be a current member, have left or be kicked. Works in batches: after a failure, call it again. Cannot be undone.
+         */
+        post: operations["removeAllPhotosOfParticipant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/members/{userId}/kick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The room's creator keeps a participant out ("내보내기")
+         * @description The participant is no member from now on and cannot join this room again (`KICKED_FROM_ROOM`). Their unfinished uploads are dropped; with `removePhotos` all their photos go. Also works for someone who left. Repeating it is a success. Their sessions and other rooms are not touched.
+         */
+        post: operations["kickParticipant"];
+        /**
+         * Undo a kick
+         * @description The participant may join again through an invite; they are not put back into the room and removed photos stay removed. Repeating it is a success.
+         */
+        delete: operations["undoKick"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{roomId}/kicked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        /** Who is kept out, latest first (creator only) */
+        get: operations["listKickedParticipants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rooms/{roomId}/subscription/cancel": {
         parameters: {
             query?: never;
@@ -517,7 +630,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take out a photo the caller uploaded. It disappears for everyone and its files are deleted. */
+        /**
+         * Take out a photo. It disappears for everyone and its files are deleted.
+         * @description The uploader, or the room's creator while a member. The uploader gets 404 for a photo that is already gone; for the creator removing someone else's, that is a success (204).
+         */
         delete: operations["removePhoto"];
         options?: never;
         head?: never;
@@ -702,7 +818,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -805,6 +921,40 @@ export interface components {
         RoomList: {
             rooms: components["schemas"]["Room"][];
         };
+        MemberPage: {
+            members: components["schemas"]["Member"][];
+            nextCursor: string | null;
+        };
+        RemovePhotosRequest: {
+            photoIds: string[];
+        };
+        RemovedPhotos: {
+            /** @description Photos this call removed, unfinished uploads included. */
+            removedCount: number;
+        };
+        KickRequest: {
+            /** @default false */
+            removePhotos: boolean;
+        };
+        KickResult: {
+            /** @description 0 without `removePhotos`. */
+            removedPhotoCount: number;
+            /** @description Suggest making a new invite link (`POST /v1/rooms/{roomId}/invites`). */
+            inviteLinkPredatesKick: boolean;
+        };
+        KickedParticipant: {
+            /** Format: uuid */
+            userId: string;
+            nickname: string | null;
+            profileColor: string | null;
+            /** Format: date-time */
+            kickedAt: string;
+            /** @description Their photos still in this room. */
+            photoCount: number;
+        };
+        KickedList: {
+            participants: components["schemas"]["KickedParticipant"][];
+        };
         Member: {
             /** Format: uuid */
             userId: string;
@@ -813,10 +963,13 @@ export interface components {
             profileColor: string | null;
             /** Format: date-time */
             joinedAt: string;
+            /** @description The member's photos in this room, locked ones included. */
+            photoCount: number;
+            isCreator: boolean;
         };
         RoomDetail: components["schemas"]["Room"] & {
-            /** @description Current members, in the order they joined. */
-            members: components["schemas"]["Member"][];
+            /** @description The first 8 current members by join time, not all of them: `memberCount` is the total and `GET /v1/rooms/{roomId}/members` lists them. */
+            memberPreview: components["schemas"]["Member"][];
             openGathering: components["schemas"]["Gathering"] | null;
             /** @description The room's locked photos (banner "잠긴 사진"); null when there are none. */
             lockedPhotos: components["schemas"]["LockedPhotos"] | null;
@@ -844,6 +997,8 @@ export interface components {
              * @description `coverageEndedAt` + 30 days: until then the existing photos stay downloadable; after it the free retention applies.
              */
             retentionUntil: string | null;
+            /** @description Creator only (false for others): the usable invite link was made before a kick that is still in force, so the kicked person could rejoin with it under a new nickname. */
+            inviteLinkPredatesKick: boolean;
         };
         /** @enum {string} */
         Plan: "free" | "prepaid" | "subscription";
@@ -1022,6 +1177,9 @@ export interface components {
         UploaderCount: {
             /** Format: uuid */
             userId: string;
+            /** @description Null for someone who withdrew. Names uploaders without the member list. */
+            nickname: string | null;
+            profileColor: string | null;
             count: number;
         };
         StartUploadRequest: {
@@ -1714,7 +1872,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Room with members, the open gathering and the banner data. */
+            /** @description Room with a member preview, the open gathering and the banner data. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1755,6 +1913,256 @@ export interface operations {
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
             /** @description Not a current member, or not the creator of a prepaid room (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: {
+                /** @description Part of a nickname, case ignored, at most 20 characters. */
+                q?: string;
+                /** @description `joined`: earliest first. `photos`: most photos first, then earliest. */
+                sort?: "joined" | "photos";
+                cursor?: string;
+                /** @description Values outside 1 to 100 are brought into that range. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPage"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeRoomPhotos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemovePhotosRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedPhotos"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a current member, or not the room's creator (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An id is not a photo of this room (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeAllPhotosOfParticipant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedPhotos"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a current member, or not the room's creator (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Never a member of this room (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    kickParticipant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["KickRequest"];
+            };
+        };
+        responses: {
+            /** @description Kicked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KickResult"];
+                };
+            };
+            /** @description The creator named themselves (`VALIDATION`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a current member, or not the room's creator (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Never a member of this room (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    undoKick: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not kicked (any more). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a current member, or not the room's creator (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Never a member of this room (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listKickedParticipants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kicked participants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KickedList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a current member, or not the room's creator (`FORBIDDEN`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2062,7 +2470,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Age not confirmed (`AGE_NOT_CONFIRMED`). */
+            /** @description Age not confirmed (`AGE_NOT_CONFIRMED`), or the room's creator kicked the caller (`KICKED_FROM_ROOM`; a new link does not help). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2383,7 +2791,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not the uploader (`FORBIDDEN`). */
+            /** @description Neither the uploader nor the room's creator as a member (`FORBIDDEN`). */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -1,5 +1,6 @@
 import type { Photo, UploadStart, UploadStartRequest } from '../api/types';
 import {
+  canRetry,
   createUploadQueue,
   DECODE_ATTEMPTS,
   isPermanentFailure,
@@ -59,6 +60,7 @@ function setup(store = memoryStore()) {
     // Number of upcoming completions the server refuses because a file differs (400).
     rejectFiles: 0,
     completeError: null as Error | null,
+    accessError: null as Error | null,
     // Files that reached storage, by upload address. The fake server completes a photo
     // only when all three of its files are there, like the real one.
     arrived: new Set<string>(),
@@ -131,6 +133,9 @@ function setup(store = memoryStore()) {
       },
     },
     api: {
+      async checkAccess() {
+        if (state.accessError) throw state.accessError;
+      },
       async startUpload(_gatheringId, body, userId): Promise<UploadStart> {
         calls.startAs.push(userId);
         calls.start.push(body.contentHash);
@@ -798,5 +803,52 @@ describe('the upload period is over (409 on complete)', () => {
 
     expect(items()).toEqual([]);
     expect(droppedText(queue.getSnapshot().dropped)).toEqual(['a.heic: 올릴 수 있는 기간이 끝났어요.']);
+  });
+});
+
+describe('a participant who is no longer in the room', () => {
+  it('keeps a camera photo for saving and never tries it again', async () => {
+    const { queue, state, calls, input, advance, items } = await ready();
+    state.startError = fail(403, 'FORBIDDEN');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    await advance(10 * 60_000);
+    await queue.retry();
+    await queue.drain();
+
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'FORBIDDEN' }]);
+    expect(calls.start).toEqual(['a']);
+    expect(canRetry(items()[0])).toBe(false);
+    expect(uploadStatusText(uploadStatus(queue.getSnapshot()))).toBe('1장: 이 방의 멤버가 아니어서 올리지 못했어요.');
+  });
+
+  it('drops a chosen photo and says why', async () => {
+    const { queue, state, input, store, items } = await ready();
+    state.startError = fail(403, 'FORBIDDEN');
+    await queue.enqueue(input('a', { source: 'picker' }));
+    await queue.drain();
+
+    expect(items()).toEqual([]);
+    expect(store.files.size).toBe(0);
+    expect(droppedText(queue.getSnapshot().dropped)).toEqual(['a.heic: 이 방의 멤버가 아니어서 올리지 못했어요']);
+  });
+
+  it('stops an upload whose row went away with the participant', async () => {
+    const { queue, state, input, items } = await ready();
+    state.completeError = fail(404, 'NOT_FOUND');
+    state.accessError = fail(403, 'FORBIDDEN');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'FORBIDDEN' }]);
+  });
+
+  it('leaves a photo that alone went away as it was', async () => {
+    const { queue, state, input, items } = await ready();
+    state.completeError = fail(404, 'NOT_FOUND');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'NOT_FOUND' }]);
   });
 });

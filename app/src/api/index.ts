@@ -7,6 +7,10 @@ import type {
   HeartState,
   Invite,
   InvitePreview,
+  KickedParticipant,
+  KickResult,
+  MemberPage,
+  MemberSort,
   JoinRequest,
   JoinResponse,
   KakaoLinkResponse,
@@ -53,6 +57,14 @@ async function starting<T extends { accessToken: string; user: { id: string } }>
 
 const id = encodeURIComponent;
 
+function queryString(query: Record<string, string | number | undefined>): string {
+  const params = Object.entries(query)
+    .filter(([, value]) => value !== undefined && value !== '')
+    .map(([key, value]) => `${key}=${id(String(value))}`)
+    .join('&');
+  return params ? `?${params}` : '';
+}
+
 export const api = {
   restoreSession: () => client.restore(),
   logout: () => client.logout(),
@@ -90,6 +102,23 @@ export const api = {
     client.request<Room>('PATCH', `/v1/rooms/${id(roomId)}`, { body: { name } }),
   leaveRoom: (roomId: string) => client.request<void>('POST', `/v1/rooms/${id(roomId)}/leave`),
 
+  listMembers: (roomId: string, query: { q?: string; sort?: MemberSort; cursor?: string; limit?: number } = {}) =>
+    client.request<MemberPage>('GET', `/v1/rooms/${id(roomId)}/members${queryString(query)}`),
+
+  // The room creator's tools. Removed photos cannot be brought back.
+  removeRoomPhotos: (roomId: string, photoIds: string[]) =>
+    client.request<{ removedCount: number }>('POST', `/v1/rooms/${id(roomId)}/photos/remove`, { body: { photoIds } }),
+  removeMemberPhotos: (roomId: string, userId: string) =>
+    client.request<{ removedCount: number }>('POST', `/v1/rooms/${id(roomId)}/members/${id(userId)}/photos/remove`),
+  kick: (roomId: string, userId: string, removePhotos: boolean) =>
+    client.request<KickResult>('POST', `/v1/rooms/${id(roomId)}/members/${id(userId)}/kick`, {
+      body: { removePhotos },
+    }),
+  undoKick: (roomId: string, userId: string) =>
+    client.request<void>('DELETE', `/v1/rooms/${id(roomId)}/members/${id(userId)}/kick`),
+  listKicked: (roomId: string) =>
+    client.request<{ participants: KickedParticipant[] }>('GET', `/v1/rooms/${id(roomId)}/kicked`),
+
   // The room's usable invite; the server creates one if there is none. Never revokes.
   getCurrentInvite: (roomId: string) => client.request<Invite>('GET', `/v1/rooms/${id(roomId)}/invite`),
   // Revokes the room's previous invite and returns a new one.
@@ -104,8 +133,9 @@ export const api = {
     client.request<Gathering>('POST', `/v1/gatherings/${id(gatheringId)}/end`),
   listGatherings: (roomId: string) =>
     client.request<{ gatherings: Gathering[] }>('GET', `/v1/rooms/${id(roomId)}/gatherings`),
-  getGathering: (gatheringId: string) =>
-    client.request<GatheringDetail>('GET', `/v1/gatherings/${id(gatheringId)}`),
+  // `userId`: whose access is asked about (the upload queue).
+  getGathering: (gatheringId: string, userId?: string) =>
+    client.request<GatheringDetail>('GET', `/v1/gatherings/${id(gatheringId)}`, { as: userId }),
 
   // Upload: start -> PUT three files to the returned URLs -> complete.
   // `userId`: whose photo it is. Not sent when the session is somebody else's.
@@ -117,16 +147,7 @@ export const api = {
   listPhotos: (
     gatheringId: string,
     query: { uploaderId?: string; sort?: PhotoSort; cursor?: string; limit?: number } = {},
-  ) => {
-    const params = Object.entries(query)
-      .filter(([, value]) => value !== undefined)
-      .map(([key, value]) => `${key}=${id(String(value))}`)
-      .join('&');
-    return client.request<PhotoPage>(
-      'GET',
-      `/v1/gatherings/${id(gatheringId)}/photos${params ? `?${params}` : ''}`,
-    );
-  },
+  ) => client.request<PhotoPage>('GET', `/v1/gatherings/${id(gatheringId)}/photos${queryString(query)}`),
   // Short-lived address of the original file. Never log it.
   getOriginalUrl: (photoId: string) =>
     client.request<OriginalUrl>('GET', `/v1/photos/${id(photoId)}/original-url`),

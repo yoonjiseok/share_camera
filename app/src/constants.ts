@@ -25,3 +25,6 @@ export const OPEN_GATHERING_POLL_MS = 10_000;
 export const MAX_ORIGINAL_BYTES = 52_428_800;
 export const MAX_THUMB_BYTES = 1_048_576;
 export const MAX_PREVIEW_BYTES = 5_242_880;
+
+// The server's limit on a nickname search.
+export const MEMBER_SEARCH_MAX_LENGTH = 20;

@@ -49,7 +49,6 @@ public class GatheringService {
 
     @Transactional
     public GatheringResponse start(UUID userId, UUID roomId, String name) {
-        roomService.requireMember(roomId, userId);
         userService.requireAgeConfirmed(userId);
 
         Instant now = Db.now();
@@ -60,6 +59,8 @@ public class GatheringService {
         // Serialize starts within a room so "is one open?", "is this the first?" and the
         // default name are judged consistently.
         roomService.lockRoom(roomId);
+        // Asked under the lock: someone kicked meanwhile starts nothing.
+        roomService.requireMember(roomId, userId);
         if (plans.terms(roomId).prepaid()) {
             throw new ApiException(ErrorCode.PREPAID_GATHERING_FIXED, "선결제 방은 행사 모임 하나만 있어요.");
         }
@@ -141,17 +142,22 @@ public class GatheringService {
                 .single();
         // Same grouping and block filter as the album listing.
         List<GatheringDetailResponse.UploaderCount> uploaderCounts = jdbc.sql("""
-                        SELECT p.uploader_id, count(*) AS photo_count FROM photos p
+                        SELECT p.uploader_id, u.nickname, u.profile_color, count(*) AS photo_count
+                          FROM photos p
+                          JOIN users u ON u.id = p.uploader_id
                          WHERE p.gathering_id = :id AND p.status = 'ready'
                            AND NOT EXISTS (SELECT 1 FROM blocks b
                                             WHERE b.blocker_id = :viewerId AND b.blocked_id = p.uploader_id)
-                         GROUP BY p.uploader_id
+                         GROUP BY p.uploader_id, u.nickname, u.profile_color
                          ORDER BY photo_count DESC, p.uploader_id
                         """)
                 .param("id", gatheringId)
                 .param("viewerId", userId)
                 .query((rs, n) -> new GatheringDetailResponse.UploaderCount(
-                        Db.uuid(rs, "uploader_id"), rs.getInt("photo_count")))
+                        Db.uuid(rs, "uploader_id"),
+                        rs.getString("nickname"),
+                        rs.getString("profile_color"),
+                        rs.getInt("photo_count")))
                 .list();
         RoomPlans.Terms terms = plans.terms(gathering.roomId());
         boolean limitApplies = terms.free() && !limitExempt;

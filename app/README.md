@@ -6,7 +6,7 @@ is `../CLAUDE.md`. There is no native app.
 Built: joining from a link without a login, Kakao web login and linking (to create a room, or to
 come back on another device), the optional 6-digit password, rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
 upload queue, album (filter, sort, viewer, hearts, remove), saving originals, limit / lock /
-deletion banners, report and block, and the three kinds of room (free, prepaid event,
+deletion banners, report and block, the room creator's moderation tools, and the three kinds of room (free, prepaid event,
 subscription). No payment provider is connected, so there is no checkout and no price.
 
 ## Setup
@@ -52,8 +52,27 @@ Title, meta tags and `lang` are in `public/index.html`.
   `PUT /v1/dev/rooms/{id}/prepaid/event-date`; end a subscription with
   `POST /v1/dev/rooms/{id}/subscription/expire`.
 - Big rooms: the photo grid is virtualized and paged (60 a page), rooms with more than 8 members
-  get a searchable member picker instead of chips. The member list itself is not paged by the
-  API.
+  get a searchable member picker instead of chips.
+
+## Members and moderation
+
+- `RoomDetail` carries `memberCount` and `memberPreview` (the first 8). Lists (the invite screen,
+  "친구 고르기", "참여자") page through `GET /v1/rooms/{id}/members` (`src/room/useMembers.ts`);
+  search is debounced and the list is never polled. Uploader names in the album come from the
+  gathering's `uploaderCounts`.
+- "참여자" (`src/app/rooms/[roomId]/members.tsx`, from "방 설정" and the invite screen) is
+  read-only except for the room's creator, who can take out all of a person's photos, kick
+  ("내보내기", optionally with the photos) and undo a kick. The creator can also remove other
+  people's photos from the viewer ("이 사진 빼기") and in the album's selection mode (200 a call,
+  `src/room/remove.ts`). Every removal is confirmed; none can be undone.
+- While the invite link is older than a kick (`inviteLinkPredatesKick`), the room, invite and
+  member screens suggest making a new one.
+- A screen of a room answered with 403 `FORBIDDEN` (kicked, or left) shows "이 방에서 나오게 됐어요"
+  (`src/room/RoomClosed.tsx`) and drops the room's caches. Waiting uploads to it stop: a chosen
+  photo is dropped with a message, a photo just taken stays so that it can be saved to the phone.
+- Joining without a session first asks the server for one (`src/invite/enter.ts`): `join` always
+  creates a new participant, which would let a kicked person back in. The invite preview does
+  not say who is kicked, so that person learns it on pressing "방에 들어가기".
 
 ## Session
 
@@ -125,7 +144,8 @@ Web Locks), `thumbnails.ts` (two JPEG copies, one photo at a time).
 - Failures are retried with a growing delay (2 s doubling, up to 5 min); coming back online or to
   the page retries at once. After 8 tries an item is shown as failed, with "다시".
 - A chosen photo whose upload window is over (any kind of room), that an event room refuses
-  (upload period, photo caps), both with the server's sentence, or that the browser cannot decode (HEIC outside Safari,
+  (upload period, photo caps), both with the server's sentence, whose room no longer counts the
+  participant as a member, or that the browser cannot decode (HEIC outside Safari,
   after 3 tries), is dropped with a message naming it. A photo from "사진 찍기" may exist
   nowhere else: it stays as a failed item, can be saved to the phone, and is deleted only after
   a confirmation.

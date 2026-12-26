@@ -14,7 +14,12 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -24,6 +29,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class RoomService {
 
     private static final int NAME_MAX_LENGTH = 30;
+    private static final int SEARCH_MAX_LENGTH = 20;
+    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String SORT_JOINED = "joined";
+    private static final String SORT_PHOTOS = "photos";
+
+    /** Current members with their photo count in the room (ready photos, locked ones included). */
+    private static final String MEMBER_SELECT = """
+            SELECT * FROM (
+                SELECT u.id, u.nickname, u.profile_color, m.joined_at, r.created_by = u.id AS is_creator,
+                       COALESCE(c.photo_count, 0) AS photo_count
+                  FROM room_members m
+                  JOIN users u ON u.id = m.user_id
+                  JOIN rooms r ON r.id = m.room_id
+                  LEFT JOIN (SELECT uploader_id, count(*) AS photo_count FROM photos
+                              WHERE room_id = :roomId AND status = 'ready'
+                              GROUP BY uploader_id) c ON c.uploader_id = u.id
+                 WHERE m.room_id = :roomId AND m.left_at IS NULL) member
+            """;
 
     private static final String ROOM_SELECT = """
             SELECT r.id, r.name, r.plan, r.prepaid_tier, r.created_at,
@@ -40,6 +64,7 @@ public class RoomService {
     private final AppProperties.Limit limits;
     private final AppProperties.Prepaid prepaidConfig;
     private final Duration grace;
+    private final int memberPreviewSize;
 
     public RoomService(JdbcClient jdbc, UserService userService, RoomPlans plans, AppProperties properties) {
         this.jdbc = jdbc;
@@ -48,6 +73,7 @@ public class RoomService {
         this.limits = properties.limit();
         this.prepaidConfig = properties.prepaid();
         this.grace = properties.subscription().grace();
+        this.memberPreviewSize = properties.room().memberPreviewSize();
     }
 
     @Transactional
@@ -96,19 +122,11 @@ public class RoomService {
         requireMember(roomId, userId);
         RoomResponse room = getRoom(roomId);
 
-        List<RoomDetailResponse.Member> members = jdbc.sql("""
-                        SELECT u.id, u.nickname, u.profile_color, m.joined_at
-                          FROM room_members m
-                          JOIN users u ON u.id = m.user_id
-                         WHERE m.room_id = :roomId AND m.left_at IS NULL
-                         ORDER BY m.joined_at, u.id
-                        """)
+        List<RoomDetailResponse.Member> memberPreview = jdbc.sql(
+                        MEMBER_SELECT + " ORDER BY joined_at, id LIMIT :limit")
                 .param("roomId", roomId)
-                .query((rs, n) -> new RoomDetailResponse.Member(
-                        Db.uuid(rs, "id"),
-                        rs.getString("nickname"),
-                        rs.getString("profile_color"),
-                        Db.instant(rs, "joined_at")))
+                .param("limit", memberPreviewSize)
+                .query(RoomService::mapMember)
                 .list();
 
         GatheringResponse openGathering = jdbc.sql(
@@ -130,7 +148,7 @@ public class RoomService {
                 room.openGatheringId(),
                 room.createdAt(),
                 room.plan(),
-                members,
+                memberPreview,
                 openGathering,
                 lockedPhotos(roomId),
                 photoDeletion(roomId, terms),
@@ -141,7 +159,84 @@ public class RoomService {
                 terms.prepaid() ? prepaid(roomId, userId, terms, createdByMe) : null,
                 room.plan().equals(RoomPlans.SUBSCRIPTION) ? subscription(roomId, userId) : null,
                 coverageEndedAt,
-                coverageEndedAt == null ? null : coverageEndedAt.plus(grace));
+                coverageEndedAt == null ? null : coverageEndedAt.plus(grace),
+                createdByMe && inviteLinkPredatesKick(roomId));
+    }
+
+    /**
+     * Current members, a page at a time.
+     *
+     * @param query part of a nickname, case ignored; null or blank for everyone
+     * @param sort "joined" (earliest first, default) or "photos" (most first)
+     */
+    @Transactional(readOnly = true)
+    public MemberPage members(
+            UUID userId, UUID roomId, String query, String sort, String cursor, Integer limit) {
+        requireMember(roomId, userId);
+        String order = sort == null || sort.isBlank() ? SORT_JOINED : sort;
+        if (!order.equals(SORT_JOINED) && !order.equals(SORT_PHOTOS)) {
+            throw new ApiException(ErrorCode.VALIDATION, "정렬 방식이 올바르지 않아요.");
+        }
+        boolean byPhotos = order.equals(SORT_PHOTOS);
+        int pageSize = limit == null ? DEFAULT_PAGE_SIZE : Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
+
+        StringBuilder sql = new StringBuilder(MEMBER_SELECT).append(" WHERE true");
+        Map<String, Object> params = new HashMap<>();
+        params.put("roomId", roomId);
+        params.put("limit", pageSize + 1);
+        if (query != null && !query.isBlank()) {
+            sql.append(" AND strpos(lower(nickname), lower(:query)) > 0");
+            params.put(
+                    "query",
+                    Texts.requireText(query, SEARCH_MAX_LENGTH, "검색어는 " + SEARCH_MAX_LENGTH + "자까지예요."));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            MemberCursor after = MemberCursor.decode(cursor, order);
+            String later = "(joined_at, id) > (CAST(:cursorAt AS timestamptz), CAST(:cursorId AS uuid))";
+            if (byPhotos) {
+                sql.append(" AND (photo_count < :cursorCount OR (photo_count = :cursorCount AND " + later + "))");
+                params.put("cursorCount", after.photoCount());
+            } else {
+                sql.append(" AND " + later);
+            }
+            params.put("cursorAt", Db.ts(after.joinedAt()));
+            params.put("cursorId", after.id());
+        }
+        sql.append(byPhotos ? " ORDER BY photo_count DESC, joined_at, id" : " ORDER BY joined_at, id");
+        sql.append(" LIMIT :limit");
+
+        List<RoomDetailResponse.Member> members =
+                new ArrayList<>(jdbc.sql(sql.toString()).params(params).query(RoomService::mapMember).list());
+        String nextCursor = null;
+        if (members.size() > pageSize) {
+            members = members.subList(0, pageSize);
+            RoomDetailResponse.Member last = members.get(pageSize - 1);
+            nextCursor = new MemberCursor(last.photoCount(), last.joinedAt(), last.userId()).encode(order);
+        }
+        return new MemberPage(members, nextCursor);
+    }
+
+    /** Whether someone is kept out who was kicked after the room's usable link was made. */
+    public boolean inviteLinkPredatesKick(UUID roomId) {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM invites i
+                                         JOIN room_members m ON m.room_id = i.room_id AND m.kicked_at >= i.created_at
+                                        WHERE i.room_id = :roomId AND i.revoked_at IS NULL AND i.expires_at > :now)
+                        """)
+                .param("roomId", roomId)
+                .param("now", Db.ts(Db.now()))
+                .query(Boolean.class)
+                .single();
+    }
+
+    private static RoomDetailResponse.Member mapMember(ResultSet rs, int rowNum) throws SQLException {
+        return new RoomDetailResponse.Member(
+                Db.uuid(rs, "id"),
+                rs.getString("nickname"),
+                rs.getString("profile_color"),
+                Db.instant(rs, "joined_at"),
+                rs.getInt("photo_count"),
+                rs.getBoolean("is_creator"));
     }
 
     private RoomDetailResponse.Prepaid prepaid(
@@ -298,6 +393,34 @@ public class RoomService {
         }
     }
 
+    /** Only the room's creator, and only while a member, moderates the room. */
+    public void requireModerator(UUID roomId, UUID userId) {
+        requireMember(roomId, userId);
+        if (!isCreator(roomId, userId)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "방을 만든 사람만 할 수 있어요.");
+        }
+    }
+
+    /**
+     * Holds off a kick (or a leave) of this member until the caller's transaction ends, and
+     * refuses someone who is no member any more.
+     */
+    public void lockMembership(UUID roomId, UUID userId) {
+        boolean member = !jdbc.sql("""
+                        SELECT user_id FROM room_members
+                         WHERE room_id = :roomId AND user_id = :userId AND left_at IS NULL
+                           FOR SHARE
+                        """)
+                .param("roomId", roomId)
+                .param("userId", userId)
+                .query()
+                .listOfRows()
+                .isEmpty();
+        if (!member) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "이 방의 멤버만 볼 수 있어요.");
+        }
+    }
+
     public boolean isMember(UUID roomId, UUID userId) {
         return jdbc.sql("""
                         SELECT count(*) FROM room_members
@@ -359,5 +482,26 @@ public class RoomService {
                 Db.uuid(rs, "open_gathering_id"),
                 Db.instant(rs, "created_at"),
                 plan);
+    }
+
+    /** Position in a member list: the sort keys of the last member of the previous page. */
+    private record MemberCursor(int photoCount, Instant joinedAt, UUID id) {
+
+        String encode(String sort) {
+            String raw = sort + "|" + photoCount + "|" + joinedAt + "|" + id;
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+        }
+
+        static MemberCursor decode(String cursor, String sort) {
+            try {
+                String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|");
+                if (parts.length != 4 || !parts[0].equals(sort)) {
+                    throw new IllegalArgumentException("unexpected cursor shape");
+                }
+                return new MemberCursor(Integer.parseInt(parts[1]), Instant.parse(parts[2]), UUID.fromString(parts[3]));
+            } catch (RuntimeException e) {
+                throw new ApiException(ErrorCode.VALIDATION, "요청 형식이 올바르지 않아요.");
+            }
+        }
     }
 }

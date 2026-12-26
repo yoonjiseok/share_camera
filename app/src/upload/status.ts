@@ -65,6 +65,7 @@ const DROP_MESSAGES: Record<DroppedPhoto['reason'], string> = {
   window: '올릴 수 있는 기간이 지나 올리지 못했어요',
   decode: '이 브라우저에서 열 수 없는 사진이라 올리지 않았어요',
   refused: '방에서 받지 않아 올리지 못했어요',
+  left: '이 방의 멤버가 아니어서 올리지 못했어요',
 };
 
 // One line per reason, naming the photos: "IMG_1.HEIC 외 2장: …".

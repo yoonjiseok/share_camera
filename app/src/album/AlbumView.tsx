@@ -10,8 +10,8 @@ import { earliestLockExpiry, gridTiles, isViewable, limitSummary, tileKind, type
 import { PhotoViewer } from './PhotoViewer';
 import { saveMany } from './save';
 import { api } from '../api';
-import { errorMessage } from '../api/errors';
-import type { Photo, PhotoSort } from '../api/types';
+import { errorMessage, isRoomClosed } from '../api/errors';
+import type { Member, Photo, PhotoSort } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { OPEN_GATHERING_POLL_MS } from '../constants';
 import { gatheringCaption } from '../gathering/label';
@@ -20,6 +20,8 @@ import { importAvailability } from '../importing/deadline';
 import { pickFiles } from '../importing/pickFiles';
 import { setSelection } from '../importing/selection';
 import { dayOf, stillKept, windowState } from '../plan/dates';
+import { refreshRoom, removeInBatches } from '../room/remove';
+import { RoomClosed } from '../room/RoomClosed';
 import { Alert } from '../ui/alert';
 import {
   Banner,
@@ -71,6 +73,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const [menuOpen, setMenuOpen] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  // Who was picked in "친구 고르기", for the chip's name.
+  const [chosen, setChosen] = useState<Member | null>(null);
 
   // The album is behind the viewer then: reloading it would only shift what is being looked at.
   const viewing = viewerIndex !== null;
@@ -78,7 +82,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     queryKey: ['gathering', gatheringId],
     queryFn: () => api.getGathering(gatheringId),
     // No websockets: while the gathering is open and this album is on screen, reload periodically.
-    refetchInterval: (query) => (focused && query.state.data?.status === 'open' ? OPEN_GATHERING_POLL_MS : false),
+    refetchInterval: (query) =>
+      focused && !isRoomClosed(query.state.error) && query.state.data?.status === 'open' ? OPEN_GATHERING_POLL_MS : false,
   });
   const open = gathering.data?.status === 'open';
   const roomId = gathering.data?.roomId;
@@ -87,7 +92,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     queryFn: () => api.getRoom(roomId as string),
     enabled: roomId !== undefined,
     // Guests keep arriving at an event.
-    refetchInterval: (query) => (focused && asRoom && query.state.data?.prepaid ? OPEN_GATHERING_POLL_MS * 3 : false),
+    refetchInterval: (query) =>
+      focused && !isRoomClosed(query.state.error) && asRoom && query.state.data?.prepaid ? OPEN_GATHERING_POLL_MS * 3 : false,
   });
   const photos = useInfiniteQuery({
     queryKey: ['photos', gatheringId, { uploaderId, sort }],
@@ -95,7 +101,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: (query) =>
-      focused && open && !viewing && (query.state.data?.pages.length ?? 0) <= MAX_POLLED_PAGES
+      focused && !isRoomClosed(query.state.error) && open && !viewing && (query.state.data?.pages.length ?? 0) <= MAX_POLLED_PAGES
         ? OPEN_GATHERING_POLL_MS
         : false,
   });
@@ -120,6 +126,9 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   // Nothing left to view: the viewer must not come back when a photo arrives.
   if (viewerIndex !== null && viewable.length === 0 && !photos.isFetching) setViewerIndex(null);
 
+  if ([gathering.error, room.error, photos.error].some(isRoomClosed)) {
+    return <RoomClosed roomId={roomId} gatheringId={gatheringId} />;
+  }
   if (gathering.isPending || (roomId !== undefined && room.isPending)) return <Loading />;
   if (gathering.isError) {
     return <ErrorState message={errorMessage(gathering.error)} onRetry={() => void gathering.refetch()} />;
@@ -127,7 +136,10 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
 
   const detail = gathering.data;
   const summary = limitSummary(detail);
-  const members = room.data?.members ?? [];
+  // Few people: a chip each, and the preview holds all of them.
+  const members = room.data?.memberPreview ?? [];
+  // Only the room's creator may take out other people's photos.
+  const moderator = room.data?.createdByMe === true;
   const lockExpiry = earliestLockExpiry(all);
   const planStep = `/rooms/${detail.roomId}/plan` as const;
   const data = room.data;
@@ -144,8 +156,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   // Set after the room's subscription ended: existing photos are kept until then.
   const keptUntil = stillKept(data?.retentionUntil);
   const deletion = prepaid && data ? deletionNotice(data) : null;
-  const manyMembers = members.length > MAX_MEMBER_CHIPS;
-  const chosen = members.find((member) => member.userId === uploaderId);
+  const manyMembers = (room.data?.memberCount ?? 0) > MAX_MEMBER_CHIPS;
+  const picked = chosen && chosen.userId === uploaderId && uploaderId !== myId ? chosen : null;
   const earlier = asRoom ? (gatherings.data?.gatherings ?? []).filter((item) => item.id !== detail.id) : [];
   // Not rounded down: the grid runs edge to edge, so the three tiles must fill the width exactly.
   const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
@@ -173,33 +185,47 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     });
   }
 
+  // Own photos go one by one as before; with other people's among them, the creator's call
+  // takes them in batches.
+  async function removeSelected(targets: Photo[]) {
+    setWorking('앨범에서 빼는 중이에요');
+    let failed = 0;
+    if (targets.every((photo) => photo.mine)) {
+      for (const photo of targets) {
+        try {
+          await api.removePhoto(photo.id);
+        } catch {
+          failed += 1;
+        }
+      }
+    } else {
+      const result = await removeInBatches(
+        targets.map((photo) => photo.id),
+        (batch) => api.removeRoomPhotos(detail.roomId, batch),
+        (done, total) => setWorking(`앨범에서 빼는 중이에요 ${done} / ${total}`),
+      );
+      failed = targets.length - result.done;
+    }
+    setWorking(null);
+    setSelected(null);
+    refreshRoom(queryClient, detail.roomId);
+    if (failed > 0) Alert.alert(`${failed}장을 빼지 못했어요`, '잠시 뒤 다시 시도해 주세요.');
+  }
+
   function confirmRemove() {
+    if (working !== null) return;
     const count = selectedPhotos.length;
-    Alert.alert(`내 사진 ${count}장을 앨범에서 뺄까요?`, '모두의 앨범에서 사라지고 되돌릴 수 없어요. 내 휴대폰에 저장한 사진은 그대로예요.', [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '앨범에서 빼기',
-        style: 'destructive',
-        onPress: async () => {
-          setWorking('앨범에서 빼는 중이에요');
-          let failed = 0;
-          // Only photos the server marked as mine are sent; the server checks again.
-          for (const photo of selectedPhotos.filter((item) => item.mine)) {
-            try {
-              await api.removePhoto(photo.id);
-            } catch {
-              failed += 1;
-            }
-          }
-          setWorking(null);
-          setSelected(null);
-          void queryClient.invalidateQueries({ queryKey: ['photos', detail.id] });
-          void queryClient.invalidateQueries({ queryKey: ['gathering', detail.id] });
-          void queryClient.invalidateQueries({ queryKey: ['gatherings', detail.roomId] });
-          if (failed > 0) Alert.alert(`${failed}장을 빼지 못했어요`, '잠시 뒤 다시 시도해 주세요.');
-        },
-      },
-    ]);
+    const targets = selectedPhotos;
+    Alert.alert(
+      `${allMine ? '내 사진' : '사진'} ${count}장을 앨범에서 뺄까요?`,
+      allMine
+        ? '모두의 앨범에서 사라지고 되돌릴 수 없어요. 내 휴대폰에 저장한 사진은 그대로예요.'
+        : '친구가 올린 사진도 모두의 앨범에서 사라지고 서버에서 지워져요. 되돌릴 수 없어요.',
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '앨범에서 빼기', style: 'destructive', onPress: () => void removeSelected(targets) },
+      ],
+    );
   }
 
   function renderTile({ item, index }: { item: GridTile; index: number }) {
@@ -274,8 +300,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
               onPress={() => setUploaderId(myId)}
             />
             <Chip
-              label={chosen && chosen.userId !== myId ? (chosen.nickname ?? '새 친구') : '친구 고르기'}
-              selected={chosen !== undefined && chosen.userId !== myId}
+              label={picked ? (picked.nickname ?? '새 친구') : '친구 고르기'}
+              selected={picked !== null}
               onPress={() => setPicking(true)}
             />
           </>
@@ -451,7 +477,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
               {selectedPhotos.length}장 선택
             </Text>
             <Text numberOfLines={1} style={type.small}>
-              내가 찍은 사진만 뺄 수 있어요
+              {moderator ? '누구 사진이든 뺄 수 있어요' : '내가 찍은 사진만 뺄 수 있어요'}
             </Text>
           </View>
           <Button
@@ -466,7 +492,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
             title="앨범에서 빼기"
             size="md"
             style={{ paddingHorizontal: spacing.lg }}
-            disabled={!allMine || working !== null}
+            disabled={(moderator ? selectedPhotos.length === 0 : !allMine) || working !== null}
             onPress={confirmRemove}
           />
         </View>
@@ -540,12 +566,13 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
       {manyMembers && (
         <MemberPicker
           visible={picking}
-          members={members}
+          roomId={detail.roomId}
           counts={detail.uploaderCounts}
           myId={myId}
           selected={uploaderId}
-          onSelect={(userId) => {
-            setUploaderId(userId);
+          onSelect={(member) => {
+            setChosen(member);
+            setUploaderId(member.userId);
             setPicking(false);
           }}
           onClose={() => setPicking(false)}
@@ -556,13 +583,11 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
         <PhotoViewer
           photos={viewable}
           initialIndex={Math.max(0, viewerIndex)}
-          members={members}
+          uploaders={detail.uploaderCounts}
           myId={myId}
+          moderator={moderator}
           onClose={() => setViewerIndex(null)}
-          onChanged={() => {
-            void queryClient.invalidateQueries({ queryKey: ['photos', detail.id] });
-            void queryClient.invalidateQueries({ queryKey: ['gathering', detail.id] });
-          }}
+          onChanged={() => refreshRoom(queryClient, detail.roomId)}
         />
       )}
     </Screen>

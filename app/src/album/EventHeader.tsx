@@ -11,6 +11,7 @@ import { DateField } from '../plan/DateField';
 import { dayOf, ddayLabel, eventDay, koreanDay, lastUploadDay, nearCap, windowState } from '../plan/dates';
 import { validEventDate } from '../plan/PrepaidFields';
 import { photoCountText } from '../plan/wording';
+import { NewLinkSuggestion } from '../room/NewLinkSuggestion';
 import { Alert } from '../ui/alert';
 import { Avatar, Banner, Button, Chevron, Row, Sheet, SheetItem } from '../ui/components';
 import { PinHint } from '../ui/PinHint';
@@ -93,7 +94,7 @@ export function EventHeader({
           label={`참여 ${room.memberCount}명, 친구 초대하기`}
           onPress={() => router.push(`/rooms/${room.id}/invite`)}>
           <View style={{ flexDirection: 'row' }}>
-            {room.members.slice(0, 5).map((member, index) => (
+            {room.memberPreview.slice(0, 5).map((member, index) => (
               <View
                 key={member.userId}
                 style={{ marginLeft: index === 0 ? 0 : -8, borderRadius: 16, borderWidth: 2, borderColor: colors.surface }}>
@@ -119,6 +120,7 @@ export function EventHeader({
           <ShareRoomButton roomId={room.id} roomName={room.name} />
         </View>
       )}
+      {room.inviteLinkPredatesKick && <NewLinkSuggestion roomId={room.id} />}
       <PinHint />
 
       <Sheet visible={date !== null} title="행사 날짜 바꾸기" onClose={() => setDate(null)}>

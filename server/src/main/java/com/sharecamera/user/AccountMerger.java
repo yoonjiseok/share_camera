@@ -19,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * Rows that would collide are resolved as follows: one membership per room (earliest join;
  * in the room if either is), one live photo per gathering and file, one heart per photo, one
- * block per pair and no block of oneself.
+ * block per pair and no block of oneself. A kick from a room by either one holds for the
+ * merged participant, except in a room the account made itself: a creator is never kicked.
  */
 @Component
 public class AccountMerger {
@@ -46,10 +47,12 @@ public class AccountMerger {
         }
         mergePhotos(from, into, now);
         mergeMemberships(from, into);
+        removeUnfinishedWhereKicked(into, now);
         mergeHearts(from, into);
         mergeBlocks(from, into);
         update("UPDATE reports SET reporter_id = :into WHERE reporter_id = :from", from, into);
         update("UPDATE reports SET target_user_id = :into WHERE target_user_id = :from", from, into);
+        update("UPDATE photos SET removed_by = :into WHERE removed_by = :from", from, into);
         update("UPDATE rooms SET created_by = :into WHERE created_by = :from", from, into);
         update("UPDATE subscriptions SET payer_id = :into WHERE payer_id = :from", from, into);
         mergeProfile(from, into, now);
@@ -128,12 +131,22 @@ public class AccountMerger {
     }
 
     private void mergeMemberships(UUID from, UUID into) {
-        // Rooms both were in: earliest join; left only when both had left (then the later time).
+        // The account's own rooms never keep it out, whoever it was when it was kicked.
+        update("""
+                UPDATE room_members b SET kicked_at = NULL
+                  FROM rooms r
+                 WHERE b.user_id = :from AND r.id = b.room_id AND r.created_by = :into
+                """, from, into);
+        // Rooms both were in: earliest join; left only when both had left (then the later time),
+        // or when either was kicked, which then holds.
         update("""
                 UPDATE room_members a
                    SET joined_at = LEAST(a.joined_at, b.joined_at),
-                       left_at = CASE WHEN a.left_at IS NULL OR b.left_at IS NULL THEN NULL
-                                      ELSE GREATEST(a.left_at, b.left_at) END
+                       kicked_at = GREATEST(a.kicked_at, b.kicked_at),
+                       left_at = CASE
+                           WHEN a.kicked_at IS NULL AND b.kicked_at IS NULL
+                                AND (a.left_at IS NULL OR b.left_at IS NULL) THEN NULL
+                           ELSE GREATEST(a.left_at, b.left_at) END
                   FROM room_members b
                  WHERE a.user_id = :into AND b.user_id = :from AND b.room_id = a.room_id
                 """, from, into);
@@ -143,6 +156,20 @@ public class AccountMerger {
                    AND EXISTS (SELECT 1 FROM room_members a WHERE a.user_id = :into AND a.room_id = b.room_id)
                 """, from, into);
         update("UPDATE room_members SET user_id = :into WHERE user_id = :from", from, into);
+    }
+
+    /** Uploads still under way into a room that keeps the merged participant out are dropped. */
+    private void removeUnfinishedWhereKicked(UUID into, Instant now) {
+        jdbc.sql("""
+                        SELECT p.id FROM photos p
+                          JOIN room_members m ON m.room_id = p.room_id AND m.user_id = p.uploader_id
+                         WHERE p.uploader_id = :into AND p.status = 'pending' AND m.kicked_at IS NOT NULL
+                         ORDER BY p.gathering_id, p.id
+                        """)
+                .param("into", into)
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list()
+                .forEach(photoId -> photoRemover.removeRefused(photoId, into, PhotoRemover.REASON_KICKED, now));
     }
 
     private void mergeHearts(UUID from, UUID into) {

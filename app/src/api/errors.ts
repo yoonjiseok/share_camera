@@ -16,6 +16,7 @@ export class ApiError extends Error {
 const MESSAGES: Record<ApiError['code'], string> = {
   UNAUTHORIZED: '연결이 끊겼어요. 페이지를 새로고침해 주세요.',
   FORBIDDEN: '이 방의 멤버만 할 수 있어요.',
+  KICKED_FROM_ROOM: '방 만든 사람이 내보낸 방에는 다시 들어올 수 없어요.',
   NOT_FOUND: '찾을 수 없어요. 이미 사라졌을 수 있어요.',
   VALIDATION: '입력한 내용을 다시 확인해 주세요.',
   ROOM_FULL: '방 인원이 가득 찼어요.',
@@ -42,6 +43,11 @@ const MESSAGES: Record<ApiError['code'], string> = {
   UNKNOWN: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
   OTHER_PARTICIPANT: '다른 참여자로 바뀌었어요. 화면을 새로고침해 주세요.',
 };
+
+// The server no longer counts this participant as a member of the room (kicked, or left).
+export function isRoomClosed(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.code === 'FORBIDDEN';
+}
 
 // For answers where the server's own sentence says more than the code: which password rule,
 // how long a lock lasts.

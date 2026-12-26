@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -41,6 +42,17 @@ public class RoomController {
     public RoomDetailResponse detail(
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("roomId") UUID roomId) {
         return roomService.detail(userId, roomId);
+    }
+
+    @GetMapping("/v1/rooms/{roomId}/members")
+    public MemberPage members(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
+            @PathVariable("roomId") UUID roomId,
+            @RequestParam(name = "q", required = false) String query,
+            @RequestParam(name = "sort", required = false) String sort,
+            @RequestParam(name = "cursor", required = false) String cursor,
+            @RequestParam(name = "limit", required = false) Integer limit) {
+        return roomService.members(userId, roomId, query, sort, cursor, limit);
     }
 
     @PatchMapping("/v1/rooms/{roomId}")

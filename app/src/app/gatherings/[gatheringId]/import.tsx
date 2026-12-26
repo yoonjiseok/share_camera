@@ -4,10 +4,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../../../api';
-import { errorMessage } from '../../../api/errors';
+import { errorMessage, isRoomClosed } from '../../../api/errors';
 import { importAvailability } from '../../../importing/deadline';
 import { pickFiles } from '../../../importing/pickFiles';
 import { dayOf, windowState } from '../../../plan/dates';
+import { RoomClosed } from '../../../room/RoomClosed';
 import { getSelection, setSelection, subscribeSelection } from '../../../importing/selection';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../../ui/components';
 import { formatDateTime } from '../../../ui/format';
@@ -39,6 +40,9 @@ export default function ChoosePhotosScreen() {
     enabled: roomId !== undefined,
   });
 
+  if (isRoomClosed(gathering.error) || isRoomClosed(room.error)) {
+    return <RoomClosed roomId={roomId} gatheringId={gatheringId} />;
+  }
   if (gathering.isPending) return <Loading />;
   if (gathering.isError) {
     return <ErrorState message={errorMessage(gathering.error)} onRetry={() => void gathering.refetch()} />;

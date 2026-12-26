@@ -60,7 +60,8 @@ export type DroppedPhoto = {
   name: string;
   // 'window': the gathering no longer takes uploads. 'decode': the browser cannot open it.
   // 'refused': an event room's upload period or photo cap; `message` says which.
-  reason: 'window' | 'decode' | 'refused';
+  // 'left': no longer a member of the room (kicked, or left).
+  reason: 'window' | 'decode' | 'refused' | 'left';
   message?: string;
 };
 
@@ -100,6 +101,8 @@ export type QueueDeps = {
     // `userId`: the calls fail instead of going out under another participant's session.
     startUpload(gatheringId: string, body: UploadStartRequest, userId: string): Promise<UploadStart>;
     completeUpload(photoId: string, userId: string): Promise<Photo>;
+    // Rejects with 403 FORBIDDEN when the participant is no longer in the gathering's room.
+    checkAccess(gatheringId: string, userId: string): Promise<unknown>;
   };
   network: { online(): boolean };
   // Runs `task` while no other tab is sending.
@@ -151,6 +154,7 @@ const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
   UPLOAD_PERIOD_OVER: 'refused',
   ROOM_PHOTO_CAP: 'refused',
   UPLOADER_PHOTO_CAP: 'refused',
+  FORBIDDEN: 'left',
 };
 
 // A refusal (window over, caps, period) stays refused; everything else may be tried again.
@@ -314,7 +318,13 @@ export function createUploadQueue(deps: QueueDeps) {
       deps.files.put(started.uploads.thumbUrl, prepared.thumbKey, prepared.thumbMimeType),
       deps.files.put(started.uploads.previewUrl, prepared.previewKey, prepared.previewMimeType),
     ]);
-    await complete(started.photo.id, next.userId);
+    try {
+      await complete(started.photo.id, next.userId);
+    } catch (error) {
+      // The row is gone: either the photo was taken out, or the participant was.
+      if ((error as Failure).code === 'NOT_FOUND') await deps.api.checkAccess(next.gatheringId, next.userId);
+      throw error;
+    }
     return finish(next, true);
   }
 
@@ -352,7 +362,7 @@ export function createUploadQueue(deps: QueueDeps) {
     } else if (reason) {
       const { userId, gatheringId, name } = current;
       // The server's own sentence names the date or the cap that was reached.
-      const message = reason === 'decode' ? undefined : sentence;
+      const message = reason === 'decode' || reason === 'left' ? undefined : sentence;
       if (current.source === 'camera') {
         await change(id, { status: 'failed', errorCode: code, errorMessage: message });
       } else {

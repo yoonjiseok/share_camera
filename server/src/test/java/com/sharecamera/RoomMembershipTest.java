@@ -25,9 +25,9 @@ class RoomMembershipTest extends IntegrationTest {
         String roomId = created.body().get("id").asText();
         Response detail = get("/v1/rooms/" + roomId, owner.accessToken());
         assertThat(detail.status()).isEqualTo(200);
-        assertThat(detail.body().get("members")).hasSize(1);
-        assertThat(detail.body().get("members").get(0).get("userId").asText()).isEqualTo(owner.userId());
-        assertThat(detail.body().get("members").get(0).get("nickname").asText()).isEqualTo("방장");
+        assertThat(detail.body().get("memberPreview")).hasSize(1);
+        assertThat(detail.body().get("memberPreview").get(0).get("userId").asText()).isEqualTo(owner.userId());
+        assertThat(detail.body().get("memberPreview").get(0).get("nickname").asText()).isEqualTo("방장");
         assertThat(detail.body().get("openGathering").isNull()).isTrue();
 
         Response list = get("/v1/rooms", owner.accessToken());

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 
 import { api } from '../api';
-import { errorMessage } from '../api/errors';
+import { errorMessage, isRoomClosed } from '../api/errors';
 import type { Gathering } from '../api/types';
 import { Alert } from '../ui/alert';
 
@@ -29,6 +29,7 @@ export function useEndGathering() {
     onError: (error, gathering) => {
       // Probably ended by someone else or automatically: show the current state.
       refresh(gathering);
+      if (isRoomClosed(error)) return;
       Alert.alert('모임을 끝내지 못했어요', errorMessage(error));
     },
   });

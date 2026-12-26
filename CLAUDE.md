@@ -52,6 +52,7 @@ QR이나 링크를 열면 설치도 로그인도 없이 브라우저에서 방�
 | 내려받기 | 한 장, 여러 장, 모임 전체를 원본으로 받는다. 끝난 모임은 앨범과 방 화면에 "전체 저장" 버튼이 바로 보인다 |
 | 결제 | 선결제(한 번 결제)와 방 구독(월 정기결제). 결제 내역, 구독 해지, 환불 안내 |
 | 안내 배너 | 한도 임박, 잠긴 사진, 사진 삭제 예정을 화면 배너로 보여준다. 알림은 보내지 않는다 |
+| 방 관리 | 방 만든 사람은 다른 사람의 사진을 빼고(한 장, 여러 장, 한 사람의 사진 전부), 참여자를 내보낼 수 있다. 내보낸 사람은 그 방에 다시 들어오지 못한다 |
 | 신고·차단 | 사진 신고, 사용자 차단 |
 
 ### 만들지 않는 것
@@ -62,7 +63,7 @@ QR이나 링크를 열면 설치도 로그인도 없이 브라우저에서 방�
 - 푸시 알림, 카카오 알림톡, 문자, 이메일 발송
 - 동영상, 콜라주 자동 제작, 동시 촬영, 인화 주문
 - 얼굴 인식, 댓글, 필름 색감
-- 다른 사람이 올린 사진을 지우는 기능(방 만든 사람의 관리 권한은 "아직 정하지 않은 것" 참고)
+- 방 만든 사람이 아닌 멤버가 다른 사람의 사진을 지우는 기능
 - 방 밖에 공개되는 앨범 주소. 사진은 방에 들어온 사람만 본다
 
 ## 요금제 규칙
@@ -159,10 +160,10 @@ QR이나 링크를 열면 설치도 로그인도 없이 브라우저에서 방�
 | `refresh_tokens` | 브라우저 유지 토큰 | user_id, token_hash 유일(원문은 저장하지 않는다), expires_at, revoked_at |
 | `provider_unlinks` | 탈퇴 때 실패한 카카오 연결 해제 재시도 | user_id, provider, payload, attempts, next_attempt_at, done_at, gave_up_at |
 | `rooms` | 방 | name, created_by, plan(free/prepaid/subscription), prepaid_tier(small/medium/large), event_date(선결제 방의 행사 날짜, 한국 날짜), upload_from, upload_until(선결제 방의 올리기 기간), keep_until(선결제 방의 보관 마감), coverage_ended_at(구독이 끝난 시각), deleted_at |
-| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at |
+| `room_members` | 방 멤버 | PK (room_id, user_id). joined_at, left_at, kicked_at(방 만든 사람이 내보낸 시각. 값이 있으면 다시 들어오지 못한다) |
 | `invites` | 초대 코드 | room_id, code 유일, expires_at, revoked_at |
 | `gatherings` | 모임 | room_id, name, status(open/closed), limit_exempt, started_at, last_photo_at, ended_at, photo_count, is_event(선결제 방의 행사 모임, 방마다 하나). 방마다 open은 하나 |
-| `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/picker), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at. 빼지 않은 행에 (gathering_id, uploader_id, content_hash) 유일 |
+| `photos` | 사진 정보와 파일 경로 | gathering_id, room_id, uploader_id, status(pending/ready/removed), source(camera/picker), original_key, thumb_key, preview_key, content_hash, byte_size, width, height, mime_type, taken_at, uploaded_at, locked, lock_expires_at, heart_count, removed_at, removed_by(뺀 사람. 올린 사람 본인이거나 방 만든 사람). 빼지 않은 행에 (gathering_id, uploader_id, content_hash) 유일 |
 | `hearts` | 하트 | PK (photo_id, user_id) |
 | `storage_deletions` | 지울 파일 대기열 | object_key, reason, due_at, done_at |
 | `payments` | 결제 한 건(선결제, 구독의 매 회차) | room_id, payer_id, kind(prepaid/subscription), amount, provider_payment_id 유일, status(paid/cancelled/refunded), paid_at |
@@ -195,6 +196,8 @@ QR이나 링크를 열면 설치도 로그인도 없이 브라우저에서 방�
 | 구독 종료 | 해지를 요청하면 결제 기간 끝까지 유지한다. 기간이 끝나면 expired, 방은 free로 돌아가고 `coverage_ended_at`을 남긴다 |
 | 환불 | 결제 대행사에서 취소가 확인되면 `payments`를 refunded로 바꾼다. 방을 어떻게 할지는 미정이다 |
 | 방 나가기 | `left_at`을 남긴다. 올린 사진은 그대로 둔다 |
+| 방 만든 사람이 사진 빼기 | 방 만든 사람만 한다. 본인이 뺄 때와 같은 경로로 처리하고(removed, 파일 3개를 지울 대기열에, 무료 방의 잠금 풀기 규칙 포함) `removed_by`를 남긴다. 되돌릴 수 없다 |
+| 참여자 내보내기 | 방 만든 사람만 한다. 자기 자신은 내보낼 수 없다. `left_at`과 `kicked_at`을 남기고, 고르면 그 사람의 사진도 모두 뺀다. 내보낸 사람은 초대 링크로도 비밀번호로도 그 방에 다시 들어오지 못한다. 새 닉네임으로 다시 들어오는 것은 초대 링크를 새로 만들어 막는다 |
 | 탈퇴 | 올린 사진을 모두 빼고, 방에서 나가고, 카카오 식별값과 브라우저 유지 토큰과 비밀번호 해시를 지우고, 닉네임을 비운다. 카카오 연결을 끊는다. 실패하면 `provider_unlinks`에 남겨 1시간마다 다시 시도하고, 7일 뒤 포기하면서 운영자에게 알린다. 구독 중인 방이 있으면 먼저 해지하게 한다 |
 | 차단 | 차단한 사람의 앨범 목록에서 상대의 사진을 뺀다 |
 | 결제 알림 | `payment_events`에 먼저 쌓고, 같은 `provider_event_id`는 두 번 처리하지 않는다 |
@@ -234,7 +237,7 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 위치 기록: 서버에 올라가는 파일에 위치 정보가 남으면 안 된다. 브라우저가 올리기 전에 지운다(`app/src/importing/stripLocation.ts`). EXIF의 GPS뿐 아니라 XMP와 IPTC에 글자로 적힌 좌표와 지명(도시, 국가, 상세 위치)도 지운다. 사진 설명이나 제목에 자유롭게 적힌 지명은 대상이 아니다. 화질 손실 없이 지워야 하고, 지우지 못하면 올리지 않는다. 브라우저나 사진 선택 화면이 지워 준다고 가정하지 않는다.
 - 사진은 방 멤버만 본다. 파일 주소는 잠깐만 유효한 임시 주소로 내준다. 저장소를 공개로 열지 않는다.
 - 초대 링크를 가진 사람은 누구나 들어온다. 선결제 방처럼 큰 방에서는 링크가 퍼질 수 있으므로, 방 만든 사람이 링크를 다시 만들어 이전 링크를 막을 수 있어야 한다.
-- 올린 사람이 빼면 원본과 축소본을 모두 지운다.
+- 올린 사람이나 방 만든 사람이 빼면 원본과 축소본을 모두 지운다.
 - 받는 정보는 닉네임, 카카오 식별값(연결한 사람만), 결제 대행사가 준 결제 식별값과 정기결제용 값(암호화 저장)뿐이다. 주소록, 전화번호, 이메일을 받지 않는다.
 - 만 14세 이상만 쓴다.
 - 얼굴 인식을 넣지 않는다.
@@ -301,7 +304,6 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 무료 방을 계속 둘지, 무료 한도(100장, 10명, 30일)를 그대로 둘지
 - 결제 대행사(토스페이먼츠, 포트원 등)와 결제 수단. 사업자등록과 통신판매업 신고가 먼저 필요하다
 - 환불 규정. 환불되면 방을 바로 무료로 돌릴지, 사진을 어떻게 할지
-- 방 만든 사람의 관리 권한. 하객이 많은 선결제 방에서 방 만든 사람이 다른 사람의 사진을 빼거나 참여자를 내보낼 수 있게 할지. 지금은 누구도 남의 사진을 못 뺀다. 이 권한이 없으면 링크를 가진 사람이 닉네임을 바꿔 가며 30번쯤 참여해 방 전체 장수 한도를 채우는 것을 막을 수 없다
 - 되찾기용 비밀번호의 하루 시도 횟수 제한. 지금 규칙으로는 한 사람에게 하루 720번 시도할 수 있다
 - 선결제 방의 올리기가 시작된 뒤에도 행사 날짜를 옮길 수 있게 둘지. 지금은 행사 전날까지 옮길 수 있어 한 번 결제로 행사 두 번을 치를 수 있다
 - 무료 방에서 모임을 여러 번 열어 모임당 100장 한도를 피하는 것을 막을지
@@ -350,18 +352,21 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 
 - 방 종류(무료, 선결제, 구독), 종류별 인원 한도, 선결제 방(단계, 행사 날짜, 올리기 기간, 보관 기간, 안전 한도), 방 구독 상태(시작, 해지 요청, 만료와 유예)
 - 큰 방을 위한 앨범 격자와 멤버 목록의 부분 그리기, 멤버 검색
+- 방 관리: 방 만든 사람의 사진 빼기(한 장, 여러 장, 한 사람 전부), 참여자 내보내기와 취소, 나눠 받는 멤버 목록(검색, 사진 수 정렬)
 
 이 문서와 아직 다른 코드:
 
 - 실제 결제가 없다. 방 종류는 `local` 프로필의 개발용 주소로만 바뀌고, 배포판 화면에는 "결제 준비 중이에요"만 나온다. `payments`, `payment_events`, 정기결제용 값, 결제 대행사 연동, 구독 자동 갱신이 없다
 - 가격을 어디에도 표시하지 않는다(미정)
-- 멤버 목록 API가 한 번에 전부를 돌려준다. 300명 방에서 주기적으로 다시 불러온다
 
 알려진 문제:
 
 - 안드로이드 Chrome은 HEIC를 열지 못해 축소본을 만들 수 없다. 그런 사진은 안내와 함께 건너뛴다
 - 글꼴 약 12MB가 첫 화면을 늦춘다
 - 비밀번호 해시 계산이 미리보기 서버에서 3~5초 걸렸다. 배포 서버에서 재야 한다
+- 방 만든 사람이 탈퇴하거나 방을 나가면 그 방을 관리할 사람이 없다
+- 신고는 운영자에게만 간다. 방 만든 사람은 자기 방의 사진이 신고됐는지 모른다
+- 내보낸 사람이 초대 링크를 다시 열면 "방에 들어가기"가 보이고, 누른 뒤에야 거절된다
 - 한 행사장의 하객은 같은 공유기를 쓰므로 IP 기준 횟수 제한(되찾기 10분에 20번)을 함께 쓴다
 
 한 번도 확인되지 않은 것: 실제 휴대폰 브라우저에서의 동작 전부(기본 카메라 열기, 아이폰이 주는 원본 형식, 공유 시트 저장, 카카오톡 인앱 브라우저, 브라우저 저장소 용량), 외부 서비스 실제 호출(카카오, Cloudflare R2, 결제 대행사), 실제 배포와 DB 내보내기 실행.

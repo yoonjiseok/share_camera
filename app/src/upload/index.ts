@@ -14,7 +14,11 @@ export const uploadQueue = createUploadQueue({
   files,
   network,
   lock,
-  api,
+  api: {
+    startUpload: api.startUpload,
+    completeUpload: api.completeUpload,
+    checkAccess: api.getGathering,
+  },
   // Sorts in the order the photos were queued.
   newId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
   now: Date.now,

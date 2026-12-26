@@ -51,6 +51,13 @@ app:
     # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
     free-max-members: 10
     subscription-max-members: 30
+    # Members listed in a room's detail; the rest come from the paged member list.
+    member-preview-size: 8
+  moderation:
+    # Photo ids one removal call of the room's creator may name.
+    max-photos-per-request: 200
+    # "All photos of one person" is removed in transactions of this many.
+    removal-batch-size: 100
   invite:
     # Hypothesis value: invite link expiry.
     expiry: 7d

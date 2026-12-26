@@ -426,7 +426,7 @@ paths:
       operationId: getRoom
       responses:
         '200':
-          description: Room with members, the open gathering and the banner data.
+          description: Room with a member preview, the open gathering and the banner data.
           content:
             application/json:
               schema:
@@ -459,6 +459,230 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: 'Not a current member, or not the creator of a prepaid room (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/rooms/{roomId}/members:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      operationId: listMembers
+      summary: Current members, a page at a time (any member)
+      description: >
+        Cursor paging. A cursor belongs to the `sort` it came from (400 otherwise); keep `q`
+        the same while paging. With `sort=photos`, counts that change between two pages can
+        repeat or skip a member, so de-duplicate by `userId`.
+      parameters:
+        - name: q
+          in: query
+          description: Part of a nickname, case ignored, at most 20 characters.
+          schema:
+            type: string
+            maxLength: 20
+        - name: sort
+          in: query
+          description: '`joined`: earliest first. `photos`: most photos first, then earliest.'
+          schema:
+            type: string
+            enum: [joined, photos]
+            default: joined
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Values outside 1 to 100 are brought into that range.
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPage'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/rooms/{roomId}/photos/remove:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: removeRoomPhotos
+      summary: The room's creator takes out several photos (any uploader)
+      description: >
+        All or nothing: if one id is not a photo of this room, nothing is removed (404).
+        Photos already removed are passed over. 1 to 200 ids. Cannot be undone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemovePhotosRequest'
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemovedPhotos'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'Not a current member, or not the room''s creator (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: An id is not a photo of this room (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/rooms/{roomId}/members/{userId}/photos/remove:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: removeAllPhotosOfParticipant
+      summary: The room's creator takes out all of one participant's photos in this room
+      description: >
+        No body. Unfinished uploads are included. The participant may be a current member,
+        have left or be kicked. Works in batches: after a failure, call it again. Cannot be undone.
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemovedPhotos'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'Not a current member, or not the room''s creator (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Never a member of this room (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/rooms/{roomId}/members/{userId}/kick:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: kickParticipant
+      summary: The room's creator keeps a participant out ("내보내기")
+      description: >
+        The participant is no member from now on and cannot join this room again
+        (`KICKED_FROM_ROOM`). Their unfinished uploads are dropped; with `removePhotos` all their
+        photos go. Also works for someone who left. Repeating it is a success. Their sessions and
+        other rooms are not touched.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KickRequest'
+      responses:
+        '200':
+          description: Kicked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KickResult'
+        '400':
+          description: The creator named themselves (`VALIDATION`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'Not a current member, or not the room''s creator (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Never a member of this room (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: undoKick
+      summary: Undo a kick
+      description: >
+        The participant may join again through an invite; they are not put back into the room
+        and removed photos stay removed. Repeating it is a success.
+      responses:
+        '204':
+          description: Not kicked (any more).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'Not a current member, or not the room''s creator (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Never a member of this room (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/rooms/{roomId}/kicked:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      operationId: listKickedParticipants
+      summary: Who is kept out, latest first (creator only)
+      responses:
+        '200':
+          description: The kicked participants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KickedList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'Not a current member, or not the room''s creator (`FORBIDDEN`).'
           content:
             application/json:
               schema:
@@ -716,7 +940,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Age not confirmed (`AGE_NOT_CONFIRMED`).
+          description: >
+            Age not confirmed (`AGE_NOT_CONFIRMED`), or the room's creator kicked the caller
+            (`KICKED_FROM_ROOM`; a new link does not help).
           content:
             application/json:
               schema:
@@ -1007,14 +1233,17 @@ paths:
       - $ref: '#/components/parameters/PhotoId'
     delete:
       operationId: removePhoto
-      summary: Take out a photo the caller uploaded. It disappears for everyone and its files are deleted.
+      summary: Take out a photo. It disappears for everyone and its files are deleted.
+      description: >
+        The uploader, or the room's creator while a member. The uploader gets 404 for a photo
+        that is already gone; for the creator removing someone else's, that is a success (204).
       responses:
         '204':
           description: Removed.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Not the uploader (`FORBIDDEN`).
+          description: 'Neither the uploader nor the room''s creator as a member (`FORBIDDEN`).'
           content:
             application/json:
               schema:
@@ -1390,6 +1619,7 @@ components:
           enum:
             - UNAUTHORIZED
             - FORBIDDEN
+            - KICKED_FROM_ROOM
             - NOT_FOUND
             - VALIDATION
             - ROOM_FULL
@@ -1614,9 +1844,85 @@ components:
           items:
             $ref: '#/components/schemas/Room'
 
+    MemberPage:
+      type: object
+      required: [members, nextCursor]
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+        nextCursor:
+          type: [string, 'null']
+
+    RemovePhotosRequest:
+      type: object
+      required: [photoIds]
+      properties:
+        photoIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+
+    RemovedPhotos:
+      type: object
+      required: [removedCount]
+      properties:
+        removedCount:
+          type: integer
+          description: Photos this call removed, unfinished uploads included.
+
+    KickRequest:
+      type: object
+      properties:
+        removePhotos:
+          type: boolean
+          default: false
+
+    KickResult:
+      type: object
+      required: [removedPhotoCount, inviteLinkPredatesKick]
+      properties:
+        removedPhotoCount:
+          type: integer
+          description: 0 without `removePhotos`.
+        inviteLinkPredatesKick:
+          type: boolean
+          description: Suggest making a new invite link (`POST /v1/rooms/{roomId}/invites`).
+
+    KickedParticipant:
+      type: object
+      required: [userId, nickname, profileColor, kickedAt, photoCount]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        nickname:
+          type: [string, 'null']
+        profileColor:
+          type: [string, 'null']
+        kickedAt:
+          type: string
+          format: date-time
+        photoCount:
+          type: integer
+          description: Their photos still in this room.
+
+    KickedList:
+      type: object
+      required: [participants]
+      properties:
+        participants:
+          type: array
+          items:
+            $ref: '#/components/schemas/KickedParticipant'
+
     Member:
       type: object
-      required: [userId, nickname, profileColor, joinedAt]
+      required: [userId, nickname, profileColor, joinedAt, photoCount, isCreator]
       properties:
         userId:
           type: string
@@ -1629,13 +1935,19 @@ components:
         joinedAt:
           type: string
           format: date-time
+        photoCount:
+          type: integer
+          description: The member's photos in this room, locked ones included.
+        isCreator:
+          type: boolean
 
     RoomDetail:
       allOf:
         - $ref: '#/components/schemas/Room'
         - type: object
           required:
-            - members
+            - memberPreview
+            - inviteLinkPredatesKick
             - openGathering
             - lockedPhotos
             - photoDeletion
@@ -1648,9 +1960,11 @@ components:
             - coverageEndedAt
             - retentionUntil
           properties:
-            members:
+            memberPreview:
               type: array
-              description: Current members, in the order they joined.
+              description: >
+                The first 8 current members by join time, not all of them: `memberCount` is the
+                total and `GET /v1/rooms/{roomId}/members` lists them.
               items:
                 $ref: '#/components/schemas/Member'
             openGathering:
@@ -1708,6 +2022,12 @@ components:
               description: >
                 `coverageEndedAt` + 30 days: until then the existing photos stay
                 downloadable; after it the free retention applies.
+            inviteLinkPredatesKick:
+              type: boolean
+              description: >
+                Creator only (false for others): the usable invite link was made before a kick
+                that is still in force, so the kicked person could rejoin with it under a new
+                nickname.
 
     Plan:
       type: string
@@ -2019,11 +2339,16 @@ components:
 
     UploaderCount:
       type: object
-      required: [userId, count]
+      required: [userId, nickname, profileColor, count]
       properties:
         userId:
           type: string
           format: uuid
+        nickname:
+          type: [string, 'null']
+          description: Null for someone who withdrew. Names uploaders without the member list.
+        profileColor:
+          type: [string, 'null']
         count:
           type: integer
 

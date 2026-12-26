@@ -74,9 +74,10 @@ public class InviteService {
     /** Returns the room's usable invite, creating one if there is none. Never revokes. */
     @Transactional
     public InviteResponse current(UUID userId, UUID roomId) {
-        roomService.requireMember(roomId, userId);
         // Row lock so two members opening the invite screen together do not create two invites.
+        // Membership is asked under it: someone kicked meanwhile gets no link.
         roomService.lockRoom(roomId);
+        roomService.requireMember(roomId, userId);
 
         Optional<InviteResponse> existing = jdbc.sql("""
                         SELECT code, expires_at FROM invites
@@ -100,9 +101,10 @@ public class InviteService {
      */
     @Transactional
     public InviteResponse create(UUID userId, UUID roomId) {
-        roomService.requireMember(roomId, userId);
-        // The room lock keeps a change of plan or event date from missing the new link.
+        // The room lock keeps a change of plan or event date from missing the new link, and a
+        // kicked member from replacing the link the creator makes next.
         roomService.lockRoom(roomId);
+        roomService.requireMember(roomId, userId);
         if (plans.terms(roomId).prepaid() && !roomService.isCreator(roomId, userId)) {
             throw new ApiException(ErrorCode.FORBIDDEN, "선결제 방의 초대 링크는 방 만든 사람만 새로 만들 수 있어요.");
         }
@@ -217,7 +219,7 @@ public class InviteService {
 
     /**
      * Joins the invite's room. Already a member: returns the room unchanged.
-     * Left before: clears left_at. Enforces the member cap of the room's plan: every way into
+     * Left before: clears left_at. Kicked by the creator: refused. Enforces the member cap of the room's plan: every way into
      * a room goes through here.
      */
     @Transactional
@@ -232,16 +234,20 @@ public class InviteService {
             throw inviteInvalid();
         }
 
-        Optional<Boolean> membership = jdbc.sql("""
-                        SELECT left_at IS NULL AS active FROM room_members
+        record Membership(boolean active, boolean kicked) {}
+        Optional<Membership> membership = jdbc.sql("""
+                        SELECT left_at IS NULL AS active, kicked_at IS NOT NULL AS kicked FROM room_members
                          WHERE room_id = :roomId AND user_id = :userId
                         """)
                 .param("roomId", roomId)
                 .param("userId", userId)
-                .query((rs, n) -> rs.getBoolean("active"))
+                .query((rs, n) -> new Membership(rs.getBoolean("active"), rs.getBoolean("kicked")))
                 .optional();
-        if (membership.isPresent() && membership.get()) {
+        if (membership.isPresent() && membership.get().active()) {
             return roomService.getRoom(roomId);
+        }
+        if (membership.isPresent() && membership.get().kicked()) {
+            throw new ApiException(ErrorCode.KICKED_FROM_ROOM, "방 만든 사람이 내보낸 방에는 다시 들어올 수 없어요.");
         }
 
         Instant now = Db.now();

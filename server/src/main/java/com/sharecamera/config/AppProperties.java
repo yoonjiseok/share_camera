@@ -13,6 +13,7 @@ public record AppProperties(
         Auth auth,
         Pin pin,
         Room room,
+        Moderation moderation,
         Invite invite,
         Gathering gathering,
         Limit limit,
@@ -61,8 +62,20 @@ public record AppProperties(
     public record Pin(
             int iterations, int maxFailures, Duration lockout, int maxConcurrentHashes, Duration hashWait) {}
 
-    /** Member caps of free and subscribed rooms; a prepaid room's follows its tier. */
-    public record Room(int freeMaxMembers, int subscriptionMaxMembers) {}
+    /**
+     * Member caps of free and subscribed rooms; a prepaid room's follows its tier.
+     *
+     * @param memberPreviewSize members listed in a room's detail; the rest are paged
+     */
+    public record Room(int freeMaxMembers, int subscriptionMaxMembers, int memberPreviewSize) {}
+
+    /**
+     * The room creator's tools.
+     *
+     * @param maxPhotosPerRequest photo ids one removal call may name
+     * @param removalBatchSize photos removed per transaction when all of one person's go
+     */
+    public record Moderation(int maxPhotosPerRequest, int removalBatchSize) {}
 
     /**
      * @param maxPhotos safety cap of a prepaid room

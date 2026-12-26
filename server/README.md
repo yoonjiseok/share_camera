@@ -4,7 +4,7 @@ Spring Boot API for the photo-gathering website (temporary name `sharecamera`).
 The binding spec is `../CLAUDE.md`. The API contract is `openapi.yaml`; the web page generates its types from it.
 
 Scope: participants without login, the optional 6-digit password to come back, Kakao web login and
-linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out own photos, reports and
+linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out photos, the room creator's moderation, reports and
 blocks, room plans (free, prepaid, subscription) with their limits and member caps, rate
 limits, disconnecting Kakao on withdrawal, and the scheduled jobs. No payment provider is
 connected yet (see "Room plans").
@@ -79,6 +79,26 @@ Every change of a plan is a method of `plan.RoomPlanService`:
 A prepaid room stays prepaid. `activatePrepaid`, `startSubscription` and `renewSubscription` are what a
 confirmed payment will call. Until then only the `local` profile's dev endpoints reach them: **do not put them
 on a public endpoint without checking the payment with the provider.**
+
+## Room moderation
+
+The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; code in `moderation`).
+
+- **Photos**: `DELETE /v1/photos/{photoId}` (one), `POST /v1/rooms/{roomId}/photos/remove` (a list, all or
+  nothing), `POST /v1/rooms/{roomId}/members/{userId}/photos/remove` (all of one person, in batches, safe to
+  repeat). All go through `PhotoRemover`, like an uploader's own removal, and record `photos.removed_by`.
+- **Kick**: `POST` / `DELETE /v1/rooms/{roomId}/members/{userId}/kick`, list `GET /v1/rooms/{roomId}/kicked`.
+  A kick sets `room_members.left_at` and `kicked_at`, so every member check refuses the person at once.
+  Joining again answers 403 `KICKED_FROM_ROOM`; a Kakao merge keeps the kick, except in a room the account
+  created. Sessions are not revoked.
+- A kicked person can come back under a new nickname with a link they still have. The creator makes a new
+  link; `inviteLinkPredatesKick` says when to suggest it.
+- A creator who left the room cannot moderate until they join again. After the creator withdrew, nobody can
+  moderate the room: ownership is not transferred.
+- **Member list**: `RoomDetail.memberPreview` holds the first 8 members; `GET /v1/rooms/{roomId}/members`
+  pages through all of them (search, sort by join time or photo count).
+- Locks: user rows, then the room row (`FOR NO KEY UPDATE`), then gathering rows. Upload completion checks
+  membership again under the room lock; upload start holds the membership row.
 
 ## Uploads
 
@@ -156,6 +176,8 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.prepaid.max-photos` / `max-photos-per-uploader` (safety caps) | `10000` / `300` | `APP_PREPAID_MAXPHOTOS` / `APP_PREPAID_MAXPHOTOSPERUPLOADER` |
 | `app.prepaid.upload-days-before` / `upload-days-after` (Korean dates) | `1` / `15` | `APP_PREPAID_UPLOADDAYSBEFORE` / `APP_PREPAID_UPLOADDAYSAFTER` |
 | `app.prepaid.retention` (after the upload period) / `deletion-notice` | `90d` / `14d` | `APP_PREPAID_RETENTION` / `APP_PREPAID_DELETIONNOTICE` |
+| `app.room.member-preview-size` | `8` | `APP_ROOM_MEMBERPREVIEWSIZE` |
+| `app.moderation.max-photos-per-request` / `removal-batch-size` (not in `CLAUDE.md`) | `200` / `100` | `APP_MODERATION_MAXPHOTOSPERREQUEST` / `APP_MODERATION_REMOVALBATCHSIZE` |
 | `app.invite.expiry` | `7d` | `APP_INVITE_EXPIRY` |
 | `app.gathering.auto-close-after` | `3h` | `APP_GATHERING_AUTOCLOSEAFTER` |
 | `app.gathering.auto-close-check-interval` | `PT5M` | `APP_GATHERING_AUTOCLOSECHECKINTERVAL` |
@@ -340,6 +362,7 @@ in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the
 - `com.sharecamera.auth` — Kakao login and link, password recovery, sessions and the refresh cookie, bearer check, Kakao unlink
 - `com.sharecamera.user` — profile, guest creation, merging two participants (`AccountMerger`), withdrawal
 - `com.sharecamera.room`, `invite`, `gathering` — rooms, invite links and joining, gatherings
+- `com.sharecamera.moderation` — the room creator's tools: removing photos, kicking participants
 - `com.sharecamera.photo` — upload flow, album, hearts, removal (`PhotoRemover` is the only code that removes photos), daily jobs
 - `com.sharecamera.storage` — presigned URLs, file check and copy, the file deletion job (the only code that deletes files)
 - `com.sharecamera.plan` — room plans: rules and caps (`RoomPlans`), every change of a plan (`RoomPlanService`), expiry

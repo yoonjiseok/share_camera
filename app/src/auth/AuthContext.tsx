@@ -3,6 +3,7 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 
 import { api, setSessionHandlers } from '../api';
 import type { JoinRequest, KakaoRequest, Room, UpdateMeRequest, User } from '../api/types';
+import { enterWithoutSession } from '../invite/enter';
 import { uploadQueue } from '../upload';
 
 type AuthState =
@@ -92,8 +93,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void load();
       },
       join: async (code, body) => {
-        const result = await api.joinAsGuest(code, body);
-        adopt(result.user);
+        const result = await enterWithoutSession(api, code, body);
+        if (result.user) adopt(result.user);
         return result.room;
       },
       recover: async (code, userId, pin) => {

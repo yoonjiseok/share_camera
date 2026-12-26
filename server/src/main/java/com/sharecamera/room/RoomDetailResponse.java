@@ -7,9 +7,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Room fields plus members, the open gathering, the plan and what the banners need, as one
+ * Room fields plus a preview of the members, the open gathering, the plan and what the banners need, as one
  * flat JSON object.
  *
+ * @param memberPreview the first members by join time; memberCount says how many there are and
+ *     GET /v1/rooms/{roomId}/members lists them all
  * @param lockedPhotos the room's locked photos; null when there are none
  * @param photoDeletion the next photos that will be deleted: by the free retention, or at a
  *     prepaid room's keep-until; null in a subscribed room and while there are none
@@ -21,6 +23,8 @@ import java.util.UUID;
  * @param subscription null unless the plan is subscription
  * @param coverageEndedAt when the room's subscription ended; null otherwise
  * @param retentionUntil until then the photos of a room whose subscription ended are kept
+ * @param inviteLinkPredatesKick for the creator only: the usable invite link is older than a
+ *     kick, so whoever was kicked may come back with it under a new nickname
  */
 public record RoomDetailResponse(
         UUID id,
@@ -30,7 +34,7 @@ public record RoomDetailResponse(
         UUID openGatheringId,
         Instant createdAt,
         String plan,
-        List<Member> members,
+        List<Member> memberPreview,
         GatheringResponse openGathering,
         LockedPhotos lockedPhotos,
         PhotoDeletion photoDeletion,
@@ -41,9 +45,12 @@ public record RoomDetailResponse(
         Prepaid prepaid,
         Subscription subscription,
         Instant coverageEndedAt,
-        Instant retentionUntil) {
+        Instant retentionUntil,
+        boolean inviteLinkPredatesKick) {
 
-    public record Member(UUID userId, String nickname, String profileColor, Instant joinedAt) {}
+    /** @param photoCount the member's photos in this room */
+    public record Member(
+            UUID userId, String nickname, String profileColor, Instant joinedAt, int photoCount, boolean isCreator) {}
 
     /** @param expiresAt when the first of them is deleted */
     public record LockedPhotos(int count, Instant expiresAt) {}

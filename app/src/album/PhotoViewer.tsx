@@ -5,8 +5,9 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { api } from '../api';
-import { errorMessage } from '../api/errors';
-import type { HeartState, Member, Photo } from '../api/types';
+import { ApiError, errorMessage, isRoomClosed } from '../api/errors';
+import type { HeartState, Photo, UploaderCount } from '../api/types';
+import { uploaderOf } from '../room/members';
 import { Alert } from '../ui/alert';
 import { Avatar, IconButton, Sheet, SheetItem } from '../ui/components';
 import { formatDateTime } from '../ui/format';
@@ -29,15 +30,19 @@ type Props = {
   // Photos this user can open, in album order.
   photos: Photo[];
   initialIndex: number;
-  members: Member[];
+  // The gathering's uploaders, for their names.
+  uploaders: UploaderCount[];
   myId: string;
+  // The room's creator may take out anyone's photo.
+  moderator: boolean;
   onClose: () => void;
   // Asks the album to reload (after a photo was removed, or a user was blocked).
   onChanged: () => void;
 };
 
-// Full-screen photo viewer: heart, save the original, remove my photo, report, block.
-export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onChanged }: Props) {
+// Full-screen photo viewer: heart, save the original, remove my photo, report, block, and for
+// the room's creator, remove someone else's photo.
+export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, onClose, onChanged }: Props) {
   const queryClient = useQueryClient();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { width, height } = size;
@@ -66,9 +71,16 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
   if (!photo) return null;
   const menu = opened?.photoId === photo.id ? opened.kind : null;
 
-  const uploader = members.find((member) => member.userId === photo.uploaderId);
-  const uploaderName = photo.uploaderId === myId ? '나' : (uploader?.nickname ?? '나간 친구');
+  const uploader = uploaderOf(uploaders, photo.uploaderId, myId);
+  const uploaderName = uploader.name;
   const heart = hearts[photo.id] ?? { hearted: photo.hearted, heartCount: photo.heartCount };
+
+  // Taken out meanwhile (by its uploader or the room's creator), or the room closed to us:
+  // nothing to tell. The reload moves on to the neighbour.
+  function failed(title: string, error: unknown) {
+    if (isRoomClosed(error) || (error instanceof ApiError && error.code === 'NOT_FOUND')) onChanged();
+    else Alert.alert(title, errorMessage(error));
+  }
 
   async function toggleHeart() {
     const next = { hearted: !heart.hearted, heartCount: heart.heartCount + (heart.hearted ? -1 : 1) };
@@ -79,27 +91,34 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       void queryClient.invalidateQueries({ queryKey: ['photos', photo.gatheringId] });
     } catch (error) {
       setHearts((current) => ({ ...current, [photo.id]: heart }));
-      Alert.alert('하트를 누르지 못했어요', errorMessage(error));
+      failed('하트를 누르지 못했어요', error);
     }
   }
 
   function confirmRemove() {
-    Alert.alert('이 사진을 앨범에서 뺄까요?', '모두의 앨범에서 사라지고 되돌릴 수 없어요. 내 휴대폰에 저장한 사진은 그대로예요.', [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '앨범에서 빼기',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.removePhoto(photo.id);
-            onChanged();
-            if (photos.length <= 1) onClose();
-          } catch (error) {
-            Alert.alert('빼지 못했어요', errorMessage(error));
-          }
+    setMenu(null);
+    Alert.alert(
+      photo.mine ? '이 사진을 앨범에서 뺄까요?' : `${uploaderName}님의 사진 1장을 뺄까요?`,
+      photo.mine
+        ? '모두의 앨범에서 사라지고 되돌릴 수 없어요. 내 휴대폰에 저장한 사진은 그대로예요.'
+        : '모두의 앨범에서 사라지고 서버에서 지워져요. 되돌릴 수 없어요.',
+      [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '앨범에서 빼기',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.removePhoto(photo.id);
+              onChanged();
+              if (photos.length <= 1) onClose();
+            } catch (error) {
+              failed('빼지 못했어요', error);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   }
 
   async function report(reason: string) {
@@ -108,7 +127,7 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       await api.reportPhoto(photo.id, reason);
       Alert.alert('신고했어요', '운영자가 확인할게요.');
     } catch (error) {
-      Alert.alert('신고하지 못했어요', errorMessage(error));
+      failed('신고하지 못했어요', error);
     }
   }
 
@@ -138,7 +157,7 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       <SafeAreaView style={styles.screen}>
         <View style={styles.top}>
           <IconButton name="close" label="닫기" color={colors.nightText} onPress={onClose} />
-          <Avatar nickname={uploader?.nickname ?? null} color={uploader?.profileColor ?? null} size={28} />
+          <Avatar nickname={uploader.nickname} color={uploader.profileColor} size={28} />
           <View style={{ flex: 1, marginLeft: spacing.xs }}>
             <Text numberOfLines={1} style={[type.bodyMedium, { fontSize: 14, lineHeight: 20 }, { color: colors.nightText }]}>
               {uploaderName}
@@ -234,6 +253,7 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       <Sheet visible={menu === 'more'} onClose={() => setMenu(null)}>
         <SheetItem title="이 사진 신고하기" icon="flag" onPress={() => setMenu({ kind: 'report', photoId: photo.id })} />
         <SheetItem title={`${uploaderName}님 차단하기`} icon="block" danger onPress={confirmBlock} />
+        {moderator && <SheetItem title="이 사진 빼기" icon="trash" danger onPress={confirmRemove} />}
       </Sheet>
       <Sheet visible={menu === 'report'} title="어떤 문제가 있나요?" onClose={() => setMenu(null)}>
         {REPORT_REASONS.map((reason) => (
