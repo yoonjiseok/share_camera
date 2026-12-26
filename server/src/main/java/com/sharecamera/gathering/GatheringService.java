@@ -58,8 +58,8 @@ public class GatheringService {
                 ? null
                 : Texts.requireName(name, NAME_MAX_LENGTH, "모임 이름은 1~" + NAME_MAX_LENGTH + "자로 입력해 주세요.");
 
-        // Serialize starts within a room so "is one open?", "is this the first?" and the
-        // default name are judged consistently.
+        // Serialize starts within a room so "is one open?" and the default name are judged
+        // consistently.
         roomService.lockRoom(roomId);
         // Asked under the lock: someone kicked meanwhile starts nothing.
         roomService.requireMember(roomId, userId);
@@ -84,23 +84,15 @@ public class GatheringService {
         }
         // Taken under the room lock: the start that waited is stamped when it happens.
         Instant now = Db.now();
-        // The room's first gathering has no photo limit.
-        boolean isFirst = jdbc.sql("SELECT count(*) FROM gatherings WHERE room_id = :roomId")
-                        .param("roomId", roomId)
-                        .query(Integer.class)
-                        .single()
-                == 0;
-
         UUID id = UuidV7.generate();
         try {
             jdbc.sql("""
                             INSERT INTO gatherings (id, room_id, name, status, limit_exempt, started_at, photo_count)
-                            VALUES (:id, :roomId, :name, 'open', :limitExempt, :now, 0)
+                            VALUES (:id, :roomId, :name, 'open', false, :now, 0)
                             """)
                     .param("id", id)
                     .param("roomId", roomId)
                     .param("name", gatheringName)
-                    .param("limitExempt", isFirst)
                     .param("now", Db.ts(now))
                     .update();
         } catch (DuplicateKeyException e) {

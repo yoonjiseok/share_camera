@@ -7,8 +7,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sharecamera.auth.KakaoLoginClient;
 import com.sharecamera.auth.ProviderAccountClient;
 import com.sharecamera.common.ApiException;
+import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.RateLimiter;
+import com.sharecamera.payment.PaymentService;
+import com.sharecamera.payment.PaymentService.Purchase;
+import com.sharecamera.payment.PaymentService.VerifiedPayment;
+import com.sharecamera.payment.Prices;
 import com.sharecamera.plan.RoomPlanService;
 import com.sharecamera.report.OperatorNotifier;
 import java.net.URI;
@@ -268,6 +273,12 @@ public abstract class IntegrationTest {
     protected RoomPlanService planService;
 
     @Autowired
+    protected PaymentService paymentService;
+
+    @Autowired
+    protected Prices prices;
+
+    @Autowired
     protected RecordingOperatorNotifier operatorNotices;
 
     @Autowired
@@ -438,12 +449,20 @@ public abstract class IntegrationTest {
                 .isEqualTo(200);
     }
 
-    /** The room's first gathering has no limit; this opens a second one, to which the free limit applies. */
+    /**
+     * A new gathering of a free room, to which the free limit applies (also the room's first),
+     * whether or not one was already started today.
+     */
     protected String startLimitedGathering(Session member, String roomId) throws Exception {
         aDayPasses(roomId);
-        endGathering(member, startGathering(member, roomId));
-        aDayPasses(roomId);
         return startGathering(member, roomId);
+    }
+
+    /** What a gathering opened before the first one lost its exemption still carries. */
+    protected void exemptFromLimit(String gatheringId) {
+        jdbc.sql("UPDATE gatherings SET limit_exempt = true WHERE id = :id")
+                .param("id", UUID.fromString(gatheringId))
+                .update();
     }
 
     /**
@@ -595,15 +614,38 @@ public abstract class IntegrationTest {
         return LocalDate.now(TestClock.SEOUL).plusDays(daysFromToday);
     }
 
-    /** What a confirmed first subscription payment does. */
-    protected void subscribe(String roomId) {
-        Instant now = Instant.now();
-        planService.startSubscription(creatorOf(roomId), UUID.fromString(roomId), now.plusSeconds(30 * 86400), now);
+    /** What a confirmed first subscription payment does. Returns the payment's id. */
+    protected UUID subscribe(String roomId) {
+        Instant now = Db.now();
+        return paymentService.apply(
+                new VerifiedPayment(
+                        Purchase.SUBSCRIPTION_START,
+                        creatorOf(roomId),
+                        UUID.fromString(roomId),
+                        null,
+                        null,
+                        now.plusSeconds(30 * 86400),
+                        prices.subscriptionMonthly(),
+                        "test-" + UUID.randomUUID(),
+                        now),
+                now);
     }
 
-    /** What a confirmed prepaid payment does. */
-    protected void prepay(String roomId, String tier, LocalDate eventDate) {
-        planService.activatePrepaid(creatorOf(roomId), UUID.fromString(roomId), tier, eventDate, Instant.now());
+    /** What a confirmed prepaid payment does. Returns the payment's id. */
+    protected UUID prepay(String roomId, String tier, LocalDate eventDate) {
+        Instant now = Db.now();
+        return paymentService.apply(
+                new VerifiedPayment(
+                        Purchase.PREPAID,
+                        creatorOf(roomId),
+                        UUID.fromString(roomId),
+                        tier,
+                        eventDate,
+                        null,
+                        prices.prepaid(tier),
+                        "test-" + UUID.randomUUID(),
+                        now),
+                now);
     }
 
     /** The event gathering of a prepaid room. */

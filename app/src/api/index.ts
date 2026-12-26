@@ -18,6 +18,8 @@ import type {
   KakaoRequest,
   OriginalUrl,
   PaidSubscription,
+  Payment,
+  PaymentPage,
   Photo,
   PhotoPage,
   PhotoSort,
@@ -161,8 +163,11 @@ export const api = {
   setBlocked: (userId: string, blocked: boolean) =>
     client.request<void>(blocked ? 'PUT' : 'DELETE', `/v1/blocks/${id(userId)}`),
 
-  // The numbers of each plan. There are no prices yet.
+  // The prices and numbers of each plan.
   getPlans: () => client.request<Plans>('GET', '/v1/plans'),
+  // The caller's own payments, newest first.
+  listMyPayments: (cursor?: string) =>
+    client.request<PaymentPage>('GET', `/v1/me/payments${queryString({ cursor })}`),
   // Subscriptions the caller pays for, rooms they have left included.
   listMySubscriptions: () =>
     client.request<{ subscriptions: PaidSubscription[] }>('GET', '/v1/me/subscriptions'),
@@ -172,8 +177,8 @@ export const api = {
     client.request<RoomDetail>('PUT', `/v1/rooms/${id(roomId)}/event-date`, { body: { eventDate } }),
 };
 
-// Plan changes without a payment, which only a server with the "local" profile has. There is
-// no payment provider yet, so a production export has no way to change a plan: it is null
+// Plan changes and refunds without a payment, which only a server with the "local" profile
+// has. There is no payment provider yet, so a production export has no way to do either: it is null
 // there and the addresses are stripped from the bundle.
 export const devPlans = __DEV__
   ? {
@@ -181,5 +186,6 @@ export const devPlans = __DEV__
         client.request<RoomDetail>('POST', `/v1/dev/rooms/${id(roomId)}/prepaid`, { body: { tier, eventDate } }),
       startSubscription: (roomId: string) =>
         client.request<RoomDetail>('POST', `/v1/dev/rooms/${id(roomId)}/subscription`),
+      refund: (paymentId: string) => client.request<Payment>('POST', `/v1/dev/payments/${id(paymentId)}/refund`),
     }
   : null;

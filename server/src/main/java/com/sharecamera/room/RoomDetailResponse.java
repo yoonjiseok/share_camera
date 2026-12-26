@@ -1,6 +1,7 @@
 package com.sharecamera.room;
 
 import com.sharecamera.gathering.GatheringResponse;
+import com.sharecamera.payment.Payment;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -29,6 +30,8 @@ import java.util.UUID;
  * @param gatheringStartBlock why not, as the error code a start would answer:
  *     GATHERING_ALREADY_OPEN, PREPAID_GATHERING_FIXED or FREE_ROOM_DAILY_LIMIT; null if they may
  * @param nextGatheringStartAt with FREE_ROOM_DAILY_LIMIT, when the next one can be started
+ * @param payment the payment the room's plan rests on, with whether it can be refunded; null
+ *     for everyone but its payer
  */
 public record RoomDetailResponse(
         UUID id,
@@ -53,7 +56,8 @@ public record RoomDetailResponse(
         boolean inviteLinkPredatesKick,
         boolean canStartGathering,
         String gatheringStartBlock,
-        Instant nextGatheringStartAt) {
+        Instant nextGatheringStartAt,
+        Payment payment) {
 
     /** @param photoCount the member's photos in this room */
     public record Member(

@@ -17,7 +17,7 @@ class RoomMembershipTest extends IntegrationTest {
         assertThat(created.status()).isEqualTo(200);
         assertThat(created.body().get("name").asText()).isEqualTo("주말 모임");
         assertThat(created.body().get("memberCount").asInt()).isEqualTo(1);
-        assertThat(created.body().get("maxMembers").asInt()).isEqualTo(10);
+        assertThat(created.body().get("maxMembers").asInt()).isEqualTo(6);
         assertThat(created.body().get("plan").asText()).isEqualTo("free");
         assertThat(created.body().get("openGatheringId").isNull()).isTrue();
         assertThat(created.body().get("createdAt").asText()).isNotBlank();

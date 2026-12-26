@@ -6,9 +6,11 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { api, devPlans } from '../../../api';
 import { errorMessage, isRoomClosed, serverMessage } from '../../../api/errors';
 import type { Plan, PrepaidTier } from '../../../api/types';
+import { refundSummary } from '../../../plan/payments';
 import { PrepaidFields, validEventDate } from '../../../plan/PrepaidFields';
+import { reloadAfterPlanChange } from '../../../plan/reload';
 import { usePlans } from '../../../plan/usePlans';
-import { comparisonRows, KINDS, kindGains, PLAN_NAMES } from '../../../plan/wording';
+import { comparisonRows, KINDS, kindGains, PLAN_NAMES, VAT_NOTE } from '../../../plan/wording';
 import { RoomClosed } from '../../../room/RoomClosed';
 import { Alert } from '../../../ui/alert';
 import { Button, ErrorState, Header, Loading, Screen } from '../../../ui/components';
@@ -46,10 +48,7 @@ export default function PlanScreen() {
       else if (kind === 'subscription') await devPlans.startSubscription(roomId);
     },
     onSuccess: () => {
-      // Locked photos open and the limits change: reload what shows them.
-      for (const key of ['room', 'rooms', 'gathering', 'gatherings', 'photos', 'invite', 'mySubscriptions']) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
+      reloadAfterPlanChange(queryClient);
       done();
     },
     onError: (error) => Alert.alert('방 종류를 바꾸지 못했어요', serverMessage(error)),
@@ -120,6 +119,9 @@ export default function PlanScreen() {
               ))}
             </View>
           ))}
+          {plans.data.vatIncluded && (
+            <Text style={[type.small, { marginTop: spacing.sm, textAlign: 'right' }]}>가격은 {VAT_NOTE}</Text>
+          )}
         </View>
 
         <View style={{ paddingHorizontal: GUTTER, gap: spacing.xs }}>
@@ -134,6 +136,19 @@ export default function PlanScreen() {
         {changing && selected === 'prepaid' && (
           <View style={{ paddingHorizontal: GUTTER }}>
             <PrepaidFields plans={plans.data} tier={tier} eventDate={eventDate} onTier={setTier} onDate={setEventDate} />
+          </View>
+        )}
+
+        {createdByMe && (
+          <View style={{ paddingHorizontal: GUTTER, gap: spacing.xs, alignItems: 'flex-start' }}>
+            <Text style={type.small}>{refundSummary(plans.data)}</Text>
+            <Button
+              title="결제 내역"
+              variant="text"
+              size="sm"
+              style={{ marginLeft: -spacing.md }}
+              onPress={() => router.push('/payments')}
+            />
           </View>
         )}
       </ScrollView>

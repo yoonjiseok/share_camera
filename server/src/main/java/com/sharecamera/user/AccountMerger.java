@@ -55,6 +55,7 @@ public class AccountMerger {
         update("UPDATE photos SET removed_by = :into WHERE removed_by = :from", from, into);
         update("UPDATE rooms SET created_by = :into WHERE created_by = :from", from, into);
         update("UPDATE subscriptions SET payer_id = :into WHERE payer_id = :from", from, into);
+        update("UPDATE payments SET payer_id = :into WHERE payer_id = :from", from, into);
         mergeProfile(from, into, now);
     }
 

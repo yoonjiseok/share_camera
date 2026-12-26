@@ -6,25 +6,27 @@ import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.room.RoomService;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Every change of a room's plan (CLAUDE.md "선결제", "구독 시작", "구독 갱신", "구독 종료").
  *
- * <p>No payment provider is chosen yet. {@link #activatePrepaid}, {@link #startSubscription}
- * and {@link #renewSubscription} are what a confirmed payment will call; until then only the
- * {@code local} profile's dev controller reaches them. Never expose them on a public endpoint
- * without that confirmation.
+ * <p>{@link #activatePrepaid}, {@link #startSubscription} and {@link #renewSubscription} are
+ * reached through {@code payment.PaymentService#apply}, which records what was paid, and the
+ * two refund endings through {@code PaymentService#refund}. Never expose any of them on an
+ * endpoint of their own.
  *
  * <p>Transitions: free to prepaid, free to subscription, subscription to free (the paid
- * period is over). A prepaid room stays prepaid. A subscribed room cannot become prepaid
- * until its subscription ended.
+ * period is over, or refunded), prepaid to free (refunded only). A prepaid room cannot change
+ * its tier. A subscribed room cannot become prepaid until its subscription ended.
  *
  * <p>Lock order everywhere: user row, room row, gathering rows. Upload completion holds the
  * room row too, so a plan never changes under a photo that is being judged.
@@ -43,12 +45,14 @@ public class RoomPlanService {
     private final RoomService roomService;
     private final RoomPlans plans;
     private final AppProperties.Subscription config;
+    private final Duration linkExpiry;
 
     public RoomPlanService(JdbcClient jdbc, RoomService roomService, RoomPlans plans, AppProperties properties) {
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.plans = plans;
         this.config = properties.subscription();
+        this.linkExpiry = properties.invite().expiry();
     }
 
     /**
@@ -57,9 +61,10 @@ public class RoomPlanService {
      * until the upload period ends.
      *
      * @param payerId the room's creator
+     * @return number of locked photos that were unlocked
      */
     @Transactional
-    public void activatePrepaid(UUID payerId, UUID roomId, String tier, LocalDate eventDate, Instant now) {
+    public int activatePrepaid(UUID payerId, UUID roomId, String tier, LocalDate eventDate, Instant now) {
         lockAsCreator(payerId, roomId);
         RoomPlans.Terms terms = plans.terms(roomId);
         if (terms.prepaid()) {
@@ -106,8 +111,9 @@ public class RoomPlanService {
                 .param("name", EVENT_GATHERING_NAME)
                 .param("now", Db.ts(now))
                 .update();
-        unlockAll(roomId);
+        int unlocked = unlockAll(roomId);
         moveInvites(roomId, window.keepUntil(), now);
+        return unlocked;
     }
 
     /**
@@ -145,9 +151,10 @@ public class RoomPlanService {
      * the room has no photo limit while it is subscribed.
      *
      * @param payerId the room's creator
+     * @return number of locked photos that were unlocked
      */
     @Transactional
-    public void startSubscription(UUID payerId, UUID roomId, Instant periodEnd, Instant now) {
+    public int startSubscription(UUID payerId, UUID roomId, Instant periodEnd, Instant now) {
         lockAsCreator(payerId, roomId);
         RoomPlans.Terms terms = plans.terms(roomId);
         if (terms.prepaid()) {
@@ -171,7 +178,7 @@ public class RoomPlanService {
         jdbc.sql("UPDATE rooms SET plan = 'subscription', coverage_ended_at = NULL WHERE id = :id")
                 .param("id", roomId)
                 .update();
-        unlockAll(roomId);
+        return unlockAll(roomId);
     }
 
     /**
@@ -302,6 +309,54 @@ public class RoomPlanService {
         return true;
     }
 
+    /**
+     * The prepaid payment was refunded, unused: the event gathering is closed and becomes an
+     * ordinary one (a later purchase opens its own), the room is free with its usual link
+     * expiry. No photo is changed: the free limit applies to new uploads only. The caller
+     * holds the room and gathering locks.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void endPrepaidByRefund(UUID roomId, Instant now) {
+        jdbc.sql("""
+                        UPDATE gatherings
+                           SET status = 'closed', is_event = false,
+                               ended_at = CASE WHEN status = 'open' THEN :now ELSE ended_at END
+                         WHERE room_id = :roomId AND is_event
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .update();
+        // The coverage end starts the same grace as after a subscription: the free retention
+        // must not delete, the night after a refund, what the plan was keeping.
+        jdbc.sql("""
+                        UPDATE rooms
+                           SET plan = 'free', prepaid_tier = NULL, event_date = NULL, upload_from = NULL,
+                               upload_until = NULL, keep_until = NULL, coverage_ended_at = :now
+                         WHERE id = :id AND plan = 'prepaid'
+                        """)
+                .param("now", Db.ts(now))
+                .param("id", roomId)
+                .update();
+        // A free room's link lasts from when it was made. Dead links stay dead.
+        jdbc.sql("""
+                        UPDATE invites SET expires_at = created_at + make_interval(secs => :seconds)
+                         WHERE room_id = :roomId AND revoked_at IS NULL AND expires_at > :now
+                        """)
+                .param("seconds", (double) linkExpiry.toSeconds())
+                .param("roomId", roomId)
+                .param("now", Db.ts(now))
+                .update();
+    }
+
+    /**
+     * A subscription payment was refunded: the subscription ends at once, not at its period
+     * end. No photo is changed. The caller holds the room and gathering locks.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void endSubscriptionByRefund(UUID roomId, Instant now) {
+        expire(roomId, null, now);
+    }
+
     /** Locks the payer and the room; refuses anyone but the room's creator. */
     private void lockAsCreator(UUID userId, UUID roomId) {
         // The user row lock keeps a withdrawal from passing while its payment is being applied.
@@ -383,15 +438,16 @@ public class RoomPlanService {
                 .update();
     }
 
-    private void lockGatherings(UUID roomId) {
+    /** After the room lock, as everywhere. */
+    public void lockGatherings(UUID roomId) {
         jdbc.sql("SELECT id FROM gatherings WHERE room_id = :roomId ORDER BY id FOR UPDATE")
                 .param("roomId", roomId)
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
     }
 
-    private void unlockAll(UUID roomId) {
-        jdbc.sql("UPDATE photos SET locked = false, lock_expires_at = NULL WHERE room_id = :roomId AND locked")
+    private int unlockAll(UUID roomId) {
+        return jdbc.sql("UPDATE photos SET locked = false, lock_expires_at = NULL WHERE room_id = :roomId AND locked")
                 .param("roomId", roomId)
                 .update();
     }

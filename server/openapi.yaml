@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.7.0
+  version: 0.9.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -358,7 +358,8 @@ paths:
   /v1/plans:
     get:
       operationId: getPlans
-      summary: The numbers of each plan (caps, periods). There are no prices yet.
+      summary: Prices and numbers of each plan (caps, periods). Public.
+      security: []
       responses:
         '200':
           description: The plans.
@@ -366,6 +367,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Plans'
+
+  /v1/me/payments:
+    get:
+      operationId: listMyPayments
+      summary: >
+        The caller's own payments, newest first, each with whether it can be refunded.
+        Nobody else's are ever shown.
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: 1 to 100, default 20.
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: A page. May be empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/Validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -1529,6 +1556,62 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /v1/dev/rooms/{roomId}/subscription/renew:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    post:
+      operationId: devRenewSubscription
+      summary: >
+        LOCAL PREVIEW ONLY. Records a payment for one more period (30 days) of the
+        subscription in force. No body. Creator only.
+      responses:
+        '200':
+          description: The room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Nothing to renew, or cancelled (`PLAN_CHANGE_NOT_ALLOWED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/dev/payments/{paymentId}/refund:
+    parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: devRefundPayment
+      summary: >
+        LOCAL PREVIEW ONLY. Refunds the caller's own payment: the room is free at once,
+        no photo is changed. No body.
+        Calling it again changes nothing.
+      responses:
+        '200':
+          description: The refunded payment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Not refundable (`REFUND_NOT_ALLOWED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1653,6 +1736,8 @@ components:
             - ALREADY_SUBSCRIBED
             - EVENT_DATE_LOCKED
             - SUBSCRIPTION_ACTIVE
+            - PAYMENT_AMOUNT_MISMATCH
+            - REFUND_NOT_ALLOWED
             - RECOVERY_BLOCKED
             - FREE_ROOM_DAILY_LIMIT
             - RATE_LIMITED
@@ -1977,6 +2062,7 @@ components:
             - canStartGathering
             - gatheringStartBlock
             - nextGatheringStartAt
+            - payment
           properties:
             memberPreview:
               type: array
@@ -2059,6 +2145,81 @@ components:
               description: >
                 With `FREE_ROOM_DAILY_LIMIT`, when the next one can be started (the next
                 midnight in Korea); otherwise null.
+            payment:
+              description: >
+                The payment the room's plan rests on, with whether it can be refunded. Null for
+                everyone but its payer, and in a room nobody paid for.
+              oneOf:
+                - $ref: '#/components/schemas/Payment'
+                - type: 'null'
+
+    Payment:
+      type: object
+      required:
+        - paymentId
+        - roomId
+        - roomName
+        - kind
+        - tier
+        - amount
+        - paidAt
+        - status
+        - refundedAt
+        - refundable
+        - refundReason
+        - refundDeadline
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        kind:
+          type: string
+          enum: [prepaid, subscription]
+        tier:
+          description: The prepaid tier bought; null for a subscription.
+          oneOf:
+            - $ref: '#/components/schemas/PrepaidTier'
+            - type: 'null'
+        amount:
+          type: integer
+          description: KRW, VAT included.
+        paidAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [paid, cancelled, refunded]
+        refundedAt:
+          type: [string, 'null']
+          format: date-time
+        refundable:
+          type: boolean
+        refundReason:
+          type: [string, 'null']
+          enum: [ALREADY_REFUNDED, NOT_IN_FORCE, PHOTOS_UNLOCKED, PHOTO_UPLOADED, PERIOD_OVER, null]
+          description: >
+            Why it cannot be refunded; null when it can. `PHOTOS_UNLOCKED`: the payment
+            opened at least one locked photo.
+        refundDeadline:
+          type: [string, 'null']
+          format: date-time
+          description: A subscription payment's last moment for a refund; null for prepaid.
+
+    PaymentPage:
+      type: object
+      required: [payments, nextCursor]
+      properties:
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+        nextCursor:
+          type: [string, 'null']
 
     Plan:
       type: string
@@ -2162,20 +2323,35 @@ components:
 
     Plans:
       type: object
-      required: [free, prepaid, subscription]
+      required: [currency, vatIncluded, free, prepaid, subscription]
       properties:
+        currency:
+          type: string
+          description: Of every price (`KRW`).
+        vatIncluded:
+          type: boolean
         free:
           type: object
-          required: [maxMembers, photosPerGathering, photoRetentionDays, lockRetentionDays]
+          required:
+            - maxMembers
+            - photosPerGathering
+            - photoRetentionDays
+            - lockRetentionDays
+            - gatheringStartsPerDay
+            - limitWarningAt
           properties:
             maxMembers:
               type: integer
             photosPerGathering:
               type: integer
-              description: Not applied to the room's first gathering.
             photoRetentionDays:
               type: integer
             lockRetentionDays:
+              type: integer
+            gatheringStartsPerDay:
+              type: integer
+              description: Gatherings that can be started per Korean day.
+            limitWarningAt:
               type: integer
         prepaid:
           type: object
@@ -2185,11 +2361,13 @@ components:
               type: array
               items:
                 type: object
-                required: [tier, maxMembers]
+                required: [tier, maxMembers, price]
                 properties:
                   tier:
                     $ref: '#/components/schemas/PrepaidTier'
                   maxMembers:
+                    type: integer
+                  price:
                     type: integer
             maxPhotos:
               type: integer
@@ -2204,12 +2382,17 @@ components:
               description: Days after the upload period during which photos are kept.
         subscription:
           type: object
-          required: [maxMembers, graceDays]
+          required: [maxMembers, graceDays, monthlyPrice, refundDays]
           properties:
             maxMembers:
               type: integer
             graceDays:
               type: integer
+            monthlyPrice:
+              type: integer
+            refundDays:
+              type: integer
+              description: An unused period can be refunded this long after it was paid.
 
     EventDateRequest:
       type: object

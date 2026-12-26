@@ -5,6 +5,7 @@ import { spacing, type } from '../ui/theme';
 import { ChoiceRow } from './ChoiceRow';
 import { DateField } from './DateField';
 import { EVENT_DATE_FIXED, koreanDay } from './dates';
+import { priceText, VAT_NOTE } from './wording';
 
 // What an event room needs to know: how many people, and which day.
 export function PrepaidFields({
@@ -23,11 +24,12 @@ export function PrepaidFields({
   return (
     <View style={{ gap: spacing.xxl }}>
       <View accessibilityRole="radiogroup">
-        <Text style={type.label}>인원</Text>
+        <Text style={type.label}>{plans.vatIncluded ? `인원 · ${VAT_NOTE}` : '인원'}</Text>
         {plans.prepaid.tiers.map((option) => (
           <ChoiceRow
             key={option.tier}
             title={`${option.maxMembers}명까지`}
+            price={priceText(option.price)}
             selected={tier === option.tier}
             onPress={() => onTier(option.tier)}
           />

@@ -3,6 +3,7 @@ package com.sharecamera.plan;
 import com.sharecamera.auth.AuthInterceptor;
 import com.sharecamera.common.Db;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.payment.Prices;
 import com.sharecamera.room.RoomDetailResponse;
 import com.sharecamera.room.RoomService;
 import java.time.LocalDate;
@@ -32,20 +33,28 @@ public class PlanController {
     private final PlansResponse plans;
 
     public PlanController(
-            RoomPlanService planService, RoomService roomService, RoomPlans rules, AppProperties properties) {
+            RoomPlanService planService,
+            RoomService roomService,
+            RoomPlans rules,
+            Prices prices,
+            AppProperties properties) {
         this.planService = planService;
         this.roomService = roomService;
         AppProperties.Limit limit = properties.limit();
         AppProperties.Prepaid prepaid = properties.prepaid();
         this.plans = new PlansResponse(
+                "KRW",
+                true,
                 new PlansResponse.Free(
                         rules.memberCap(RoomPlans.FREE, null),
                         limit.freePhotosPerGathering(),
                         (int) limit.freeRetention().toDays(),
-                        (int) limit.lockedRetention().toDays()),
+                        (int) limit.lockedRetention().toDays(),
+                        limit.freeGatheringStartsPerDay(),
+                        limit.approachingAt()),
                 new PlansResponse.Prepaid(
                         List.of(RoomPlans.TIER_SMALL, RoomPlans.TIER_MEDIUM, RoomPlans.TIER_LARGE).stream()
-                                .map(tier -> new PlansResponse.Tier(tier, rules.tierCap(tier)))
+                                .map(tier -> new PlansResponse.Tier(tier, rules.tierCap(tier), prices.prepaid(tier)))
                                 .toList(),
                         prepaid.maxPhotos(),
                         prepaid.maxPhotosPerUploader(),
@@ -54,7 +63,9 @@ public class PlanController {
                         (int) prepaid.retention().toDays()),
                 new PlansResponse.Subscription(
                         rules.memberCap(RoomPlans.SUBSCRIPTION, null),
-                        (int) properties.subscription().grace().toDays()));
+                        (int) properties.subscription().grace().toDays(),
+                        prices.subscriptionMonthly(),
+                        (int) properties.refund().subscriptionWindow().toDays()));
     }
 
     @GetMapping("/v1/plans")

@@ -16,6 +16,9 @@ class BannerTest extends IntegrationTest {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String first = startGathering(owner, roomId);
+        assertThat(get("/v1/gatherings/" + first, owner.accessToken()).body().get("limitWarningAt").asInt())
+                .isEqualTo(80);
+        exemptFromLimit(first);
         assertThat(get("/v1/gatherings/" + first, owner.accessToken()).body().get("limitWarningAt").isNull())
                 .isTrue();
         endGathering(owner, first);

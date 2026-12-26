@@ -153,7 +153,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const importing = prepaid ? (phase === 'during' ? 'open' : phase === 'after' ? 'ended' : 'notYet') : importAvailability(detail);
   const countOf = (userId: string) => detail.uploaderCounts.find((entry) => entry.userId === userId)?.count;
   const subscribed = data?.plan === 'subscription';
-  // Set after the room's subscription ended: existing photos are kept until then.
+  // Set after the room's plan ended (subscription over, or refunded): photos are kept until then.
   const keptUntil = stillKept(data?.retentionUntil);
   const deletion = prepaid && data ? deletionNotice(data) : null;
   const manyMembers = (room.data?.memberCount ?? 0) > MAX_MEMBER_CHIPS;
@@ -336,7 +336,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     <Banner
       tone="neutral"
       title={`${dayOf(keptUntil)}까지 보관돼요`}
-      message="구독이 끝났어요. 그 뒤에는 무료 보관 규칙이 적용돼요"
+      message="무료 방으로 돌아왔어요. 그 뒤에는 무료 보관 규칙이 적용돼요"
       action="방 종류 보기"
       onAction={() => router.push(planStep)}
     />

@@ -12,14 +12,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 
-/** Member caps per plan: free 10, subscription 30, prepaid 50 / 150 / 300 by tier. */
+/** Member caps per plan: free 6, subscription 30, prepaid 50 / 150 / 300 by tier. */
 class MemberCapTest extends IntegrationTest {
 
     @Test
-    void aFreeRoomTakesTenByEveryWayIn() throws Exception {
+    void aFreeRoomTakesSixByEveryWayIn() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
-        seedMembers(roomId, 8);
+        seedMembers(roomId, 4);
 
         takesExactlyOneMore(owner, roomId);
         Session late = newUser("늦은 사람");
@@ -39,7 +39,7 @@ class MemberCapTest extends IntegrationTest {
 
         Response room = get("/v1/rooms/" + roomId, owner.accessToken());
         assertThat(room.body().get("memberCount").asInt()).isEqualTo(30);
-        assertThat(room.body().get("maxMembers").asInt()).isEqualTo(10);
+        assertThat(room.body().get("maxMembers").asInt()).isEqualTo(6);
         assertThat(room.body().get("memberPreview").size()).isEqualTo(8);
         assertThat(get("/v1/rooms/" + roomId + "/members?limit=100", owner.accessToken()).body().get("members").size())
                 .isEqualTo(30);
@@ -61,7 +61,7 @@ class MemberCapTest extends IntegrationTest {
     void joiningTogetherAtTheCapLetsOnlyOneIn() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
-        seedMembers(roomId, 8);
+        seedMembers(roomId, 4);
         String code = createInvite(owner, roomId);
 
         ExecutorService pool = Executors.newFixedThreadPool(6);
@@ -84,7 +84,7 @@ class MemberCapTest extends IntegrationTest {
 
         assertThat(statuses).filteredOn(status -> status == 200).hasSize(1);
         assertThat(statuses).filteredOn(status -> status == 409).hasSize(5);
-        assertThat(members(roomId)).isEqualTo(10);
+        assertThat(members(roomId)).isEqualTo(6);
     }
 
     /** With one seat left a guest gets in and the next one does not. */

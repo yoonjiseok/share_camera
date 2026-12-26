@@ -6,8 +6,8 @@ The binding spec is `../CLAUDE.md`. The API contract is `openapi.yaml`; the web 
 Scope: participants without login, the optional 6-digit password to come back, Kakao web login and
 linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out photos, the room creator's moderation, reports and
 blocks, room plans (free, prepaid, subscription) with their limits and member caps, rate
-limits, disconnecting Kakao on withdrawal, and the scheduled jobs. No payment provider is
-connected yet (see "Room plans").
+limits, disconnecting Kakao on withdrawal, payment records and refunds, and the scheduled jobs. No
+payment provider is connected yet (see "Room plans" and "Payments and refunds").
 
 Photo files never pass through this server. The browser uploads to and downloads from the storage
 with short-lived presigned URLs; the server keeps the information and decides who may see what.
@@ -84,9 +84,41 @@ completion holds too, so a completion and a date change cannot both win.
 Every gathering whose `started_at` falls on that Asia/Seoul date counts, also one started while the room was
 subscribed. `RoomDetail` says so in advance (`canStartGathering`, `gatheringStartBlock`, `nextGatheringStartAt`).
 
-A prepaid room stays prepaid. `activatePrepaid`, `startSubscription` and `renewSubscription` are what a
-confirmed payment will call. Until then only the `local` profile's dev endpoints reach them: **do not put them
-on a public endpoint without checking the payment with the provider.**
+A prepaid room cannot change its tier, up or down: paying again answers 409 `PLAN_CHANGE_NOT_ALLOWED`. It
+becomes free again only through a refund. **Do not put these methods on an endpoint**; they are reached
+through `payment.PaymentService`.
+
+No new gathering is `limit_exempt`, a room's first one included; gatherings opened with the exemption keep it.
+
+## Payments and refunds
+
+Table `payments` (`V12`, `V13`): one row per prepaid purchase or subscription period, with
+`unlocked_photo_count`, the locked photos it opened. Prices are settings
+(`app.price.*`) and `GET /v1/plans` (public) shows them.
+
+**The seam for the payment provider** (not chosen) is `payment.PaymentService`:
+
+- `apply(VerifiedPayment, now)`: call only after asking the provider itself for status and amount. It refuses
+  an amount other than the configured price (409 `PAYMENT_AMOUNT_MISMATCH`), is applied once per
+  `provider_payment_id`, and records the row and changes the room in one transaction. `purchase` is
+  `PREPAID`, `SUBSCRIPTION_START` or `SUBSCRIPTION_RENEWAL` (refused after a cancellation or expiry).
+  **When it throws, nothing was recorded: the charge has to be cancelled at the provider.**
+- `refund(paymentId, now)`: decides (`RefundPolicy`) and applies under the locks user row, room row,
+  gathering rows. Safe to call twice. 409 `REFUND_NOT_ALLOWED` otherwise. An integration has to settle how
+  this and the provider's cancellation stay together (cancel first, and a photo may arrive in between).
+
+A full refund only, and only before use: prepaid while no photo was ever completed in the event gathering
+(taken out ones count); a subscription period within 7 days of paying and with no photo completed in the room
+since. A payment that opened at least one locked photo counts as used and is never refunded
+(`PHOTOS_UNLOCKED`); the number is what the unlocking changed, in the payment's own transaction.
+Only the latest period of the subscription in force. A refund makes the room free at once (event
+gathering closed and made an ordinary one, so a later purchase opens its own; subscription expired), sets
+`coverage_ended_at` so the free retention waits the 30-day grace and gives invite links their free expiry
+again. It deletes and locks nothing; the free limit applies to new uploads.
+
+The payer sees `payment` on `GET /v1/rooms/{roomId}` and `GET /v1/me/payments`; nobody else does. Rows of a
+withdrawn participant keep amounts and the provider's payment id; nothing else in them points to the person
+beyond the user id.
 
 ## Room moderation
 
@@ -185,13 +217,15 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.storage.max-original-bytes` / `max-thumb-bytes` / `max-preview-bytes` | `52428800` / `1048576` / `5242880` | `APP_STORAGE_MAXORIGINALBYTES` / `APP_STORAGE_MAXTHUMBBYTES` / `APP_STORAGE_MAXPREVIEWBYTES` |
 | `app.jobs.history-retention` (dead refresh tokens, finished file deletions) | `30d` | `APP_JOBS_HISTORYRETENTION` |
 | `app.http.max-body-bytes` | `65536` | `APP_HTTP_MAXBODYBYTES` |
-| `app.room.free-max-members` / `subscription-max-members` | `10` / `30` | `APP_ROOM_FREEMAXMEMBERS` / `APP_ROOM_SUBSCRIPTIONMAXMEMBERS` |
+| `app.room.free-max-members` / `subscription-max-members` | `6` / `30` | `APP_ROOM_FREEMAXMEMBERS` / `APP_ROOM_SUBSCRIPTIONMAXMEMBERS` |
 | `app.prepaid.small-max-members` / `medium-max-members` / `large-max-members` | `50` / `150` / `300` | `APP_PREPAID_SMALLMAXMEMBERS` / `APP_PREPAID_MEDIUMMAXMEMBERS` / `APP_PREPAID_LARGEMAXMEMBERS` |
 | `app.prepaid.max-photos` / `max-photos-per-uploader` (safety caps) | `10000` / `300` | `APP_PREPAID_MAXPHOTOS` / `APP_PREPAID_MAXPHOTOSPERUPLOADER` |
 | `app.prepaid.upload-days-before` / `upload-days-after` (Korean dates) | `1` / `15` | `APP_PREPAID_UPLOADDAYSBEFORE` / `APP_PREPAID_UPLOADDAYSAFTER` |
 | `app.prepaid.retention` (after the upload period) / `deletion-notice` | `90d` / `14d` | `APP_PREPAID_RETENTION` / `APP_PREPAID_DELETIONNOTICE` |
 | `app.room.member-preview-size` | `8` | `APP_ROOM_MEMBERPREVIEWSIZE` |
 | `app.moderation.max-photos-per-request` / `removal-batch-size` (not in `CLAUDE.md`) | `200` / `100` | `APP_MODERATION_MAXPHOTOSPERREQUEST` / `APP_MODERATION_REMOVALBATCHSIZE` |
+| `app.price.prepaid-small` / `prepaid-medium` / `prepaid-large` / `subscription-monthly` (KRW, VAT included) | `4900` / `9900` / `19900` / `2900` | `APP_PRICE_PREPAIDSMALL` / `APP_PRICE_PREPAIDMEDIUM` / `APP_PRICE_PREPAIDLARGE` / `APP_PRICE_SUBSCRIPTIONMONTHLY` |
+| `app.refund.subscription-window` | `7d` | `APP_REFUND_SUBSCRIPTIONWINDOW` |
 | `app.invite.expiry` | `7d` | `APP_INVITE_EXPIRY` |
 | `app.gathering.auto-close-after` | `3h` | `APP_GATHERING_AUTOCLOSEAFTER` |
 | `app.gathering.auto-close-check-interval` | `PT5M` | `APP_GATHERING_AUTOCLOSECHECKINTERVAL` |
@@ -271,7 +305,10 @@ machine. The server runs with the Spring profile `local`, which adds:
   - `PUT /v1/dev/rooms/{roomId}/prepaid/event-date` `{"eventDate": "YYYY-MM-DD"}`: any date, past ones included,
     to see before / during / after the upload period and the deletion notice (nightly jobs still run at 04:00)
   - `POST /v1/dev/rooms/{roomId}/subscription`: subscribes for 30 days
+  - `POST /v1/dev/rooms/{roomId}/subscription/renew`: pays 30 days more
   - `POST /v1/dev/rooms/{roomId}/subscription/expire`: ends it now
+  - `POST /v1/dev/payments/{paymentId}/refund`: refunds the caller's own payment
+  The switches to prepaid or subscribed record a payment row (`dev-<uuid>`) at the configured price.
 
 **Never start a deployed server with the `local` profile: it lets anyone log in as anyone.** Without the profile
 these do not exist (a test checks this). All ports below are bound to `127.0.0.1` only.
@@ -381,6 +418,7 @@ in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the
 - `com.sharecamera.photo` — upload flow, album, hearts, removal (`PhotoRemover` is the only code that removes photos), daily jobs
 - `com.sharecamera.storage` — presigned URLs, file check and copy, the file deletion job (the only code that deletes files)
 - `com.sharecamera.plan` — room plans: rules and caps (`RoomPlans`), every change of a plan (`RoomPlanService`), expiry
+- `com.sharecamera.payment` — prices, payments, refunds (`PaymentService` is the seam for a provider)
 - `com.sharecamera.backup` — beta database export
 - `com.sharecamera.report`, `block` — reports (operator is notified at once) and blocks
 - `com.sharecamera.local` — local preview helpers, active only with the Spring profile `local`

@@ -346,13 +346,13 @@ class ModerationTest extends HardeningSupport {
         Session creator = newUser("방장");
         String roomId = createRoom(creator, "꽉 찬 방");
         Session guest = newGuest("하객", roomId, creator);
-        seedMembers(roomId, 8);
+        seedMembers(roomId, 4);
         String code = createInvite(creator, roomId);
-        assertError(asResponse(joinRequest(code, "열한 번째")), 409, "ROOM_FULL");
+        assertError(asResponse(joinRequest(code, "일곱 번째")), 409, "ROOM_FULL");
 
         kick(creator, roomId, guest.userId(), false);
 
-        assertThat(joinRequest(code, "열한 번째").getStatus()).isEqualTo(200);
+        assertThat(joinRequest(code, "일곱 번째").getStatus()).isEqualTo(200);
     }
 
     @Test

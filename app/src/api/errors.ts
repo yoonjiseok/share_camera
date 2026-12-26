@@ -35,6 +35,8 @@ const MESSAGES: Record<ApiError['code'], string> = {
   PREPAID_GATHERING_FIXED: '행사 방은 모임을 따로 시작하거나 끝내지 않아요.',
   PLAN_CHANGE_NOT_ALLOWED: '지금은 방 종류를 바꿀 수 없어요.',
   ALREADY_SUBSCRIBED: '이미 구독 중인 방이에요.',
+  PAYMENT_AMOUNT_MISMATCH: '결제 금액이 요금과 달라요.',
+  REFUND_NOT_ALLOWED: '지금은 환불할 수 없는 결제예요.',
   EVENT_DATE_LOCKED: '사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요.',
   SUBSCRIPTION_ACTIVE: '결제 중인 방이 있어요. 구독을 먼저 해지해 주세요.',
   RECOVERY_BLOCKED: '비밀번호를 너무 많이 틀렸어요. 내일 다시 시도해 주세요.',

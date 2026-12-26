@@ -122,6 +122,7 @@ function RootStack() {
         <Stack.Screen name="gatherings/[gatheringId]/index" />
         <Stack.Screen name="gatherings/[gatheringId]/import" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="payments" />
       </Stack.Protected>
       <Stack.Protected guard={signedIn && needsOnboarding}>
         <Stack.Screen name="onboarding" />

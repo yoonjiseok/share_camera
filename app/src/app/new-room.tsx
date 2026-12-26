@@ -11,7 +11,7 @@ import { ROOM_NAME_MAX_LENGTH } from '../constants';
 import { ChoiceRow } from '../plan/ChoiceRow';
 import { PrepaidFields, validEventDate } from '../plan/PrepaidFields';
 import { usePlans } from '../plan/usePlans';
-import { KIND_TITLES, kindSummary } from '../plan/wording';
+import { KIND_TITLES, kindPrice, kindSummary } from '../plan/wording';
 import { Alert } from '../ui/alert';
 import { Button, Header, Screen, styles } from '../ui/components';
 import { colors, GUTTER, spacing, type } from '../ui/theme';
@@ -75,6 +75,7 @@ export default function NewRoomScreen() {
             <ChoiceRow
               key={option}
               title={KIND_TITLES[option]}
+              price={plans.data ? kindPrice(option, plans.data) : undefined}
               detail={plans.data ? kindSummary(option, plans.data) : undefined}
               selected={kind === option}
               onPress={() => setKind(option)}

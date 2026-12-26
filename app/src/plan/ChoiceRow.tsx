@@ -7,11 +7,13 @@ import { colors, HAIRLINE, spacing, type } from '../ui/theme';
 export function ChoiceRow({
   title,
   detail,
+  price,
   selected,
   onPress,
 }: {
   title: string;
   detail?: string;
+  price?: string;
   selected: boolean;
   onPress: () => void;
 }) {
@@ -20,7 +22,7 @@ export function ChoiceRow({
       accessibilityRole="radio"
       // react-native-web takes aria-checked from here, not from accessibilityState.
       aria-checked={selected}
-      accessibilityLabel={title}
+      accessibilityLabel={price ? `${title}, ${price}` : title}
       onPress={onPress}
       style={({ pressed }) => [
         {
@@ -36,6 +38,7 @@ export function ChoiceRow({
       ]}>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={selected ? type.bodyMedium : type.body}>{title}</Text>
+        {price && <Text style={[type.caption, { color: colors.ink }]}>{price}</Text>}
         {detail && <Text style={type.caption}>{detail}</Text>}
       </View>
       <View style={{ width: 18 }}>{selected && <Icon name="check" size={18} color={colors.ink} />}</View>

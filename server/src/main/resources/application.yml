@@ -54,7 +54,7 @@ app:
     hash-wait: 2s
   room:
     # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
-    free-max-members: 10
+    free-max-members: 6
     subscription-max-members: 30
     # Members listed in a room's detail; the rest come from the paged member list.
     member-preview-size: 8
@@ -63,6 +63,15 @@ app:
     max-photos-per-request: 200
     # "All photos of one person" is removed in transactions of this many.
     removal-batch-size: 100
+  price:
+    # Hypothesis values: KRW, VAT included.
+    prepaid-small: 4900
+    prepaid-medium: 9900
+    prepaid-large: 19900
+    subscription-monthly: 2900
+  refund:
+    # Hypothesis value: a subscription payment can be refunded this long, while unused.
+    subscription-window: 7d
   invite:
     # Hypothesis value: invite link expiry.
     expiry: 7d

@@ -22,9 +22,28 @@ import org.junit.jupiter.api.Test;
 class PhotoLimitTest extends IntegrationTest {
 
     @Test
-    void theRoomsFirstGatheringHasNoLimit() throws Exception {
+    void theRoomsFirstGatheringIsLimitedLikeAnyOther() throws Exception {
         Session owner = newUser("방장");
         String gatheringId = startGathering(owner, createRoom(owner, "우리 방"));
+        seedReadyPhotos(gatheringId, owner, 99);
+
+        JsonNode hundredth = uploadPhoto(owner, gatheringId);
+        JsonNode overLimit = uploadPhoto(owner, gatheringId);
+
+        assertThat(hundredth.get("locked").asBoolean()).isFalse();
+        assertThat(overLimit.get("locked").asBoolean()).isTrue();
+        JsonNode detail = get("/v1/gatherings/" + gatheringId, owner.accessToken()).body();
+        assertThat(detail.get("limitExempt").asBoolean()).isFalse();
+        assertThat(detail.get("photoLimit").asInt()).isEqualTo(100);
+        assertThat(detail.get("visibleCount").asInt()).isEqualTo(100);
+        assertThat(detail.get("lockedCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aGatheringThatWasOpenedWithoutALimitKeepsIt() throws Exception {
+        Session owner = newUser("방장");
+        String gatheringId = startGathering(owner, createRoom(owner, "우리 방"));
+        exemptFromLimit(gatheringId);
         seedReadyPhotos(gatheringId, owner, 100);
 
         JsonNode photo = uploadPhoto(owner, gatheringId);
@@ -38,7 +57,7 @@ class PhotoLimitTest extends IntegrationTest {
     }
 
     @Test
-    void fromTheSecondGatheringThe101stPhotoIsLocked() throws Exception {
+    void inAFreeRoomThe101stPhotoIsLocked() throws Exception {
         Session owner = newUser("방장");
         Session friend = newUser("친구");
         String roomId = createRoom(owner, "우리 방");

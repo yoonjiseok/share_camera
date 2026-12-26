@@ -246,6 +246,15 @@ export default function SettingsScreen() {
           </>
         )}
 
+        {user?.kakaoLinked && (
+          <Section style={{ marginTop: spacing.xl }}>
+            <Row last label="결제 내역" onPress={() => router.push('/payments')}>
+              <Text style={[type.body, { flex: 1 }]}>결제 내역</Text>
+              <Chevron />
+            </Row>
+          </Section>
+        )}
+
         <SectionTitle>차단한 친구</SectionTitle>
         <Section>
           {blocks.isPending ? (

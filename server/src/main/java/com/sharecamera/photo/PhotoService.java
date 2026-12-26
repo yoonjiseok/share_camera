@@ -341,9 +341,8 @@ public class PhotoService {
         requireDeclaredFiles(photo, staged);
         List<String> finals = copyOut(photo, staged);
 
-        Instant now = Db.now();
         // A refusal is thrown after the transaction: the clean-up of the refused photo stays.
-        Optional<ErrorCode> refused = tx.execute(status -> finish(photo, staged, finals, now));
+        Optional<ErrorCode> refused = tx.execute(status -> finish(photo, staged, finals));
         if (refused != null && refused.isPresent()) {
             throw capReached(refused.get());
         }
@@ -395,7 +394,7 @@ public class PhotoService {
     }
 
     /** @return why the photo was refused and taken out; empty when it became ready */
-    private Optional<ErrorCode> finish(PhotoRow photo, List<String> staged, List<String> finals, Instant now) {
+    private Optional<ErrorCode> finish(PhotoRow photo, List<String> staged, List<String> finals) {
         // User, room, gathering: the order everywhere.
         userService.lockActive(photo.uploaderId());
         // Room before gathering, as everywhere. The plan cannot change, and the room-wide cap
@@ -428,8 +427,11 @@ public class PhotoService {
             return Optional.empty();
         }
 
+        // Taken under the locks: uploaded_at says which side of a payment or a refund the photo
+        // is on, so it must not predate one that this waited for.
+        Instant now = Db.now();
         // Checked again under the locks: the gathering or the period may have ended meanwhile.
-        requireAccepted(gathering, terms, Db.now());
+        requireAccepted(gathering, terms, now);
 
         if (terms.prepaid()) {
             ErrorCode full = reachedCap(photo.roomId(), photo.uploaderId());

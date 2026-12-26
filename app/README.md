@@ -7,7 +7,8 @@ Built: joining from a link without a login, Kakao web login and linking (to crea
 come back on another device), the optional 6-digit password, rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
 upload queue, album (filter, sort, viewer, hearts, remove), saving originals, limit / lock /
 deletion banners, report and block, the room creator's moderation tools, and the three kinds of room (free, prepaid event,
-subscription). No payment provider is connected, so there is no checkout and no price.
+subscription), their prices, the payer's payment list and refunds. No payment provider is
+connected, so there is no checkout.
 
 ## Setup
 
@@ -37,10 +38,18 @@ Title, meta tags and `lang` are in `public/index.html`.
 
 ## Room plans
 
-- Every number shown comes from `GET /v1/plans`; `src/plan/wording.ts` only words it.
+- Every number and price shown comes from `GET /v1/plans`; `src/plan/wording.ts` and
+  `src/plan/payments.ts` only word them.
+- "결제 내역" (`src/app/payments.tsx`, from settings when Kakao is linked and from the creator's
+  plan screen) lists the caller's own payments (`GET /v1/me/payments`). The server says whether
+  each can be refunded. "환불 요청" confirms what happens to the room and then calls the dev
+  endpoint; in a production export it is disabled like payment. The two sentences about refunds
+  are a summary, not the refund policy (not written yet).
+  A payment that opened locked photos cannot be refunded (`PHOTOS_UNLOCKED`), and a refund locks
+  nothing: the confirm sheet and the summary say so.
 - `src/app/new-room.tsx` asks for a name and a kind. The room is always created free, then the
   plan step (`src/app/rooms/[roomId]/plan.tsx`) applies the other kind. Only the creator can.
-- Changing a plan without payment uses the `/v1/dev` endpoints (`devPlans` in `src/api/index.ts`),
+- Changing a plan without payment (and refunding) uses the `/v1/dev` endpoints (`devPlans` in `src/api/index.ts`),
   which only a server with the `local` profile has. It exists in development builds only
   (`__DEV__`: `npm start`, or `expo export --dev`). In a production export the button is disabled
   ("결제 준비 중이에요") and the `/v1/dev` addresses are not in the bundle. Check after a build:

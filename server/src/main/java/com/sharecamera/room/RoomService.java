@@ -8,6 +8,7 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.gathering.GatheringResponse;
 import com.sharecamera.gathering.GatheringStarts;
+import com.sharecamera.payment.Payments;
 import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
@@ -63,6 +64,7 @@ public class RoomService {
     private final UserService userService;
     private final RoomPlans plans;
     private final GatheringStarts gatheringStarts;
+    private final Payments payments;
     private final AppProperties.Limit limits;
     private final AppProperties.Prepaid prepaidConfig;
     private final Duration grace;
@@ -73,7 +75,9 @@ public class RoomService {
             UserService userService,
             RoomPlans plans,
             GatheringStarts gatheringStarts,
+            Payments payments,
             AppProperties properties) {
+        this.payments = payments;
         this.gatheringStarts = gatheringStarts;
         this.jdbc = jdbc;
         this.userService = userService;
@@ -182,7 +186,11 @@ public class RoomService {
                 createdByMe && inviteLinkPredatesKick(roomId),
                 startBlock == null,
                 startBlock == null ? null : startBlock.name(),
-                nextStartAt);
+                nextStartAt,
+                payments.inForce(roomId, Db.now())
+                        .filter(found -> found.payerId().equals(userId))
+                        .map(Payments.Owned::payment)
+                        .orElse(null));
     }
 
     /**

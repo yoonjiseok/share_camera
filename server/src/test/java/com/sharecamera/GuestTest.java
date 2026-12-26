@@ -76,8 +76,8 @@ class GuestTest extends IntegrationTest {
         String roomId = createRoom(owner, "작은 방");
         String replaced = createInvite(owner, roomId);
         String code = createInvite(owner, roomId);
-        // A free room takes 10: the creator, 8 seeded members and one more.
-        seedMembers(roomId, 8);
+        // A free room takes 6: the creator, 4 seeded members and one more.
+        seedMembers(roomId, 4);
         newGuest("첫 하객", roomId, owner);
         code = createInvite(owner, roomId);
         int before = userCount();

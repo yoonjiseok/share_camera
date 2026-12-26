@@ -240,7 +240,7 @@ class GatheringTest extends HardeningSupport {
     }
 
     @Test
-    void onlyTheFirstGatheringOfARoomIsLimitExempt() throws Exception {
+    void noNewGatheringIsLimitExemptNotEvenTheFirst() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
         String firstId = post("/v1/rooms/" + roomId + "/gatherings", owner.accessToken(), Map.of())
@@ -254,7 +254,7 @@ class GatheringTest extends HardeningSupport {
                 .get("id")
                 .asText();
 
-        assertThat(limitExempt(firstId)).isTrue();
+        assertThat(limitExempt(firstId)).isFalse();
         assertThat(limitExempt(secondId)).isFalse();
     }
 

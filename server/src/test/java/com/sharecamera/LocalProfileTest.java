@@ -75,12 +75,30 @@ class LocalProfileTest {
                 Map.of("tier", "medium", "eventDate", today.plusDays(10).toString()));
         assertThat(prepaid.get("plan").asText()).isEqualTo("prepaid");
         assertThat(prepaid.get("maxMembers").asInt()).isEqualTo(150);
+        // The dev switches record what a real payment would, at the configured price.
+        assertThat(prepaid.get("payment").get("amount").asInt()).isEqualTo(9900);
+        assertThat(prepaid.get("payment").get("refundable").asBoolean()).isTrue();
+        String prepaidPayment = prepaid.get("payment").get("paymentId").asText();
         JsonNode moved = call(
                 "PUT",
                 "/v1/dev/rooms/" + roomId + "/prepaid/event-date",
                 token,
                 Map.of("eventDate", today.minusDays(40).toString()));
         assertThat(moved.get("prepaid").get("eventDate").asText()).isEqualTo(today.minusDays(40).toString());
+
+        JsonNode refunded = call("POST", "/v1/dev/payments/" + prepaidPayment + "/refund", token, null);
+        assertThat(refunded.get("status").asText()).isEqualTo("refunded");
+        assertThat(call("GET", "/v1/rooms/" + roomId, token, null).get("plan").asText()).isEqualTo("free");
+
+        // Subscribe again and pay one more period.
+        JsonNode first = call("POST", "/v1/dev/rooms/" + roomId + "/subscription", token, null);
+        JsonNode renewed = call("POST", "/v1/dev/rooms/" + roomId + "/subscription/renew", token, null);
+        assertThat(java.time.Instant.parse(renewed.get("subscription").get("currentPeriodEnd").asText()))
+                .isEqualTo(java.time.Instant.parse(first.get("subscription").get("currentPeriodEnd").asText())
+                        .plus(java.time.Duration.ofDays(30)));
+        assertThat(renewed.get("payment").get("paymentId").asText())
+                .isNotEqualTo(first.get("payment").get("paymentId").asText());
+        assertThat(call("GET", "/v1/me/payments", token, null).get("payments")).hasSize(4);
 
         // A participant without login joins the dev user's room.
         String freeRoom = call("POST", "/v1/rooms", token, Map.of("name", "하객 방")).get("id").asText();

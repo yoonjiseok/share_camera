@@ -134,7 +134,7 @@ class RoomSubscriptionTest extends IntegrationTest {
 
         JsonNode room = room(friend, roomId);
         assertThat(room.get("plan").asText()).isEqualTo("free");
-        assertThat(room.get("maxMembers").asInt()).isEqualTo(10);
+        assertThat(room.get("maxMembers").asInt()).isEqualTo(6);
         assertThat(room.get("subscription").isNull()).isTrue();
         assertThat(Instant.parse(room.get("retentionUntil").asText()))
                 .isEqualTo(Instant.parse(room.get("coverageEndedAt").asText()).plus(Duration.ofDays(30)));
@@ -242,12 +242,21 @@ class RoomSubscriptionTest extends IntegrationTest {
     }
 
     @Test
-    void theSharedNumbersOfThePlansNeedALogin() throws Exception {
-        Session owner = newUser("방장");
+    void thePricesAndNumbersOfThePlansArePublic() throws Exception {
+        Response response = get("/v1/plans", null);
+        assertThat(response.status()).isEqualTo(200);
+        JsonNode plans = response.body();
 
-        JsonNode plans = get("/v1/plans", owner.accessToken()).body();
-
-        assertThat(plans.get("free").get("maxMembers").asInt()).isEqualTo(10);
+        assertThat(plans.get("currency").asText()).isEqualTo("KRW");
+        assertThat(plans.get("vatIncluded").asBoolean()).isTrue();
+        assertThat(plans.get("prepaid").get("tiers"))
+                .extracting(tier -> tier.get("price").asInt())
+                .containsExactly(4900, 9900, 19900);
+        assertThat(plans.get("subscription").get("monthlyPrice").asInt()).isEqualTo(2900);
+        assertThat(plans.get("subscription").get("refundDays").asInt()).isEqualTo(7);
+        assertThat(plans.get("free").get("gatheringStartsPerDay").asInt()).isEqualTo(1);
+        assertThat(plans.get("free").get("limitWarningAt").asInt()).isEqualTo(80);
+        assertThat(plans.get("free").get("maxMembers").asInt()).isEqualTo(6);
         assertThat(plans.get("free").get("photosPerGathering").asInt()).isEqualTo(100);
         assertThat(plans.get("subscription").get("maxMembers").asInt()).isEqualTo(30);
         assertThat(plans.get("subscription").get("graceDays").asInt()).isEqualTo(30);
@@ -257,7 +266,6 @@ class RoomSubscriptionTest extends IntegrationTest {
         assertThat(plans.get("prepaid").get("maxPhotos").asInt()).isEqualTo(10000);
         assertThat(plans.get("prepaid").get("maxPhotosPerUploader").asInt()).isEqualTo(300);
         assertThat(plans.get("prepaid").get("keepDays").asInt()).isEqualTo(90);
-        assertError(get("/v1/plans", null), 401, "UNAUTHORIZED");
     }
 
     private JsonNode room(Session user, String roomId) throws Exception {

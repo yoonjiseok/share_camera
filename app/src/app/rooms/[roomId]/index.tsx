@@ -120,7 +120,7 @@ export default function RoomScreen() {
   const summary = openDetail.data ? limitSummary(openDetail.data) : null;
   const planStep = `/rooms/${roomId}/plan` as const;
   const lockDays = plans.data?.free.lockRetentionDays;
-  // Set after the room's subscription ended: existing photos are kept until then.
+  // Set after the room's plan ended (subscription over, or refunded): photos are kept until then.
   const keptUntil = stillKept(room.data.retentionUntil);
 
   // Held back until the open gathering's own count is known, so it is not counted twice.
@@ -281,7 +281,7 @@ export default function RoomScreen() {
           />
         ) : keptUntil ? (
           <Banner
-            title="구독이 끝나 무료 방이에요"
+            title="무료 방으로 돌아왔어요"
             message={`지금까지 모은 사진은 ${dayOf(keptUntil)}까지 보관돼요. 새 사진에는 무료 한도가 적용돼요`}
             action="방 종류 보기"
             onAction={() => router.push(planStep)}

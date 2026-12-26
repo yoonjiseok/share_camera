@@ -59,7 +59,7 @@ class HashLimitTest extends IntegrationTest {
                 .hash(anyString());
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "우리 방");
-        seedMembers(roomId, 9);
+        seedMembers(roomId, 5);
 
         assertError(joinWithPin(createInvite(owner, roomId)), 409, "ROOM_FULL");
 

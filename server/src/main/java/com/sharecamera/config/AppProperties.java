@@ -25,7 +25,9 @@ public record AppProperties(
         Backup backup,
         RateLimit rateLimit,
         Cors cors,
-        Http http) {
+        Http http,
+        Price price,
+        Refund refund) {
 
     public record Auth(
             String jwtSecret,
@@ -103,6 +105,12 @@ public record AppProperties(
             int uploadDaysAfter,
             Duration retention,
             Duration deletionNotice) {}
+
+    /** KRW, VAT included: the prepaid tiers, and a month of a room's subscription. */
+    public record Price(int prepaidSmall, int prepaidMedium, int prepaidLarge, int subscriptionMonthly) {}
+
+    /** @param subscriptionWindow how long after paying an unused subscription period can be refunded */
+    public record Refund(Duration subscriptionWindow) {}
 
     public record Invite(Duration expiry, String baseUrl) {}
 

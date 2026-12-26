@@ -177,8 +177,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The numbers of each plan (caps, periods). There are no prices yet. */
+        /** Prices and numbers of each plan (caps, periods). Public. */
         get: operations["getPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own payments, newest first, each with whether it can be refunded. Nobody else's are ever shown. */
+        get: operations["listMyPayments"];
         put?: never;
         post?: never;
         delete?: never;
@@ -815,13 +832,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dev/rooms/{roomId}/subscription/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** LOCAL PREVIEW ONLY. Records a payment for one more period (30 days) of the subscription in force. No body. Creator only. */
+        post: operations["devRenewSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dev/payments/{paymentId}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** LOCAL PREVIEW ONLY. Refunds the caller's own payment: the room is free at once, no photo is changed. No body. Calling it again changes nothing. */
+        post: operations["devRefundPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -1014,6 +1069,42 @@ export interface components {
              * @description With `FREE_ROOM_DAILY_LIMIT`, when the next one can be started (the next midnight in Korea); otherwise null.
              */
             nextGatheringStartAt: string | null;
+            /** @description The payment the room's plan rests on, with whether it can be refunded. Null for everyone but its payer, and in a room nobody paid for. */
+            payment: components["schemas"]["Payment"] | null;
+        };
+        Payment: {
+            /** Format: uuid */
+            paymentId: string;
+            /** Format: uuid */
+            roomId: string;
+            roomName: string;
+            /** @enum {string} */
+            kind: "prepaid" | "subscription";
+            /** @description The prepaid tier bought; null for a subscription. */
+            tier: components["schemas"]["PrepaidTier"] | null;
+            /** @description KRW, VAT included. */
+            amount: number;
+            /** Format: date-time */
+            paidAt: string;
+            /** @enum {string} */
+            status: "paid" | "cancelled" | "refunded";
+            /** Format: date-time */
+            refundedAt: string | null;
+            refundable: boolean;
+            /**
+             * @description Why it cannot be refunded; null when it can. `PHOTOS_UNLOCKED`: the payment opened at least one locked photo.
+             * @enum {string|null}
+             */
+            refundReason: "ALREADY_REFUNDED" | "NOT_IN_FORCE" | "PHOTOS_UNLOCKED" | "PHOTO_UPLOADED" | "PERIOD_OVER" | null;
+            /**
+             * Format: date-time
+             * @description A subscription payment's last moment for a refund; null for prepaid.
+             */
+            refundDeadline: string | null;
+        };
+        PaymentPage: {
+            payments: components["schemas"]["Payment"][];
+            nextCursor: string | null;
         };
         /** @enum {string} */
         Plan: "free" | "prepaid" | "subscription";
@@ -1078,17 +1169,23 @@ export interface components {
             subscriptions: components["schemas"]["PaidSubscription"][];
         };
         Plans: {
+            /** @description Of every price (`KRW`). */
+            currency: string;
+            vatIncluded: boolean;
             free: {
                 maxMembers: number;
-                /** @description Not applied to the room's first gathering. */
                 photosPerGathering: number;
                 photoRetentionDays: number;
                 lockRetentionDays: number;
+                /** @description Gatherings that can be started per Korean day. */
+                gatheringStartsPerDay: number;
+                limitWarningAt: number;
             };
             prepaid: {
                 tiers: {
                     tier: components["schemas"]["PrepaidTier"];
                     maxMembers: number;
+                    price: number;
                 }[];
                 maxPhotos: number;
                 maxPhotosPerUploader: number;
@@ -1100,6 +1197,9 @@ export interface components {
             subscription: {
                 maxMembers: number;
                 graceDays: number;
+                monthlyPrice: number;
+                /** @description An unused period can be refunded this long after it was paid. */
+                refundDays: number;
             };
         };
         EventDateRequest: {
@@ -1796,6 +1896,31 @@ export interface operations {
                     "application/json": components["schemas"]["Plans"];
                 };
             };
+        };
+    };
+    listMyPayments: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description 1 to 100, default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page. May be empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentPage"];
+                };
+            };
+            400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -3153,6 +3278,71 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description No such room, or no subscription in force (`NOT_FOUND`). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    devRenewSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Nothing to renew, or cancelled (`PLAN_CHANGE_NOT_ALLOWED`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    devRefundPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refunded payment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description Not refundable (`REFUND_NOT_ALLOWED`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
