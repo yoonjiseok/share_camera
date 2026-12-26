@@ -19,8 +19,18 @@ async function original(key: string): Promise<Blob> {
   return blob;
 }
 
+let persistenceAsked = false;
+
 export const files: QueueDeps['files'] = {
-  add: addBlob,
+  add(blob) {
+    // Asks the browser not to throw the waiting photos away when space runs short. It may
+    // refuse; Safari can still clear a site that has not been visited for seven days.
+    if (!persistenceAsked) {
+      persistenceAsked = true;
+      void navigator.storage?.persist?.().catch(() => {});
+    }
+    return addBlob(blob);
+  },
 
   async prepare(item): Promise<PreparedFiles> {
     const blob = await original(item.originalKey);
@@ -37,7 +47,23 @@ export const files: QueueDeps['files'] = {
       await removeBlobs([thumbKey]);
       throw error;
     });
-    return { thumbKey, previewKey, contentHash, byteSize: blob.size, width, height };
+    return {
+      thumbKey,
+      previewKey,
+      contentHash,
+      byteSize: blob.size,
+      thumbByteSize: thumb.size,
+      previewByteSize: preview.size,
+      // The copies are always canvas JPEGs.
+      thumbMimeType: 'image/jpeg',
+      previewMimeType: 'image/jpeg',
+      width,
+      height,
+    };
+  },
+
+  async size(key) {
+    return (await original(key)).size;
   },
 
   async put(url, key, contentType) {

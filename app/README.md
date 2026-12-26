@@ -70,6 +70,12 @@ Title, meta tags and `lang` are in `public/index.html`.
   "전에 참여했어요" on the invite screen. It is sent only in request bodies and never stored.
   The server locks a participant after 5 wrong tries and limits tries per client address.
 
+Linking Kakao (or a merge) signs out the participant's other browsers: they keep working until
+the access token runs out (at most 30 minutes) or the page is reloaded, then show the start
+screen.
+
+In a prepaid room only the creator is offered "새 링크 만들기" and renaming.
+
 ## Kakao
 
 Web authorization-code flow (`src/auth/kakao.ts`). Register `{site}/auth/kakao` as the redirect
@@ -93,8 +99,10 @@ profiles or a private window: tabs of one profile share the session.
 
 - `src/importing/pickFiles.ts` opens the phone's camera or photo library through a file input.
 - `src/importing/stripLocation.ts` is the only place that removes location, and every file goes
-  through it before it is hashed or queued. `exifGps.ts` wipes the data in place (same size, no
-  re-encoding) and refuses what it cannot be sure about. Accepted: JPEG, HEIC/HEIF, PNG, WebP.
+  through it before it is hashed or queued. `exifGps.ts` (EXIF GPS) and `textLocation.ts` (XMP
+  and IPTC place fields) wipe the data in place (same size, no re-encoding) and refuse what they
+  cannot be sure about, including compressed or encoded metadata. Accepted: JPEG, HEIC/HEIF,
+  PNG, WebP.
 - Tests use small files written by Apple's ImageIO (`src/importing/__fixtures__/`) and synthetic
   data. They are not photos from real phones.
 
@@ -104,16 +112,32 @@ profiles or a private window: tabs of one profile share the session.
 Web Locks), `thumbnails.ts` (two JPEG copies, one photo at a time).
 
 - Items and files survive a reload or a closed tab; sending resumes when the site is opened again.
+- Maximums: original 50 MB, thumbnail 1 MB, preview 5 MB (`src/constants.ts`, mirroring the
+  server). A larger photo is refused before it is read or queued; a copy over its maximum is
+  encoded again at lower quality, then smaller. The original is never changed.
+- Upload start declares the size and type of all three files. They are stored with the item, so a
+  resumed upload declares the same, and each PUT sends that type: storage refuses anything else
+  (403, retried like any failed transfer). Items saved without sizes read them from their blobs.
+- 400 on completion (a stored file differs, the server removed the photo): the photo starts over
+  with new copies, twice at most, then stays as failed.
+- 429 (too many unfinished uploads): no try is counted and no new upload is started for 15 s,
+  doubling up to 5 min.
 - Failures are retried with a growing delay (2 s doubling, up to 5 min); coming back online or to
-  the page retries at once.
-- A photo whose upload window is over, that an event room refuses (upload period, photo caps;
-  with the server's sentence), or that the browser cannot decode (HEIC outside Safari), is
-  dropped with a message naming it.
+  the page retries at once. After 8 tries an item is shown as failed, with "다시".
+- A chosen photo whose upload window is over (any kind of room), that an event room refuses
+  (upload period, photo caps), both with the server's sentence, or that the browser cannot decode (HEIC outside Safari,
+  after 3 tries), is dropped with a message naming it. A photo from "사진 찍기" may exist
+  nowhere else: it stays as a failed item, can be saved to the phone, and is deleted only after
+  a confirmation.
+- Items of a participant who is no longer signed in here are offered once (save / delete).
+- The browser is asked to keep the storage, which it may refuse; Safari can still clear a site
+  not visited for seven days, so resuming is not guaranteed.
 
 ## Saving originals
 
-One photo is a download. Several go to the share sheet on phones that can share files (20 per
-tap), otherwise into ZIP files (`client-zip`, at most 200 photos / 300 MB each).
+Phones that can share files get the share sheet, one tap per batch of at most 10 files / 50 MB
+(Chrome on Android refuses more); if sharing fails, the rest goes into ZIP files. Elsewhere one
+photo is a download and several are ZIP files (`client-zip`, at most 200 photos / 300 MB each).
 
 ## Not verified on a phone
 

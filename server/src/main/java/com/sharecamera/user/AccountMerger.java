@@ -1,6 +1,8 @@
 package com.sharecamera.user;
 
+import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
+import com.sharecamera.common.ErrorCode;
 import com.sharecamera.photo.PhotoRemover;
 import java.time.Instant;
 import java.util.List;
@@ -34,6 +36,14 @@ public class AccountMerger {
     @Transactional(propagation = Propagation.MANDATORY)
     public void merge(UUID from, UUID into, Instant now) {
         lock(from, into);
+        // Its withdrawal may have committed while this waited for the lock.
+        boolean active = jdbc.sql("SELECT status = 'active' FROM users WHERE id = :id")
+                .param("id", into)
+                .query(Boolean.class)
+                .single();
+        if (!active) {
+            throw accountGone();
+        }
         mergePhotos(from, into, now);
         mergeMemberships(from, into);
         mergeHearts(from, into);
@@ -41,9 +51,13 @@ public class AccountMerger {
         update("UPDATE reports SET reporter_id = :into WHERE reporter_id = :from", from, into);
         update("UPDATE reports SET target_user_id = :into WHERE target_user_id = :from", from, into);
         update("UPDATE rooms SET created_by = :into WHERE created_by = :from", from, into);
-        update("UPDATE refresh_tokens SET user_id = :into WHERE user_id = :from", from, into);
         update("UPDATE subscriptions SET payer_id = :into WHERE payer_id = :from", from, into);
         mergeProfile(from, into, now);
+    }
+
+    /** The account to merge into was withdrawn meanwhile. */
+    public static ApiException accountGone() {
+        return new ApiException(ErrorCode.VALIDATION, "연결하려는 계정이 탈퇴됐어요. 다시 시도해 주세요.");
     }
 
     /** Lock order as everywhere else: users, rooms, gatherings. */

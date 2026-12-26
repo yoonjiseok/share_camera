@@ -3,13 +3,17 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { Button, Sheet } from '../ui/components';
 import { KakaoHint } from '../ui/KakaoHint';
 import { colors, spacing, type } from '../ui/theme';
+import { inKakaoTalk } from '../ui/kakao';
+import { KAKAO_SAVE_HINT, KAKAO_SAVE_TITLE } from './handOver';
 import { closeSave, deliverSave, useSaveState } from './save';
 
 // Progress and result of saving several photos.
 export function SaveSheet() {
   const state = useSaveState();
+  // Mounted only while saving, so it is stacked above the photo viewer it may be opened from.
+  if (state.phase === 'idle') return null;
   return (
-    <Sheet visible={state.phase !== 'idle'} title="원본 저장" onClose={closeSave}>
+    <Sheet visible title="원본 저장" onClose={closeSave}>
       <View accessibilityLiveRegion="polite" style={{ gap: spacing.md }}>
         <KakaoHint inset={false} />
         {state.phase === 'fetching' && (
@@ -38,9 +42,15 @@ export function SaveSheet() {
             <Text style={type.bodyMedium}>
               {state.total === 0
                 ? '저장할 사진이 없어요'
-                : state.shared
+                : state.saved === 0
+                  ? '저장하지 못했어요'
+                  : state.folder && inKakaoTalk()
+                    ? `${KAKAO_SAVE_TITLE}. ${KAKAO_SAVE_HINT}`
+                    : !state.folder
                   ? `${state.saved}장을 넘겼어요`
-                  : `${state.saved}장을 내려받았어요`}
+                  : state.shared
+                    ? `${state.saved}장을 저장했어요. 일부는 '내려받기' 폴더에 있어요`
+                    : `${state.saved}장을 '내려받기' 폴더에 저장했어요`}
             </Text>
             {state.failed > 0 && (
               <Text style={type.caption}>

@@ -1,7 +1,7 @@
 import { Linking, Pressable, Text, View } from 'react-native';
 
 import { config } from '../config';
-import { spacing, type } from './theme';
+import { spacing, TOUCH, type } from './theme';
 
 // Shown only when the addresses are configured; the documents live outside the site.
 export const legalLinks = [
@@ -17,9 +17,8 @@ export function LegalLinks() {
         <Pressable
           key={item.title}
           accessibilityRole="link"
-          hitSlop={12}
           onPress={() => void Linking.openURL(item.url)}
-          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}>
+          style={({ pressed }) => ({ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
           <Text style={[type.small, { textDecorationLine: 'underline' }]}>{item.title}</Text>
         </Pressable>
       ))}

@@ -37,8 +37,20 @@ function setup({ phone = false } = {}) {
 }
 
 describe('saving originals', () => {
-  it('downloads one photo as itself, named after its real type', async () => {
+  it('gives one photo on a phone to the share sheet, like several', async () => {
     const { job, calls, phase } = setup({ phone: true });
+    const done = job.start(async () => photos(1));
+    await flush();
+    expect(phase()).toMatchObject({ phase: 'ready', delivery: 'share', count: 1 });
+    job.deliver();
+    await done;
+
+    expect(calls.shared).toEqual([1]);
+    expect(calls.downloads).toEqual([]);
+  });
+
+  it('downloads one photo as itself, named after its real type', async () => {
+    const { job, calls, phase } = setup();
     await job.start(async () => photos(1));
 
     expect(calls.downloads).toEqual(['sharecamera-20261225-001-photo-0x.jpg']);
@@ -127,5 +139,57 @@ describe('saving originals', () => {
     const { job, phase } = setup();
     await job.start(async () => []);
     expect(phase()).toMatchObject({ phase: 'done', total: 0 });
+  });
+});
+
+// Chrome on Android refuses to share more than 10 files or 50 MB at once.
+describe('sharing on Android Chrome', () => {
+  async function run(count: number, size: number, refuse: (files: SaveFile[]) => boolean) {
+    const shared: number[] = [];
+    const zipped: number[] = [];
+    const jpeg = new Uint8Array(size);
+    jpeg.set([0xff, 0xd8, 0xff]);
+    const blob = new Blob([jpeg]);
+    const job = createSaveJob({
+      getUrl: async (id) => id,
+      fetchBlob: async () => blob,
+      canShare: () => true,
+      share: async (files) => {
+        if (refuse(files)) throw Object.assign(new Error(), { name: 'DataError' });
+        shared.push(files.length);
+      },
+      zip: async (files) => (zipped.push(files.length), new Blob(['zip'])),
+      download: () => {},
+      errorMessage: () => '실패',
+    });
+    const done = job.start(async () => photos(count));
+    for (let tap = 0; tap < 20 && job.getSnapshot().phase !== 'done'; tap += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      job.deliver();
+    }
+    await done;
+    return { shared, zipped, state: job.getSnapshot() };
+  }
+  const chrome = (files: SaveFile[]) =>
+    files.length > 10 || files.reduce((sum, file) => sum + file.blob.size, 0) > 50 * 1024 * 1024;
+
+  it('shares 25 photos ten at a time', async () => {
+    const { shared, state } = await run(25, 100, chrome);
+    expect(shared).toEqual([10, 10, 5]);
+    expect(state).toMatchObject({ phase: 'done', saved: 25, failed: 0 });
+  });
+
+  it('keeps a batch within 50 MB', async () => {
+    const { shared, state } = await run(5, 20 * 1024 * 1024, chrome);
+    expect(shared).toEqual([2, 2, 1]);
+    expect(state).toMatchObject({ phase: 'done', saved: 5 });
+  });
+
+  it('puts the rest into a ZIP when sharing fails for another reason than a cancel', async () => {
+    let calls = 0;
+    const { shared, zipped, state } = await run(25, 100, () => (calls += 1) > 1);
+    expect(shared).toEqual([10]);
+    expect(zipped.reduce((a, b) => a + b, 0)).toBe(15);
+    expect(state).toMatchObject({ phase: 'done', saved: 25, failed: 0, folder: true });
   });
 });

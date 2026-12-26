@@ -5,7 +5,6 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +33,12 @@ public class PhotoRemover {
     public static final String REASON_MERGED_DUPLICATE = "merged_duplicate";
     public static final String REASON_PREPAID_RETENTION = "prepaid_retention";
     public static final String REASON_OVER_CAP = "over_cap";
+    public static final String REASON_INVALID_FILE = "invalid_file";
+    public static final String REASON_STAGED = "upload_staging";
+    public static final String REASON_UNFINISHED_COPY = "unfinished_copy";
+
+    /** Keys under this prefix are the only ones an upload address is ever made for. */
+    static final String STAGING_PREFIX = "uploads/";
 
     private record Target(
             UUID id,
@@ -53,11 +58,13 @@ public class PhotoRemover {
     private final int freeLimit;
     private final AppProperties.Limit limits;
     private final Duration grace;
+    private final Duration uploadUrlTtl;
 
     public PhotoRemover(JdbcClient jdbc, AppProperties properties) {
         this.jdbc = jdbc;
         this.limits = properties.limit();
         this.grace = properties.subscription().grace();
+        this.uploadUrlTtl = properties.storage().uploadUrlTtl();
         this.freeLimit = limits.freePhotosPerGathering();
     }
 
@@ -102,16 +109,35 @@ public class PhotoRemover {
     }
 
     /**
-     * Upload completion over a prepaid room's safety cap: the photo is refused, so the pending
-     * row is taken out and what was uploaded for it is queued for deletion.
+     * Upload completion refuses the photo (over a prepaid room's safety cap, or files that are
+     * not what was declared): the pending row is taken out and what was uploaded for it is
+     * queued for deletion.
      */
     @Transactional
-    public boolean removeRefused(UUID photoId, UUID uploaderId, Instant now) {
+    public boolean removeRefused(UUID photoId, UUID uploaderId, String reason, Instant now) {
         return removeIf(
                 photoId,
-                REASON_OVER_CAP,
+                reason,
                 now,
                 target -> target.status().equals("pending") && target.uploaderId().equals(uploaderId));
+    }
+
+    /**
+     * Completion is about to copy the uploaded files to these keys. Queued first, so that a copy
+     * that no photo ends up using is deleted whatever happens; {@link #keepCopies} takes the
+     * winner's out again.
+     */
+    public void queueCopies(List<String> keys, Instant now) {
+        keys.forEach(key -> queue(key, REASON_UNFINISHED_COPY, now.plus(uploadUrlTtl), now));
+    }
+
+    /** A photo now lives at these keys (and the files it was copied from can go). */
+    @Transactional
+    public void keepCopies(List<String> keys, List<String> stagedKeys, Instant now) {
+        jdbc.sql("DELETE FROM storage_deletions WHERE object_key IN (:keys) AND done_at IS NULL")
+                .param("keys", keys)
+                .update();
+        queueFiles(stagedKeys.get(0), stagedKeys.get(1), stagedKeys.get(2), REASON_STAGED, now);
     }
 
     /** Daily job: ids of locked photos whose lock_expires_at has passed. */
@@ -146,12 +172,16 @@ public class PhotoRemover {
     /**
      * "The gathering g (of room r) is due for the free retention": closed longer ago than the
      * free retention, in a free room which, if it was subscribed before, has been free for
-     * longer than the grace period.
+     * longer than the grace period, and holding no locked photo whose shown removal date is
+     * still ahead.
      */
     private static final String PAST_FREE_RETENTION_SQL = """
             g.status = 'closed' AND g.ended_at <= :cutoff
             AND r.plan = 'free'
             AND (r.coverage_ended_at IS NULL OR r.coverage_ended_at <= :graceCutoff)
+            AND NOT EXISTS (SELECT 1 FROM photos l
+                             WHERE l.gathering_id = g.id AND l.status = 'ready' AND l.locked
+                               AND l.lock_expires_at > :now)
             """;
 
     /**
@@ -168,6 +198,7 @@ public class PhotoRemover {
                         """.formatted(PAST_FREE_RETENTION_SQL))
                 .param("cutoff", Db.ts(now.minus(limits.freeRetention())))
                 .param("graceCutoff", Db.ts(now.minus(grace)))
+                .param("now", Db.ts(now))
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
     }
@@ -201,6 +232,7 @@ public class PhotoRemover {
                 .param("id", gatheringId)
                 .param("cutoff", Db.ts(now.minus(limits.freeRetention())))
                 .param("graceCutoff", Db.ts(now.minus(grace)))
+                .param("now", Db.ts(now))
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list()
                 .isEmpty();
@@ -388,18 +420,26 @@ public class PhotoRemover {
                 .update();
     }
 
+    /**
+     * A staging file may still be uploaded to while its address lives, so it is not deleted
+     * before then: a late upload cannot be left behind.
+     */
     private void queueFiles(String originalKey, String thumbKey, String previewKey, String reason, Instant now) {
-        OffsetDateTime at = Db.ts(now);
         for (String key : List.of(originalKey, thumbKey, previewKey)) {
-            jdbc.sql("""
-                            INSERT INTO storage_deletions (id, object_key, reason, due_at, created_at)
-                            VALUES (:id, :key, :reason, :now, :now)
-                            """)
-                    .param("id", UuidV7.generate())
-                    .param("key", key)
-                    .param("reason", reason)
-                    .param("now", at)
-                    .update();
+            queue(key, reason, key.startsWith(STAGING_PREFIX) ? now.plus(uploadUrlTtl) : now, now);
         }
+    }
+
+    private void queue(String key, String reason, Instant dueAt, Instant now) {
+        jdbc.sql("""
+                        INSERT INTO storage_deletions (id, object_key, reason, due_at, created_at)
+                        VALUES (:id, :key, :reason, :dueAt, :now)
+                        """)
+                .param("id", UuidV7.generate())
+                .param("key", key)
+                .param("reason", reason)
+                .param("dueAt", Db.ts(dueAt))
+                .param("now", Db.ts(now))
+                .update();
     }
 }

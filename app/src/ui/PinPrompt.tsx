@@ -6,10 +6,12 @@ import { useAuth } from '../auth/AuthContext';
 import { PIN_LENGTH, pinProblem } from '../auth/pin';
 import { Button, styles } from './components';
 import { PinField } from './PinField';
+import { useBackToClose } from './useBackToClose';
 import { spacing, type } from './theme';
 
 // Sets or changes the password.
 export function PinPrompt({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  useBackToClose(visible, onClose);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {/* Mounted only while open, so what was typed is gone once it closes. */}

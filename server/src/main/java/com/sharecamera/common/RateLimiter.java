@@ -55,6 +55,10 @@ public class RateLimiter {
         check("report:" + userId, config.report());
     }
 
+    public void setPin(UUID userId) {
+        check("pin:" + userId, config.setPin());
+    }
+
     /** Forgets every counter. */
     public synchronized void reset() {
         windows.clear();

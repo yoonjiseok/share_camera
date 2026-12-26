@@ -33,7 +33,7 @@ public class WebhookOperatorNotifier implements OperatorNotifier {
                 + " photo=" + notice.photoId()
                 + " reporter=" + notice.reporterId()
                 + " target=" + notice.targetUserId()
-                + "\n사유: " + notice.reason();
+                + "\n사유: " + escape(notice.reason());
         post(text);
     }
 
@@ -44,6 +44,11 @@ public class WebhookOperatorNotifier implements OperatorNotifier {
                 + " provider=" + notice.provider()
                 + " attempts=" + notice.attempts()
                 + "\n탈퇴한 사용자의 로그인 제공자 연결을 끊지 못했어요. 제공자 콘솔에서 확인이 필요해요.");
+    }
+
+    /** Chat tools read {@code <...>} as mentions and links. */
+    private static String escape(String typed) {
+        return typed.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void post(String text) {

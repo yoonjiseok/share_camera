@@ -1,5 +1,6 @@
 import type { Photo } from '../api/types';
 import { detectFormat, EXTENSIONS } from '../importing/imageFormat';
+import { koreanDay } from '../plan/dates';
 
 // Saving several originals. They are fetched and handed over in bounded batches, so that
 // hundreds of originals are never held in memory at once. On phones a batch goes to the
@@ -13,7 +14,8 @@ export type SaveState =
   | { phase: 'fetching'; done: number; total: number }
   // A batch is waiting for a tap: browsers only share or download from a tap.
   | { phase: 'ready'; delivery: Delivery; count: number; done: number; total: number }
-  | { phase: 'done'; saved: number; failed: number; total: number; shared: boolean; error?: string };
+  // shared: photos went to the share sheet. folder: photos were downloaded as files.
+  | { phase: 'done'; saved: number; failed: number; total: number; shared: boolean; folder: boolean; error?: string };
 
 export type SaveDeps = {
   getUrl(photoId: string): Promise<string>;
@@ -29,12 +31,13 @@ export type SaveDeps = {
 export type BatchLimits = { share: { count: number; bytes: number }; zip: { count: number; bytes: number } };
 
 export const BATCH_LIMITS: BatchLimits = {
-  share: { count: 20, bytes: 150 * 1024 * 1024 },
+  // Chrome on Android refuses to share more than 10 files or more than 50 MB at once.
+  share: { count: 10, bytes: 50 * 1024 * 1024 },
   zip: { count: 200, bytes: 300 * 1024 * 1024 },
 };
 
 export async function fileName(photo: Pick<Photo, 'id' | 'takenAt'>, index: number, blob: Blob): Promise<string> {
-  const day = photo.takenAt.slice(0, 10).replace(/-/g, '');
+  const day = koreanDay(photo.takenAt).replace(/-/g, '');
   // The server keeps the original as uploaded; the real type is in the file itself.
   const format = detectFormat(new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
   const extension = format ? EXTENSIONS[format] : 'jpg';
@@ -64,6 +67,9 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
     let done = 0;
     let total = 0;
     let shared = false;
+    let folder = false;
+    // The share sheet failed: the rest goes into files, each saved with a tap.
+    let shareFailed = false;
     let parts = 0;
     try {
       const photos = await load();
@@ -81,7 +87,12 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
         const count = files.length;
 
         if (delivery === 'share' && deps.canShare(files)) {
-          return waitForTap('share', count, () => deps.share(files), () => ((shared = true), (saved += count)));
+          try {
+            return await waitForTap('share', count, () => deps.share(files), () => ((shared = true), (saved += count)));
+          } catch {
+            shareFailed = true;
+            delivery = 'download';
+          }
         }
         // One photo is saved as itself; more go into a ZIP.
         const single = total === 1;
@@ -90,12 +101,13 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
         parts += 1;
         const name = single ? files[0].name : `sharecamera${last && parts === 1 ? '' : `-${parts}`}.zip`;
         // Everything in one go needs no extra tap.
-        if (last && parts === 1) {
+        if (last && parts === 1 && !shareFailed) {
           deps.download(blob, name);
           saved += count;
+          folder = true;
           return true;
         }
-        return waitForTap('download', count, async () => deps.download(blob, name), () => (saved += count));
+        return waitForTap('download', count, async () => deps.download(blob, name), () => ((folder = true), (saved += count)));
       };
 
       const waitForTap = (
@@ -139,7 +151,7 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
           const blob = await deps.fetchBlob(await deps.getUrl(photo.id));
           if (stale()) return;
           const file = { name: await fileName(photo, index, blob), blob };
-          delivery ??= total > 1 && deps.canShare([file]) ? 'share' : 'download';
+          delivery ??= deps.canShare([file]) ? 'share' : 'download';
           const limit = delivery === 'share' ? limits.share : limits.zip;
           if (batch.length > 0 && (batch.length >= limit.count || bytes + blob.size > limit.bytes)) {
             if (!(await flush(false))) return;
@@ -156,10 +168,10 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
       }
       set({ phase: 'fetching', done, total });
       if (!(await flush(true)) || stale()) return;
-      set({ phase: 'done', saved, failed, total, shared });
+      set({ phase: 'done', saved, failed, total, shared, folder });
     } catch (error) {
       if (stale()) return;
-      set({ phase: 'done', saved, failed: total - saved, total, shared, error: deps.errorMessage(error) });
+      set({ phase: 'done', saved, failed: total - saved, total, shared, folder, error: deps.errorMessage(error) });
     }
   }
 

@@ -1,4 +1,5 @@
 import type { Photo, PhotoSource, UploadStart, UploadStartRequest } from '../api/types';
+import { MAX_ORIGINAL_BYTES, MAX_PREVIEW_BYTES, MAX_THUMB_BYTES } from '../constants';
 
 // Upload queue: photos are queued the moment they are taken or confirmed and sent in order.
 // The store is the source of truth, so uploads continue after the page is closed and opened
@@ -10,10 +11,19 @@ export type PreparedFiles = {
   thumbKey: string;
   previewKey: string;
   contentHash: string;
+  // What is declared at upload start. Each PUT must send exactly these sizes and types.
   byteSize: number;
+  thumbByteSize: number;
+  previewByteSize: number;
+  thumbMimeType: NonNullable<UploadStartRequest['thumbMimeType']>;
+  previewMimeType: NonNullable<UploadStartRequest['previewMimeType']>;
   width: number;
   height: number;
 };
+
+type CopyDeclaration = 'thumbByteSize' | 'previewByteSize' | 'thumbMimeType' | 'previewMimeType';
+// Items saved by an earlier version have no sizes or types for the copies.
+type StoredPrepared = Omit<PreparedFiles, CopyDeclaration> & Partial<Pick<PreparedFiles, CopyDeclaration>>;
 
 export type UploadItem = {
   id: string;
@@ -23,7 +33,7 @@ export type UploadItem = {
   source: PhotoSource;
   // Shown in messages about this photo.
   name: string;
-  mimeType: string;
+  mimeType: UploadStartRequest['mimeType'];
   takenAt: string;
   createdAt: number;
   // The original (location already removed). Owned by the queue: deleted once settled.
@@ -33,11 +43,16 @@ export type UploadItem = {
   nextAttemptAt: number;
   // Why a failed item stopped; failed items wait for the user to retry or discard them.
   errorCode?: string;
-  prepared?: PreparedFiles;
+  // The server's own sentence for a refusal.
+  errorMessage?: string;
+  prepared?: StoredPrepared;
   photoId?: string;
+  // Times the server refused the stored files and the photo was started over.
+  restarts?: number;
 };
 
-// A photo that was dropped because trying again cannot help. Kept until the user has seen it.
+// A chosen photo that was dropped because trying again cannot help. Kept until the user has
+// seen it. A photo just taken is never dropped: it stays as a failed item with its file.
 export type DroppedPhoto = {
   id: string;
   userId: string;
@@ -52,7 +67,13 @@ export type DroppedPhoto = {
 export type NewUpload = Pick<UploadItem, 'gatheringId' | 'source' | 'name' | 'mimeType' | 'takenAt'> & { blob: Blob };
 
 export type PauseReason = 'offline' | null;
-export type QueueSnapshot = { items: UploadItem[]; dropped: DroppedPhoto[]; paused: PauseReason };
+export type QueueSnapshot = {
+  items: UploadItem[];
+  dropped: DroppedPhoto[];
+  paused: PauseReason;
+  // The server said there are too many unfinished uploads: waiting before starting more.
+  throttled: boolean;
+};
 
 export type QueueDeps = {
   storage: {
@@ -69,13 +90,16 @@ export type QueueDeps = {
     add(blob: Blob): Promise<string>;
     // Makes the two downscaled copies and the content hash.
     prepare(item: UploadItem): Promise<PreparedFiles>;
+    // The size in bytes of a stored file.
+    size(key: string): Promise<number>;
     // Sends one file to a short-lived address. Must reject on a non-2xx response.
     put(url: string, key: string, contentType: string): Promise<void>;
     remove(keys: string[]): Promise<void>;
   };
   api: {
-    startUpload(gatheringId: string, body: UploadStartRequest): Promise<UploadStart>;
-    completeUpload(photoId: string): Promise<Photo>;
+    // `userId`: the calls fail instead of going out under another participant's session.
+    startUpload(gatheringId: string, body: UploadStartRequest, userId: string): Promise<UploadStart>;
+    completeUpload(photoId: string, userId: string): Promise<Photo>;
   };
   network: { online(): boolean };
   // Runs `task` while no other tab is sending.
@@ -91,6 +115,18 @@ export type QueueDeps = {
 
 const BASE_DELAY_MS = 2_000;
 const MAX_DELAY_MS = 5 * 60_000;
+// After this many tries (about four minutes of delays) an upload stops and says so.
+export const MAX_ATTEMPTS = 8;
+// Decoding or re-encoding can fail for lack of memory: tried this often before the photo is
+// treated as one the browser cannot open.
+export const DECODE_ATTEMPTS = 3;
+// A photo whose stored files the server refuses is started over at most this many times.
+export const MAX_RESTARTS = 2;
+
+// How long no new upload is started after the server answered 429.
+export function throttleDelay(times: number): number {
+  return Math.min(MAX_DELAY_MS, 15_000 * 2 ** Math.max(0, times - 1));
+}
 
 export function retryDelay(attempts: number): number {
   return Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.max(0, attempts - 1));
@@ -102,7 +138,7 @@ type Failure = { status?: number; code?: string };
 // server errors, an expired upload address, an expired login) is retried with backoff.
 export function isPermanentFailure(error: unknown): boolean {
   const { status, code } = (error ?? {}) as Failure;
-  if (code === 'FILE' || code === 'LOCATION' || code === 'DECODE' || code === 'QUOTA') return true;
+  if (code === 'FILE' || code === 'LOCATION' || code === 'DECODE' || code === 'QUOTA' || code === 'SIZE') return true;
   if (code === 'NETWORK' || code === 'UPLOAD_PUT' || code === 'UPLOAD_INCOMPLETE') return false;
   if (typeof status !== 'number') return false;
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
@@ -117,13 +153,22 @@ const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
   UPLOADER_PHOTO_CAP: 'refused',
 };
 
+// A refusal (window over, caps, period) stays refused; everything else may be tried again.
+export const canRetry = (item: Pick<UploadItem, 'errorCode'>) => {
+  const reason = DROP_REASONS[item.errorCode ?? ''];
+  return reason === undefined || reason === 'decode';
+};
+
 const keysOf = (item: UploadItem) =>
   [item.originalKey, item.prepared?.thumbKey, item.prepared?.previewKey].filter((key) => key !== undefined);
 
 export function createUploadQueue(deps: QueueDeps) {
   let owner: string | null = null;
   let paused: PauseReason = null;
-  let snapshot: QueueSnapshot = { items: [], dropped: [], paused };
+  let snapshot: QueueSnapshot = { items: [], dropped: [], paused, throttled: false };
+  // After a 429: no photo without a server row is started before this time.
+  let holdUntil = 0;
+  let throttles = 0;
   let draining: Promise<void> | null = null;
   let again = false;
   let cancelTimer: (() => void) | null = null;
@@ -135,7 +180,12 @@ export function createUploadQueue(deps: QueueDeps) {
     const items = stored.items
       .filter((item) => item.userId === owner)
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    snapshot = { items, dropped: stored.dropped.filter((photo) => photo.userId === owner), paused };
+    snapshot = {
+      items,
+      dropped: stored.dropped.filter((photo) => photo.userId === owner),
+      paused,
+      throttled: holdUntil > deps.now(),
+    };
     listeners.forEach((listener) => listener());
     return items;
   }
@@ -157,18 +207,71 @@ export function createUploadQueue(deps: QueueDeps) {
     return next;
   }
 
+  const removeCopies = (prepared: Pick<PreparedFiles, 'thumbKey' | 'previewKey'>) =>
+    deps.files.remove([prepared.thumbKey, prepared.previewKey]).catch(() => {});
+
+  // What to declare for this item. Sizes missing from an older item are read from its stored
+  // copies; copies that are gone or over the maximum are made again.
+  async function declaration(item: UploadItem): Promise<PreparedFiles | null> {
+    const stored = item.prepared;
+    if (!stored) return null;
+    const size = (key: string) => deps.files.size(key).catch(() => null);
+    const thumbByteSize = stored.thumbByteSize ?? (await size(stored.thumbKey));
+    const previewByteSize = stored.previewByteSize ?? (await size(stored.previewKey));
+    if (thumbByteSize === null || thumbByteSize > MAX_THUMB_BYTES) return null;
+    if (previewByteSize === null || previewByteSize > MAX_PREVIEW_BYTES) return null;
+    return {
+      ...stored,
+      thumbByteSize,
+      previewByteSize,
+      thumbMimeType: stored.thumbMimeType ?? 'image/jpeg',
+      previewMimeType: stored.previewMimeType ?? 'image/jpeg',
+    };
+  }
+
+  // A 400 here means a stored file is not what was declared, and the server removed the photo.
+  async function complete(photoId: string, userId: string) {
+    try {
+      await deps.api.completeUpload(photoId, userId);
+    } catch (error) {
+      const { code, status } = error as Failure;
+      if (status === 400 && code === 'VALIDATION') {
+        throw Object.assign(new Error((error as Error).message), { status, code: 'REJECTED_FILE' });
+      }
+      throw error;
+    }
+  }
+
   async function upload(queued: UploadItem): Promise<void> {
     let item = await change(queued.id, { status: 'uploading' });
     if (!item) return;
 
-    if (!item.prepared) {
-      const prepared = await deps.files.prepare(item);
+    // Resumed item: the files may already be in storage (sent just before the page closed).
+    if (item.photoId) {
+      try {
+        await complete(item.photoId, item.userId);
+        return finish(item, true);
+      } catch (error) {
+        const { code } = error as Failure;
+        if (code !== 'UPLOAD_INCOMPLETE' && code !== 'NOT_FOUND') throw error;
+      }
+    }
+
+    let prepared = await declaration(item);
+    if (!prepared) {
+      const old = item.prepared;
+      prepared = await deps.files.prepare(item);
       const next = await change(item.id, { prepared });
       // Discarded while the copies were made: they must not stay behind.
-      if (!next) return void (await deps.files.remove([prepared.thumbKey, prepared.previewKey]).catch(() => {}));
+      if (!next) return removeCopies(prepared);
+      if (old) await removeCopies(old);
+      item = next;
+    } else if (item.prepared?.thumbByteSize === undefined || item.prepared.previewByteSize === undefined) {
+      const next = await change(item.id, { prepared });
+      if (!next) return;
       item = next;
     }
-    const prepared = item.prepared as PreparedFiles;
+    if (prepared.byteSize > MAX_ORIGINAL_BYTES) throw Object.assign(new Error('SIZE'), { code: 'SIZE' });
 
     // The same photo queued twice for the same gathering is sent once.
     const { items } = snapshot;
@@ -183,26 +286,24 @@ export function createUploadQueue(deps: QueueDeps) {
       );
     if (duplicate) return finish(item, false);
 
-    // Resumed item: the files may already be in storage (sent just before the page closed).
-    if (item.photoId) {
-      try {
-        await deps.api.completeUpload(item.photoId);
-        return finish(item, true);
-      } catch (error) {
-        const { code } = error as Failure;
-        if (code !== 'UPLOAD_INCOMPLETE' && code !== 'NOT_FOUND') throw error;
-      }
-    }
-
-    const started = await deps.api.startUpload(item.gatheringId, {
-      contentHash: prepared.contentHash,
-      byteSize: prepared.byteSize,
-      width: prepared.width,
-      height: prepared.height,
-      mimeType: item.mimeType,
-      takenAt: item.takenAt,
-      source: item.source,
-    });
+    const started = await deps.api.startUpload(
+      item.gatheringId,
+      {
+        contentHash: prepared.contentHash,
+        byteSize: prepared.byteSize,
+        width: prepared.width,
+        height: prepared.height,
+        mimeType: item.mimeType,
+        thumbByteSize: prepared.thumbByteSize,
+        previewByteSize: prepared.previewByteSize,
+        thumbMimeType: prepared.thumbMimeType,
+        previewMimeType: prepared.previewMimeType,
+        takenAt: item.takenAt,
+        source: item.source,
+      },
+      item.userId,
+    );
+    throttles = 0;
     const next = await change(item.id, { photoId: started.photo.id });
     if (!next) return;
 
@@ -210,10 +311,10 @@ export function createUploadQueue(deps: QueueDeps) {
     if (!started.uploads) return finish(next, false);
     await Promise.all([
       deps.files.put(started.uploads.originalUrl, next.originalKey, next.mimeType),
-      deps.files.put(started.uploads.thumbUrl, prepared.thumbKey, 'image/jpeg'),
-      deps.files.put(started.uploads.previewUrl, prepared.previewKey, 'image/jpeg'),
+      deps.files.put(started.uploads.thumbUrl, prepared.thumbKey, prepared.thumbMimeType),
+      deps.files.put(started.uploads.previewUrl, prepared.previewKey, prepared.previewMimeType),
     ]);
-    await deps.api.completeUpload(started.photo.id);
+    await complete(started.photo.id, next.userId);
     return finish(next, true);
   }
 
@@ -223,17 +324,47 @@ export function createUploadQueue(deps: QueueDeps) {
     if (!current) return;
     const { code, status } = error as Failure;
     const reason = DROP_REASONS[code ?? ''];
-    if (reason) {
+    const attempts = current.attempts + 1;
+    const again = (counted: number) =>
+      change(id, { status: 'queued', attempts: counted, nextAttemptAt: deps.now() + retryDelay(counted) });
+    // The server's own sentence, when it sent one.
+    const sentence = (error as Error).message !== code ? (error as Error).message : undefined;
+    // Not this photo's fault: it waits, as it is, for its own participant or the connection.
+    if (code === 'OTHER_PARTICIPANT' || !deps.network.online()) {
+      await change(id, { status: 'queued', nextAttemptAt: deps.now() + BASE_DELAY_MS });
+    } else if (status === 429) {
+      // Nothing is wrong with the photo: wait without counting a try.
+      throttles += 1;
+      holdUntil = deps.now() + throttleDelay(throttles);
+      await change(id, { status: 'queued', nextAttemptAt: current.photoId ? holdUntil : 0 });
+    } else if (code === 'REJECTED_FILE') {
+      const restarts = (current.restarts ?? 0) + 1;
+      // From scratch: a new server row and new copies.
+      const fresh = { photoId: undefined, prepared: undefined };
+      if (current.prepared) await removeCopies(current.prepared);
+      if (restarts > MAX_RESTARTS) {
+        await change(id, { ...fresh, status: 'failed', errorCode: code, errorMessage: sentence });
+      } else {
+        await change(id, { ...fresh, restarts, status: 'queued', nextAttemptAt: deps.now() + retryDelay(restarts) });
+      }
+    } else if (code === 'DECODE' && attempts < DECODE_ATTEMPTS) {
+      await again(attempts);
+    } else if (reason) {
       const { userId, gatheringId, name } = current;
-      // The server's own sentence: it names the date or the cap that was reached.
-      const message = reason === 'refused' ? (error as Error).message : undefined;
-      await deps.storage.addDropped({ id: current.id, userId, gatheringId, name, reason, message });
-      await remove(current);
+      // The server's own sentence names the date or the cap that was reached.
+      const message = reason === 'decode' ? undefined : sentence;
+      if (current.source === 'camera') {
+        await change(id, { status: 'failed', errorCode: code, errorMessage: message });
+      } else {
+        await deps.storage.addDropped({ id: current.id, userId, gatheringId, name, reason, message });
+        await remove(current);
+      }
     } else if (isPermanentFailure(error)) {
       await change(id, { status: 'failed', errorCode: code ?? String(status) });
+    } else if (attempts >= MAX_ATTEMPTS) {
+      await change(id, { status: 'failed', attempts, errorCode: code ?? String(status) });
     } else {
-      const attempts = current.attempts + 1;
-      await change(id, { status: 'queued', attempts, nextAttemptAt: deps.now() + retryDelay(attempts) });
+      await again(attempts);
     }
   }
 
@@ -255,9 +386,12 @@ export function createUploadQueue(deps: QueueDeps) {
       if (waiting.length === 0 || paused) return;
 
       const now = deps.now();
-      const item = waiting.find((candidate) => candidate.nextAttemptAt <= now);
+      // A photo the server already has a row for is not held back: finishing it frees a place.
+      const due = (candidate: UploadItem) =>
+        candidate.photoId ? candidate.nextAttemptAt : Math.max(candidate.nextAttemptAt, holdUntil);
+      const item = waiting.find((candidate) => due(candidate) <= now);
       if (!item) {
-        const wait = Math.min(...waiting.map((candidate) => candidate.nextAttemptAt)) - now;
+        const wait = Math.min(...waiting.map(due)) - now;
         cancelTimer = deps.setTimer(() => void drain(), Math.max(wait, 0));
         return;
       }
@@ -299,6 +433,8 @@ export function createUploadQueue(deps: QueueDeps) {
     // The signed-in user, or null. Shows what is left from last time.
     async setOwner(userId: string | null): Promise<void> {
       owner = userId;
+      holdUntil = 0;
+      throttles = 0;
       cancelTimer?.();
       cancelTimer = null;
       await refresh();
@@ -329,6 +465,7 @@ export function createUploadQueue(deps: QueueDeps) {
 
     // The network is back or the page is visible again: stop waiting out the backoff.
     async wake(): Promise<void> {
+      holdUntil = 0;
       for (const item of await refresh()) {
         if (item.status === 'queued' && item.nextAttemptAt > 0) await deps.storage.updateItem(item.id, { nextAttemptAt: 0 });
       }
@@ -339,8 +476,15 @@ export function createUploadQueue(deps: QueueDeps) {
     // Puts failed items (or one of them) back in line.
     async retry(id?: string): Promise<void> {
       for (const item of await refresh()) {
-        if (item.status === 'failed' && (id === undefined || item.id === id)) {
-          await deps.storage.updateItem(item.id, { status: 'queued', attempts: 0, nextAttemptAt: 0, errorCode: undefined });
+        if (item.status === 'failed' && canRetry(item) && (id === undefined || item.id === id)) {
+          await deps.storage.updateItem(item.id, {
+            status: 'queued',
+            attempts: 0,
+            restarts: 0,
+            nextAttemptAt: 0,
+            errorCode: undefined,
+            errorMessage: undefined,
+          });
         }
       }
       await refresh();
@@ -349,8 +493,13 @@ export function createUploadQueue(deps: QueueDeps) {
 
     // Drops an item without uploading it and deletes its files.
     async discard(id: string): Promise<void> {
-      const item = (await refresh()).find((other) => other.id === id);
+      const item = (await deps.storage.load()).items.find((other) => other.id === id);
       if (item) await remove(item);
+    },
+
+    // What was queued by someone who is not the current participant (`userId`, or nobody).
+    async stranded(userId: string | null): Promise<UploadItem[]> {
+      return (await deps.storage.load()).items.filter((item) => item.userId !== userId);
     },
 
     // The user has read the message about dropped photos.

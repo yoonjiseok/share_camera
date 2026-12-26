@@ -55,12 +55,17 @@ public class BlockController {
         if (blockedId.equals(userId)) {
             throw new ApiException(ErrorCode.VALIDATION, "나 자신은 차단할 수 없어요.");
         }
-        boolean exists = jdbc.sql("SELECT count(*) FROM users WHERE id = :id")
-                        .param("id", blockedId)
-                        .query(Integer.class)
-                        .single()
-                > 0;
-        if (!exists) {
+        // Only someone met in a room, now or earlier; anyone else does not exist for the caller.
+        boolean met = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM room_members mine
+                                         JOIN room_members theirs ON theirs.room_id = mine.room_id
+                                        WHERE mine.user_id = :userId AND theirs.user_id = :blockedId)
+                        """)
+                .param("userId", userId)
+                .param("blockedId", blockedId)
+                .query(Boolean.class)
+                .single();
+        if (!met) {
             throw new ApiException(ErrorCode.NOT_FOUND, "사용자를 찾을 수 없어요.");
         }
         jdbc.sql("""

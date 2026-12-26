@@ -23,10 +23,16 @@ public record AppProperties(
         Jobs jobs,
         Backup backup,
         RateLimit rateLimit,
-        Cors cors) {
+        Cors cors,
+        Http http) {
 
     public record Auth(
-            String jwtSecret, Duration accessTokenTtl, Duration refreshTokenTtl, Kakao kakao, Unlink unlink) {}
+            String jwtSecret,
+            Duration accessTokenTtl,
+            Duration refreshTokenTtl,
+            Duration refreshReuseGrace,
+            Kakao kakao,
+            Unlink unlink) {}
 
     /**
      * @param clientId the Kakao app's REST API key
@@ -49,8 +55,11 @@ public record AppProperties(
      *
      * @param iterations PBKDF2 rounds for new hashes; stored hashes keep their own
      * @param maxFailures wrong passwords in a row after which recovery is locked
+     * @param maxConcurrentHashes password hashes computed at the same time
+     * @param hashWait how long a call waits for a free place before it is refused
      */
-    public record Pin(int iterations, int maxFailures, Duration lockout) {}
+    public record Pin(
+            int iterations, int maxFailures, Duration lockout, int maxConcurrentHashes, Duration hashWait) {}
 
     /** Member caps of free and subscribed rooms; a prepaid room's follows its tier. */
     public record Room(int freeMaxMembers, int subscriptionMaxMembers) {}
@@ -84,7 +93,9 @@ public record AppProperties(
             Duration freeRetention,
             Duration deletionNotice,
             Duration pendingRetention,
-            int approachingAt) {}
+            int approachingAt,
+            int maxPendingPerUploader,
+            int maxPendingPerRoom) {}
 
     public record Storage(
             String endpoint,
@@ -96,7 +107,10 @@ public record AppProperties(
             Duration uploadUrlTtl,
             Duration viewUrlTtl,
             Duration originalUrlTtl,
-            Duration deletionInterval) {}
+            Duration deletionInterval,
+            long maxOriginalBytes,
+            long maxThumbBytes,
+            long maxPreviewBytes) {}
 
     /**
      * @param grace how long a room whose subscription ended keeps its photos
@@ -106,7 +120,10 @@ public record AppProperties(
 
     public record Report(String operatorWebhookUrl) {}
 
-    public record Jobs(String dailyCron, String dailyZone) {}
+    /** @param historyRetention how long dead refresh tokens and finished file deletions are kept */
+    public record Jobs(String dailyCron, String dailyZone, Duration historyRetention) {}
+
+    public record Http(int maxBodyBytes) {}
 
     /** Beta-period daily export of the whole database to the storage bucket. */
     public record Backup(boolean enabled, String cron, String prefix, int keep, String pgDumpPath) {}
@@ -116,7 +133,7 @@ public record AppProperties(
      *     client's address to X-Forwarded-For
      */
     public record RateLimit(
-            boolean trustedProxy, Rule guestJoin, Rule recovery, Rule recoveryMembers, Rule kakaoLogin, Rule uploadStart, Rule report) {}
+            boolean trustedProxy, Rule guestJoin, Rule recovery, Rule recoveryMembers, Rule kakaoLogin, Rule uploadStart, Rule report, Rule setPin) {}
 
     /** At most {@code max} calls per key in each window. */
     public record Rule(int max, Duration window) {}

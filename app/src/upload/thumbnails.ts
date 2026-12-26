@@ -1,4 +1,4 @@
-import { PREVIEW_EDGE, THUMB_EDGE } from '../constants';
+import { MAX_PREVIEW_BYTES, MAX_THUMB_BYTES, PREVIEW_EDGE, THUMB_EDGE } from '../constants';
 import { UploadError } from './errors';
 
 // Downscaled JPEG copies made in the browser. Call for one photo at a time: a decoded
@@ -61,6 +61,37 @@ const release = (canvas: HTMLCanvasElement) => {
   canvas.height = 0;
 };
 
+// Encodes at lower quality, then at a smaller size, until the result fits.
+export async function encodeWithin(
+  encode: (quality: number, scale: number) => Promise<Blob>,
+  quality: number,
+  maxBytes: number,
+): Promise<Blob> {
+  let scale = 1;
+  for (;;) {
+    const blob = await encode(quality, scale);
+    if (blob.size <= maxBytes) return blob;
+    if (quality > 0.5) quality = Math.max(0.5, quality - 0.15);
+    else if (scale > 0.05) scale *= 0.7;
+    else throw new UploadError('DECODE');
+  }
+}
+
+const jpegWithin = (canvas: HTMLCanvasElement, quality: number, maxBytes: number) =>
+  encodeWithin(
+    async (q, scale) => {
+      if (scale === 1) return toJpeg(canvas, q);
+      const smaller = draw(canvas, fitWithin(canvas.width, canvas.height, Math.max(canvas.width, canvas.height) * scale));
+      try {
+        return await toJpeg(smaller, q);
+      } finally {
+        release(smaller);
+      }
+    },
+    quality,
+    maxBytes,
+  );
+
 export async function makeCopies(blob: Blob) {
   const source = await decode(blob);
   const { width, height } = source;
@@ -71,7 +102,12 @@ export async function makeCopies(blob: Blob) {
     source.release();
     // The small copy is made from the large one, not from the original again.
     thumb = draw(preview, fitWithin(width, height, THUMB_EDGE));
-    return { thumb: await toJpeg(thumb, 0.7), preview: await toJpeg(preview, 0.85), width, height };
+    return {
+      thumb: await jpegWithin(thumb, 0.7, MAX_THUMB_BYTES),
+      preview: await jpegWithin(preview, 0.85, MAX_PREVIEW_BYTES),
+      width,
+      height,
+    };
   } finally {
     source.release();
     if (preview) release(preview);

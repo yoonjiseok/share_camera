@@ -1,9 +1,11 @@
+import type { UploadStartRequest } from '../api/types';
+
 // The image formats the site accepts, recognised by their first bytes. File names and the
 // type the browser reports are not trusted.
 
 export type ImageFormat = 'jpeg' | 'png' | 'webp' | 'heic';
 
-export const MIME_TYPES: Record<ImageFormat, string> = {
+export const MIME_TYPES: Record<ImageFormat, UploadStartRequest['mimeType']> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',

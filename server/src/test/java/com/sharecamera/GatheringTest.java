@@ -247,7 +247,7 @@ class GatheringTest extends IntegrationTest {
         Session owner = newUser("방장");
         Session unconfirmed = login(uniqueProviderUserId());
         String roomId = createRoom(owner, "우리 방");
-        join(unconfirmed, roomId, owner);
+        seedMember(roomId, unconfirmed);
 
         assertError(
                 post("/v1/rooms/" + roomId + "/gatherings", unconfirmed.accessToken(), Map.of()),

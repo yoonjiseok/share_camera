@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,8 +12,10 @@ import { Avatar, IconButton, Sheet, SheetItem } from '../ui/components';
 import { formatDateTime } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { colors, font, spacing, type } from '../ui/theme';
-import { saveOne } from './save';
+import { useBackToClose } from '../ui/useBackToClose';
+import { saveMany } from './save';
 import { forgetUrl, stableUrl } from './stableUrl';
+import { stayOn } from './viewerPosition';
 
 // The chosen sentence is sent to the server as the report's reason, for the operator to read.
 const REPORT_REASONS = [
@@ -39,14 +41,30 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
   const queryClient = useQueryClient();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { width, height } = size;
-  const [index, setIndex] = useState(initialIndex);
+  // The photo on screen is followed by its id: the album's order changes under the viewer.
+  const ids = photos.map((item) => item.id);
+  const [view, setView] = useState(() => ({ ids, id: ids[Math.min(initialIndex, ids.length - 1)] }));
+  if (ids.join() !== view.ids.join()) setView({ ids, id: ids[stayOn(view.ids, view.id, ids)] });
+  const index = Math.max(0, ids.indexOf(view.id));
+  const list = useRef<FlatList<Photo>>(null);
+  const position = useRef(index);
+  useLayoutEffect(() => {
+    position.current = index;
+  });
+  // After the list or the size changed, put the same photo back on screen.
+  const order = ids.join();
+  useLayoutEffect(() => {
+    if (width > 0) list.current?.scrollToOffset({ offset: position.current * width, animated: false });
+  }, [order, width]);
+  useBackToClose(true, onClose);
   // Heart changes made here, shown at once without waiting for the album to reload.
   const [hearts, setHearts] = useState<Record<string, HeartState>>({});
-  const [menu, setMenu] = useState<'more' | 'report' | null>(null);
-  const [busy, setBusy] = useState(false);
+  // A menu belongs to the photo it was opened on.
+  const [opened, setMenu] = useState<{ kind: 'more' | 'report'; photoId: string } | null>(null);
 
-  const photo = photos[Math.min(index, photos.length - 1)];
+  const photo = photos[index];
   if (!photo) return null;
+  const menu = opened?.photoId === photo.id ? opened.kind : null;
 
   const uploader = members.find((member) => member.userId === photo.uploaderId);
   const uploaderName = photo.uploaderId === myId ? '나' : (uploader?.nickname ?? '나간 친구');
@@ -63,13 +81,6 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
       setHearts((current) => ({ ...current, [photo.id]: heart }));
       Alert.alert('하트를 누르지 못했어요', errorMessage(error));
     }
-  }
-
-  async function save() {
-    if (busy) return;
-    setBusy(true);
-    await saveOne(photo);
-    setBusy(false);
   }
 
   function confirmRemove() {
@@ -150,15 +161,19 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
           }}>
           {width > 0 && (
             <FlatList
+              ref={list}
               data={photos}
               horizontal
               pagingEnabled
               keyExtractor={(item) => item.id}
-              initialScrollIndex={Math.min(initialIndex, photos.length - 1)}
+              initialScrollIndex={index}
               getItemLayout={(_, itemIndex) => ({ length: width, offset: width * itemIndex, index: itemIndex })}
               showsHorizontalScrollIndicator={false}
               scrollEventThrottle={64}
-              onScroll={(event) => setIndex(Math.round(event.nativeEvent.contentOffset.x / width))}
+              onScroll={(event) => {
+                const id = ids[Math.round(event.nativeEvent.contentOffset.x / width)];
+                if (id) setView((current) => ({ ...current, id }));
+              }}
               windowSize={3}
               renderItem={({ item }) => {
                 const key = `${item.id}:preview`;
@@ -195,8 +210,7 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
             name="download"
             label="원본으로 저장"
             color={colors.nightText}
-            disabled={busy}
-            onPress={() => void save()}
+            onPress={() => saveMany([photo])}
           />
           {photo.mine ? (
             <IconButton
@@ -211,14 +225,14 @@ export function PhotoViewer({ photos, initialIndex, members, myId, onClose, onCh
               label="신고와 차단"
               color={colors.nightText}
                 strokeWidth={2.5}
-              onPress={() => setMenu('more')}
+              onPress={() => setMenu({ kind: 'more', photoId: photo.id })}
             />
           )}
         </View>
       </SafeAreaView>
 
       <Sheet visible={menu === 'more'} onClose={() => setMenu(null)}>
-        <SheetItem title="이 사진 신고하기" icon="flag" onPress={() => setMenu('report')} />
+        <SheetItem title="이 사진 신고하기" icon="flag" onPress={() => setMenu({ kind: 'report', photoId: photo.id })} />
         <SheetItem title={`${uploaderName}님 차단하기`} icon="block" danger onPress={confirmBlock} />
       </Sheet>
       <Sheet visible={menu === 'report'} title="어떤 문제가 있나요?" onClose={() => setMenu(null)}>

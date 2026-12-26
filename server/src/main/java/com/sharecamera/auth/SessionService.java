@@ -29,11 +29,13 @@ public class SessionService {
     private final JdbcClient jdbc;
     private final TokenService tokenService;
     private final Duration refreshTokenTtl;
+    private final Duration reuseGrace;
 
     public SessionService(JdbcClient jdbc, TokenService tokenService, AppProperties properties) {
         this.jdbc = jdbc;
         this.tokenService = tokenService;
         this.refreshTokenTtl = properties.auth().refreshTokenTtl();
+        this.reuseGrace = properties.auth().refreshReuseGrace();
     }
 
     /** A session for one more browser. */
@@ -59,26 +61,23 @@ public class SessionService {
         return new Session(userId, tokenService.issueAccessToken(userId, sessionId), refreshToken);
     }
 
-    /** Rotation: the presented refresh token is revoked and a new pair is issued. */
-    @Transactional
+    /**
+     * Rotation: the presented refresh token is revoked and a new pair is issued. A token that was
+     * already exchanged, presented again after the grace, ends its session: two parties hold it.
+     * The refusal does not roll that back.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
     public Session rotate(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw loginAgain();
         }
-        // Waits for a password change of this user: the token it is about to revoke must not
-        // be replaced by a new one it cannot see.
-        jdbc.sql("""
-                        SELECT id FROM users
-                         WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = :hash)
-                           FOR SHARE
-                        """)
-                .param("hash", Secrets.hash(refreshToken))
-                .query()
-                .listOfRows();
+        String hash = Secrets.hash(refreshToken);
+        lockOwner(hash);
+        Instant now = Db.now();
         // Single statement so the same refresh token cannot be used twice concurrently.
         Optional<Rotated> rotated = jdbc.sql("""
                         UPDATE refresh_tokens t
-                           SET revoked_at = :now
+                           SET revoked_at = :now, rotated = true
                           FROM users u
                          WHERE t.token_hash = :hash
                            AND t.revoked_at IS NULL
@@ -86,24 +85,59 @@ public class SessionService {
                            AND u.id = t.user_id AND u.status = 'active'
                         RETURNING t.user_id, t.session_id
                         """)
-                .param("now", Db.ts(Db.now()))
-                .param("hash", Secrets.hash(refreshToken))
+                .param("now", Db.ts(now))
+                .param("hash", hash)
                 .query((rs, n) -> new Rotated(Db.uuid(rs, "user_id"), Db.uuid(rs, "session_id")))
                 .optional();
-        Rotated token = rotated.orElseThrow(SessionService::loginAgain);
+        if (rotated.isEmpty()) {
+            // Within the grace it is most likely a second tab: refused, and it tries again.
+            jdbc.sql("""
+                            UPDATE refresh_tokens SET revoked_at = :now
+                             WHERE revoked_at IS NULL
+                               AND session_id = (SELECT session_id FROM refresh_tokens
+                                                  WHERE token_hash = :hash AND rotated AND revoked_at < :graceEnd)
+                            """)
+                    .param("now", Db.ts(now))
+                    .param("hash", hash)
+                    .param("graceEnd", Db.ts(now.minus(reuseGrace)))
+                    .update();
+            throw loginAgain();
+        }
+        Rotated token = rotated.get();
         return issue(token.userId(), token.sessionId());
     }
 
-    /** Logout. An unknown or missing token changes nothing. */
+    /** Logout: ends the token's whole session. An unknown or missing token changes nothing. */
     @Transactional
     public void revoke(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
             return;
         }
-        jdbc.sql("UPDATE refresh_tokens SET revoked_at = :now WHERE token_hash = :hash AND revoked_at IS NULL")
+        String hash = Secrets.hash(refreshToken);
+        lockOwner(hash);
+        jdbc.sql("""
+                        UPDATE refresh_tokens SET revoked_at = :now
+                         WHERE revoked_at IS NULL
+                           AND session_id = (SELECT session_id FROM refresh_tokens WHERE token_hash = :hash)
+                        """)
                 .param("now", Db.ts(Db.now()))
-                .param("hash", Secrets.hash(refreshToken))
+                .param("hash", hash)
                 .update();
+    }
+
+    /**
+     * Rotations, logouts and password changes of one user take turns, so that none of them
+     * misses a token another is just issuing.
+     */
+    private void lockOwner(String tokenHash) {
+        jdbc.sql("""
+                        SELECT id FROM users
+                         WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = :hash)
+                           FOR NO KEY UPDATE
+                        """)
+                .param("hash", tokenHash)
+                .query()
+                .listOfRows();
     }
 
     /** Disconnects every browser of the user except the given session's (all, when null). */

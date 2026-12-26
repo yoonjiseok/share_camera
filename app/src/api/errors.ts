@@ -3,8 +3,9 @@ import type { ApiErrorCode } from './types';
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    // Server error code, or 'NETWORK' / 'UNKNOWN' for failures without one.
-    readonly code: ApiErrorCode | 'NETWORK' | 'UNKNOWN',
+    // Server error code, or 'NETWORK' / 'UNKNOWN' for failures without one, or
+    // 'OTHER_PARTICIPANT' when the session changed hands before the request could be sent.
+    readonly code: ApiErrorCode | 'NETWORK' | 'UNKNOWN' | 'OTHER_PARTICIPANT',
     message?: string,
   ) {
     super(message ?? code);
@@ -39,6 +40,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   INTERNAL: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
   NETWORK: '인터넷 연결을 확인하고 다시 시도해 주세요.',
   UNKNOWN: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',
+  OTHER_PARTICIPANT: '다른 참여자로 바뀌었어요. 화면을 새로고침해 주세요.',
 };
 
 // For answers where the server's own sentence says more than the code: which password rule,
@@ -49,6 +51,8 @@ export function serverMessage(error: unknown): string {
 }
 
 export function errorMessage(error: unknown): string {
+  // The server's body limit: its code is VALIDATION, which would blame what was typed.
+  if (error instanceof ApiError && error.status === 413) return '보내는 내용이 너무 커요.';
   if (error instanceof ApiError) return MESSAGES[error.code] ?? MESSAGES.UNKNOWN;
   return MESSAGES.UNKNOWN;
 }

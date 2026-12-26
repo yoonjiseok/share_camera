@@ -1,13 +1,14 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.6.0
+  version: 0.7.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
     or `subscription`; payment belongs to the room and its creator pays. No payment provider
     is connected yet: no public endpoint makes a room prepaid or subscribed (only the
     `/v1/dev` endpoints of a `local` server do).
+    A request body over 64 KB is refused with 413 (`VALIDATION`) on every endpoint.
     All bodies are JSON with camelCase names. Timestamps are ISO-8601 UTC strings.
 
     Session: calls that start a session return a short-lived `accessToken` in the body
@@ -74,7 +75,8 @@ paths:
       description: >
         No body. A failure does not clear the cookie. When two tabs refresh at the same
         moment one of them gets 401; it can retry once, with the cookie the other one
-        received.
+        received. A token that was already exchanged and is presented again more than
+        10 seconds later ends its whole session (401 for the newer token too).
       security:
         - refreshCookie: []
       parameters:
@@ -105,7 +107,7 @@ paths:
   /v1/auth/logout:
     post:
       operationId: logout
-      summary: Revoke the cookie's refresh token and clear the cookie
+      summary: End the cookie's session (every refresh token of this browser) and clear the cookie
       security:
         - refreshCookie: []
       parameters:
@@ -132,7 +134,7 @@ paths:
         Changing an existing password disconnects the caller's other browsers (their refresh
         tokens are revoked; an access token they already hold works until it expires, at most
         30 minutes). The calling browser stays signed in. Setting the first one disconnects
-        nobody. Either way a recovery lock is lifted.
+        nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
       requestBody:
         required: true
         content:
@@ -146,6 +148,8 @@ paths:
           $ref: '#/components/responses/Validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
     delete:
       operationId: removePin
       summary: Remove the caller's password
@@ -252,9 +256,13 @@ paths:
       summary: Link a Kakao account to the caller
       description: >
         When the Kakao account already belongs to another participant, the caller is merged
-        into that one (memberships, photos, hearts, blocks, reports, sessions) and the
+        into that one (memberships, photos, hearts, blocks, reports) and the
         answer is a session for it (`merged: true`); the caller's old access token stops
         working. Use the returned `accessToken` and `user` in every case.
+        A new link or a merge signs out every other browser of the participants involved
+        (their refresh tokens are revoked; an access token already held by a browser of the
+        surviving account works until it expires, at most 30 minutes). 400 `VALIDATION`
+        also when the account to merge into was withdrawn meanwhile.
       requestBody:
         required: true
         content:
@@ -431,7 +439,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: renameRoom
-      summary: Rename the room (any member)
+      summary: Rename the room (any member; a prepaid room only its creator)
       requestBody:
         required: true
         content:
@@ -450,7 +458,11 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: 'Not a current member, or not the creator of a prepaid room (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -579,7 +591,7 @@ paths:
       description: >
         A prepaid room's link is valid until its photos are deleted (keep-until); after that none can be
         made (410 `INVITE_INVALID`, also from `GET /v1/rooms/{roomId}/invite`). Other rooms'
-        links last 7 days.
+        links last 7 days. In a prepaid room only the creator may replace the link (403).
       summary: Create a new invite; the room's previous invite stops working
       responses:
         '200':
@@ -591,7 +603,11 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: 'Not a current member, or not the creator of a prepaid room (`FORBIDDEN`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
         '410':
@@ -611,7 +627,8 @@ paths:
       responses:
         '200':
           description: >
-            Preview. `valid` is false when the invite has expired or was replaced by a newer one.
+            Preview. `valid` is false when the invite has expired or was replaced by a newer one;
+            `roomName` and `memberCount` are then null.
           content:
             application/json:
               schema:
@@ -672,7 +689,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          $ref: '#/components/responses/RateLimited'
+          description: >
+            Too many calls from this address, or (with a `pin`) too many passwords being
+            processed at once (`RATE_LIMITED`); try again shortly.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/invites/{code}/accept:
     parameters:
@@ -681,7 +704,8 @@ paths:
       operationId: acceptInvite
       summary: >
         Join the invite's room. Returns the room unchanged if already a member.
-        Rejoining after leaving is allowed.
+        Rejoining after leaving is allowed. Joining needs the age confirmation
+        (`PATCH /v1/me` with `ageConfirmed`) first.
       responses:
         '200':
           description: The joined room.
@@ -691,6 +715,12 @@ paths:
                 $ref: '#/components/schemas/Room'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Age not confirmed (`AGE_NOT_CONFIRMED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: No invite has this code (`NOT_FOUND`).
           content:
@@ -825,7 +855,9 @@ paths:
       summary: >
         Start uploading a photo. Returns the uploader's existing photo for the same
         `contentHash` in this gathering if there is one, otherwise creates a pending
-        photo. Requires age confirmation.
+        photo. Requires age confirmation. The sizes of all three files are declared here
+        and each upload address takes exactly that size and type. 429 also when the caller
+        (100) or the room (1000) has too many unfinished uploads.
       requestBody:
         required: true
         content:
@@ -858,7 +890,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The upload is not accepted, whatever `source` and `takenAt` are.
+            The upload is not accepted, whatever `source` and `takenAt` are; a resumed start of
+            a pending photo follows the same rules.
             Free and subscribed rooms: an open gathering accepts uploads; a closed one until
             its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`.
             Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and
@@ -929,8 +962,9 @@ paths:
     post:
       operationId: completePhotoUpload
       summary: >
-        Tell the server the three files are uploaded. The server checks they exist and
-        decides visible or locked. Uploader only. Idempotent.
+        Tell the server the three files are uploaded. The server checks they exist and are
+        what was declared, and decides visible or locked. Uploader only. Idempotent. After it
+        the upload addresses have no effect on the photo.
       responses:
         '200':
           description: The ready photo.
@@ -938,6 +972,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Photo'
+        '400':
+          description: >
+            A file differs from the declared size or type (`VALIDATION`); the photo is taken
+            out, start it again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -950,8 +992,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >
-            The files are not all there (`UPLOAD_INCOMPLETE`). In a prepaid room also: outside
-            the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety
+            The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts
+            uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also:
+            outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety
             cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out
             and its files are deleted.
           content:
@@ -1096,6 +1139,8 @@ paths:
     put:
       operationId: blockUser
       summary: Block a user; their photos no longer appear in the caller's album listings. Idempotent.
+      description: >
+        Only someone who shares or has shared a room with the caller; anyone else is 404.
       responses:
         '204':
           description: Blocked.
@@ -1875,9 +1920,11 @@ components:
       required: [roomName, memberCount, valid]
       properties:
         roomName:
-          type: string
+          type: [string, 'null']
+          description: Null when `valid` is false.
         memberCount:
-          type: integer
+          type: [integer, 'null']
+          description: Null when `valid` is false.
         valid:
           type: boolean
 
@@ -1982,7 +2029,7 @@ components:
 
     StartUploadRequest:
       type: object
-      required: [contentHash, byteSize, width, height, mimeType, takenAt, source]
+      required: [contentHash, byteSize, thumbByteSize, previewByteSize, width, height, mimeType, takenAt, source]
       properties:
         contentHash:
           type: string
@@ -1992,7 +2039,26 @@ components:
           type: integer
           format: int64
           minimum: 1
+          maximum: 52428800
           description: Size of the original file in bytes.
+        thumbByteSize:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1048576
+        previewByteSize:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 5242880
+        thumbMimeType:
+          type: string
+          enum: [image/jpeg, image/webp]
+          default: image/jpeg
+        previewMimeType:
+          type: string
+          enum: [image/jpeg, image/webp]
+          default: image/jpeg
         width:
           type: integer
           minimum: 1
@@ -2001,7 +2067,8 @@ components:
           minimum: 1
         mimeType:
           type: string
-          description: Must start with `image/`.
+          enum: [image/jpeg, image/heic, image/heif, image/png, image/webp]
+          description: Type of the original file.
         takenAt:
           type: string
           format: date-time
@@ -2026,8 +2093,9 @@ components:
     UploadUrls:
       type: object
       description: >
-        Short-lived addresses; HTTP PUT the file bytes to each one. Any `Content-Type`
-        header may be sent and is stored with the file.
+        Short-lived addresses; HTTP PUT the file bytes to each one. Each is signed for the
+        declared size and type: send exactly that many bytes with `Content-Type` equal to
+        `mimeType` (original), `thumbMimeType` or `previewMimeType`, or the storage answers 403.
       required: [originalUrl, thumbUrl, previewUrl]
       properties:
         originalUrl:

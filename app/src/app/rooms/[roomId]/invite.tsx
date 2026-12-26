@@ -58,7 +58,9 @@ export default function RoomInviteScreen() {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
   }
 
-  const { name, members, memberCount, maxMembers, openGathering, prepaid } = room.data;
+  const { name, members, memberCount, maxMembers, openGathering, prepaid, plan, createdByMe } = room.data;
+  // In an event room only its creator may replace the link.
+  const mayReplaceLink = plan !== 'prepaid' || createdByMe;
   // An event room has its one gathering: nothing to start, and uploads only inside its window.
   const uploading = prepaid ? windowState(prepaid) === 'during' : true;
 
@@ -132,13 +134,15 @@ export default function RoomInviteScreen() {
                 onPress={() => void copy(invite.data.url)}
               />
             </View>
-            <Button
-              title="새 링크 만들기"
-              variant="text"
-              size="sm"
-              loading={createInvite.isPending}
-              onPress={confirmNewInvite}
-            />
+            {mayReplaceLink && (
+              <Button
+                title="새 링크 만들기"
+                variant="text"
+                size="sm"
+                loading={createInvite.isPending}
+                onPress={confirmNewInvite}
+              />
+            )}
           </Section>
         )}
 

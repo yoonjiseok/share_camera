@@ -7,15 +7,18 @@
 // - an Exif item of a HEIC/HEIF file, located through its item tables
 // - the eXIf chunk of a PNG and the EXIF chunk of a WebP, which may hold a bare TIFF block
 // Also handled: the location atom of a video appended to a photo (Android "motion photo").
-// Location written as text (XMP) is not rewritten: such a file is refused.
+// Location written as text is blanked too (textLocation.ts): XMP in JPEG (also extended
+// XMP), PNG, WebP and HEIF, and IPTC blocks of JPEG.
 //
 // Anything that cannot be fully read makes `ok` false, and the caller must then refuse to
-// upload the file.
+// upload the file. That includes compressed or encoded text, and XMP or IPTC found anywhere
+// other than the places above.
 //
 // Tested on small files written by Apple's ImageIO and on synthetic data. NOT verified on
 // photos taken by real phones yet (CLAUDE.md, "확인이 필요한 기술 가정").
 
 import { detectFormat } from './imageFormat';
+import { type Cleaned, cleanPhotoshop, cleanXmp, isPlaceName } from './textLocation';
 
 export type GpsRemoval = {
   // False: location data may remain. Do not upload.
@@ -27,6 +30,8 @@ export type GpsRemoval = {
 const EXIF_PREFIX = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00]; // "Exif\0\0"
 const GPS_IFD_TAG = 0x8825;
 const EXIF_IFD_TAG = 0x8769;
+// IPTC and Photoshop blocks inside a TIFF directory: not read, so the file is refused.
+const TIFF_TEXT_TAGS = [0x83bb, 0x8649];
 const DATE_ORIGINAL_TAG = 0x9003;
 // Byte size of one value for each TIFF field type (index = type id).
 const TYPE_SIZES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
@@ -87,6 +92,7 @@ function wipeTiffGps(bytes: Uint8Array, tiff: number): { removed: boolean } | nu
     let pointerIndex = -1;
     for (let i = 0; i < count; i += 1) {
       if (u16(ifd + 2 + i * 12) === GPS_IFD_TAG) pointerIndex = i;
+      if (TIFF_TEXT_TAGS.includes(u16(ifd + 2 + i * 12))) return null;
     }
     if (pointerIndex < 0) continue;
 
@@ -149,7 +155,126 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function stripPng(bytes: Uint8Array): GpsRemoval {
+// Parts of the file whose text has been read and cleaned.
+type Inspected = [from: number, to: number][];
+
+// A picture stored inside XMP must have nothing to remove: it cannot be rewritten there.
+function embeddedIsClean(picture: Uint8Array): boolean {
+  const result = removeGpsMetadata(picture);
+  return result.ok && !result.removed;
+}
+
+const xmpPacket = (bytes: Uint8Array): Cleaned => cleanXmp(bytes, embeddedIsClean);
+
+// Cleans one block that may be split over several parts of the file, as if it were whole.
+function cleanJoined(bytes: Uint8Array, parts: Inspected, clean: (block: Uint8Array) => Cleaned): Cleaned {
+  const block = new Uint8Array(parts.reduce((sum, [from, to]) => sum + to - from, 0));
+  let at = 0;
+  for (const [from, to] of parts) {
+    block.set(bytes.subarray(from, to), at);
+    at += to - from;
+  }
+  const result = clean(block);
+  at = 0;
+  for (const [from, to] of parts) {
+    bytes.set(block.subarray(at, at + to - from), from);
+    at += to - from;
+  }
+  return result;
+}
+
+// The payloads of the JPEG segments `marker` that start with `signature`, in file order and
+// wherever they are (also in the extra pictures of a multi-picture file).
+function jpegSegments(bytes: Uint8Array, marker: number, signature: string): Inspected | null {
+  const found: Inspected = [];
+  for (let at = indexOfAscii(bytes, signature); at >= 0; at = indexOfAscii(bytes, signature, at + 1)) {
+    if (bytes[at - 4] !== 0xff || bytes[at - 3] !== marker) return null;
+    const end = at - 2 + ((bytes[at - 2] << 8) | bytes[at - 1]);
+    if (end > bytes.length || end < at + signature.length) return null;
+    found.push([at + signature.length, end]);
+  }
+  return found;
+}
+
+function stripJpeg(bytes: Uint8Array, inspected: Inspected): GpsRemoval {
+  const main = jpegSegments(bytes, 0xe1, 'http://ns.adobe.com/xap/1.0/\0');
+  const extended = jpegSegments(bytes, 0xe1, 'http://ns.adobe.com/xmp/extension/\0');
+  const photoshop = jpegSegments(bytes, 0xed, 'Photoshop 3.0\0');
+  if (!main || !extended || !photoshop) return { ok: false, removed: false };
+
+  // Extended XMP: 32 bytes of id, the whole length, the offset of this piece, the piece.
+  const view = viewOf(bytes);
+  const packets = new Map<string, { total: number; offset: number; from: number; to: number }[]>();
+  for (const [from, to] of extended) {
+    if (to - from < 40) return { ok: false, removed: false };
+    const id = ascii(bytes, from, from + 32);
+    const piece = { total: view.getUint32(from + 32), offset: view.getUint32(from + 36), from: from + 40, to };
+    packets.set(id, [...(packets.get(id) ?? []), piece]);
+  }
+  const joined: Inspected[] = [];
+  for (const pieces of packets.values()) {
+    pieces.sort((a, b) => a.offset - b.offset);
+    let length = 0;
+    for (const piece of pieces) {
+      if (piece.offset !== length || piece.total !== pieces[0].total) return { ok: false, removed: false };
+      length += piece.to - piece.from;
+    }
+    if (length !== pieces[0].total) return { ok: false, removed: false };
+    joined.push(pieces.map((piece) => [piece.from, piece.to]));
+  }
+
+  let removed = false;
+  for (const parts of [...main.map((part) => [part]), ...joined]) {
+    const result = cleanJoined(bytes, parts, xmpPacket);
+    if (!result) return { ok: false, removed };
+    removed ||= result.removed;
+    inspected.push(...parts);
+  }
+  if (photoshop.length > 0) {
+    const exif = (tiff: Uint8Array) => (isTiffHeader(tiff, 0) ? wipeTiffGps(tiff, 0) : null);
+    // One block may continue over several segments.
+    const result = cleanJoined(bytes, photoshop, (block) => cleanPhotoshop(block, xmpPacket, exif));
+    if (!result) return { ok: false, removed };
+    removed ||= result.removed;
+    // With its signature, which the last check looks for.
+    inspected.push(...photoshop.map(([from, to]): [number, number] => [from - 'Photoshop 3.0\0'.length, to]));
+  }
+  return { ok: true, removed };
+}
+
+const PNG_XMP = 'XML:com.adobe.xmp';
+
+// One PNG text chunk (uncompressed). Returns null when it cannot be read.
+function cleanPngText(bytes: Uint8Array, type: string, data: number, end: number, inspected: Inspected): Cleaned {
+  const keywordEnd = bytes.indexOf(0, data);
+  if (keywordEnd < 0 || keywordEnd >= end || keywordEnd - data > 79) return null;
+  const keyword = ascii(bytes, data, keywordEnd);
+  // EXIF or IPTC re-encoded as text.
+  if (keyword.startsWith('Raw profile type')) return null;
+
+  let value = keywordEnd + 1;
+  if (type === 'iTXt') {
+    // Compression flag (checked by the caller) and method, language, translated keyword.
+    value += 2;
+    for (let field = 0; field < 2; field += 1) {
+      const zero = bytes.indexOf(0, value);
+      if (zero < 0 || zero >= end) return null;
+      value = zero + 1;
+    }
+  }
+  if (value > end) return null;
+  if (keyword === PNG_XMP) {
+    const result = xmpPacket(bytes.subarray(value, end));
+    if (result) inspected.push([value, end]);
+    return result;
+  }
+  if (!isPlaceName(keyword)) return { removed: false };
+  const removed = bytes.subarray(value, end).some((byte) => byte !== 0x20);
+  bytes.fill(0x20, value, end);
+  return { removed };
+}
+
+function stripPng(bytes: Uint8Array, inspected: Inspected): GpsRemoval {
   const view = viewOf(bytes);
   let removed = false;
   for (let at = 8; at + 12 <= bytes.length; ) {
@@ -169,13 +294,14 @@ function stripPng(bytes: Uint8Array): GpsRemoval {
         removed = true;
       }
     } else if (type === 'zTXt' || type === 'iTXt' || type === 'tEXt') {
-      const text = bytes.subarray(data, end);
-      const keywordEnd = text.indexOf(0);
-      const keyword = ascii(text, 0, Math.max(0, Math.min(keywordEnd, 79)));
-      const compressed = type === 'zTXt' || (type === 'iTXt' && text[keywordEnd + 1] !== 0);
-      // Metadata we cannot read: compressed XMP, or EXIF re-encoded as a text "profile".
-      if (keyword.startsWith('Raw profile type') || (compressed && keyword === 'XML:com.adobe.xmp')) {
-        return { ok: false, removed };
+      const keywordEnd = bytes.indexOf(0, data);
+      // Compressed text cannot be inspected.
+      if (type === 'zTXt' || (type === 'iTXt' && bytes[keywordEnd + 1] !== 0)) return { ok: false, removed };
+      const result = cleanPngText(bytes, type, data, end, inspected);
+      if (!result) return { ok: false, removed };
+      if (result.removed) {
+        view.setUint32(end, crc32(bytes.subarray(at + 4, end)));
+        removed = true;
       }
     }
     at = end + 4;
@@ -184,7 +310,7 @@ function stripPng(bytes: Uint8Array): GpsRemoval {
   return { ok: false, removed };
 }
 
-function stripWebp(bytes: Uint8Array): GpsRemoval {
+function stripWebp(bytes: Uint8Array, inspected: Inspected): GpsRemoval {
   const view = viewOf(bytes);
   const end = view.getUint32(4, true) + 8;
   if (end > bytes.length) return { ok: false, removed: false };
@@ -199,6 +325,12 @@ function stripWebp(bytes: Uint8Array): GpsRemoval {
       const result = tiff === null ? null : wipeTiffGps(bytes.subarray(0, data + size), tiff);
       if (!result) return { ok: false, removed };
       removed ||= result.removed;
+    }
+    if (ascii(bytes, at, at + 4) === 'XMP ') {
+      const result = xmpPacket(bytes.subarray(data, data + size));
+      if (!result) return { ok: false, removed };
+      removed ||= result.removed;
+      inspected.push([data, data + size]);
     }
     at = data + size + (size % 2);
   }
@@ -226,15 +358,23 @@ function boxes(bytes: Uint8Array, from: number, to: number): Box[] | null {
   return list;
 }
 
-// Where each Exif item of a HEIF file is stored. Null when the item tables cannot be read.
-function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] | null {
+type HeifItem = { type: 'Exif' | 'xmp'; start: number; length: number };
+
+// Where each metadata item of a HEIF file is stored. Null when the item tables cannot be
+// read, or when an item's content cannot be inspected (encoded, encrypted, unknown type).
+function heifMetadataItems(bytes: Uint8Array): HeifItem[] | null {
   // Anything after the last complete box (an appended motion video) is checked separately.
   const view = viewOf(bytes);
   let meta: Box | null = null;
   for (let at = 0; at + 8 <= bytes.length && !meta; ) {
-    const size = view.getUint32(at);
-    if (size < 8 || at + size > bytes.length) break;
-    if (ascii(bytes, at + 4, at + 8) === 'meta') meta = { type: 'meta', data: at + 8, end: at + size };
+    let size = view.getUint32(at);
+    let header = 8;
+    if (size === 1 && at + 16 <= bytes.length) {
+      size = view.getUint32(at + 8) * 2 ** 32 + view.getUint32(at + 12);
+      header = 16;
+    }
+    if (size < header || at + size > bytes.length) break;
+    if (ascii(bytes, at + 4, at + 8) === 'meta') meta = { type: 'meta', data: at + header, end: at + size };
     at += size;
   }
   if (!meta) return null;
@@ -245,7 +385,7 @@ function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] |
 
   const entries = boxes(bytes, iinf.data + 4 + (bytes[iinf.data] === 0 ? 2 : 4), iinf.end);
   if (!entries) return null;
-  const exifIds = new Set<number>();
+  const wanted = new Map<number, HeifItem['type']>();
   for (const entry of entries) {
     const version = bytes[entry.data];
     if (entry.type !== 'infe' || version < 2) return null;
@@ -253,9 +393,13 @@ function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] |
     const id = wide ? view.getUint32(entry.data + 4) : view.getUint16(entry.data + 4);
     const typeAt = entry.data + 4 + (wide ? 4 : 2) + 2;
     const type = ascii(bytes, typeAt, typeAt + 4);
-    if (type === 'Exif') exifIds.add(id);
-    // Compressed XMP cannot be checked for location text.
-    if (type === 'mime' && containsAscii(bytes.subarray(typeAt, entry.end), 'deflate')) return null;
+    if (type === 'Exif') wanted.set(id, 'Exif');
+    if (type !== 'mime') continue;
+    // Item name, content type, content encoding.
+    const [, contentType, encoding = ''] = ascii(bytes, typeAt + 4, Math.min(entry.end, typeAt + 260)).split('\0');
+    // Protected (encrypted) or encoded content cannot be checked for location text.
+    if (view.getUint16(typeAt - 2) !== 0 || encoding !== '' || contentType !== 'application/rdf+xml') return null;
+    wanted.set(id, 'xmp');
   }
 
   const version = bytes[iloc.data];
@@ -264,6 +408,7 @@ function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] |
     if (at + size > iloc.end || (size !== 0 && size !== 2 && size !== 4 && size !== 8)) throw new Error('iloc');
     const value =
       size === 0 ? 0 : size === 2 ? view.getUint16(at) : size === 4 ? view.getUint32(at) : view.getUint32(at + 4);
+    if (size === 8 && view.getUint32(at) !== 0) throw new Error('iloc');
     at += size;
     return value;
   };
@@ -275,7 +420,7 @@ function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] |
     const baseSize = (sizes >> 4) & 0xf;
     const indexSize = version === 0 ? 0 : sizes & 0xf;
     const count = read(version < 2 ? 2 : 4);
-    const found: { start: number; length: number }[] = [];
+    const found: HeifItem[] = [];
     const located = new Set<number>();
     for (let item = 0; item < count; item += 1) {
       const id = read(version < 2 ? 2 : 4);
@@ -287,32 +432,36 @@ function heifExifItems(bytes: Uint8Array): { start: number; length: number }[] |
         read(indexSize);
         const offset = read(offsetSize);
         const length = read(lengthSize);
-        if (!exifIds.has(id)) continue;
+        const type = wanted.get(id);
+        if (!type) continue;
         // Only plain file offsets in one piece are understood.
         if (method !== 0 || extents !== 1) return null;
-        found.push({ start: base + offset, length });
+        found.push({ type, start: base + offset, length });
         located.add(id);
       }
     }
-    return located.size === exifIds.size ? found : null;
+    return located.size === wanted.size ? found : null;
   } catch {
     return null;
   }
 }
 
-function stripHeif(bytes: Uint8Array, seenPrefixed: number): GpsRemoval {
-  const items = heifExifItems(bytes);
-  if (!items) {
-    // Tables we cannot read: only safe when the one EXIF block was already found, or none is declared.
-    return { ok: seenPrefixed > 0 || !containsAscii(bytes, 'Exif'), removed: false };
-  }
+function stripHeif(bytes: Uint8Array, inspected: Inspected): GpsRemoval {
+  const items = heifMetadataItems(bytes);
+  if (!items) return { ok: false, removed: false };
   let removed = false;
-  for (const { start, length } of items) {
-    if (length < 12 || start + length > bytes.length) return { ok: false, removed };
-    // An Exif item starts with the distance from there to the TIFF header.
-    const tiff = start + 4 + viewOf(bytes).getUint32(start);
-    if (tiff + 8 > start + length || !isTiffHeader(bytes, tiff)) return { ok: false, removed };
-    const result = wipeTiffGps(bytes.subarray(0, start + length), tiff);
+  for (const { type, start, length } of items) {
+    if (start + length > bytes.length) return { ok: false, removed };
+    let result: Cleaned = null;
+    if (type === 'xmp') {
+      result = xmpPacket(bytes.subarray(start, start + length));
+      inspected.push([start, start + length]);
+    } else if (length >= 12) {
+      // An Exif item starts with the distance from there to the TIFF header.
+      const tiff = start + 4 + viewOf(bytes).getUint32(start);
+      if (tiff + 8 > start + length || !isTiffHeader(bytes, tiff)) return { ok: false, removed };
+      result = wipeTiffGps(bytes.subarray(0, start + length), tiff);
+    }
     if (!result) return { ok: false, removed };
     removed ||= result.removed;
   }
@@ -335,6 +484,30 @@ function stripAppendedVideo(bytes: Uint8Array, format: string): GpsRemoval {
   return { ok: true, removed };
 }
 
+// Signs of XMP or of a location written as text, lower case.
+const TEXT_MARKERS = [
+  'xmpmeta',
+  '<?xpacket',
+  'adobe:ns:meta',
+  'rdf-syntax-ns',
+  'gpslatitude',
+  'gpslongitude',
+  'com.apple.quicktime.location',
+];
+
+// Text outside the places that were read: nothing was cleaned there.
+function hasUnreadText(bytes: Uint8Array, inspected: Inspected): boolean {
+  const rest = bytes.slice();
+  for (const [from, to] of inspected) rest.fill(0, from, to);
+  for (let i = 0; i < rest.length; i += 1) if (rest[i] >= 0x41 && rest[i] <= 0x5a) rest[i] += 32;
+  if (containsAscii(rest, 'photoshop 3.0\0')) return true;
+  // Without its zero bytes, UTF-16 text reads like any other.
+  let length = 0;
+  for (let i = 0; i < rest.length; i += 1) if (rest[i] !== 0) rest[length++] = rest[i];
+  const text = rest.subarray(0, length);
+  return TEXT_MARKERS.some((marker) => containsAscii(text, marker));
+}
+
 export function removeGpsMetadata(bytes: Uint8Array): GpsRemoval {
   const format = detectFormat(bytes);
   if (!format) return { ok: false, removed: false };
@@ -347,14 +520,9 @@ export function removeGpsMetadata(bytes: Uint8Array): GpsRemoval {
     removed ||= result.removed;
   }
 
-  const container =
-    format === 'png'
-      ? stripPng(bytes)
-      : format === 'webp'
-        ? stripWebp(bytes)
-        : format === 'heic'
-          ? stripHeif(bytes, prefixed.length)
-          : { ok: true, removed: false };
+  const inspected: Inspected = [];
+  const strip = { jpeg: stripJpeg, png: stripPng, webp: stripWebp, heic: stripHeif }[format];
+  const container = strip(bytes, inspected);
   removed ||= container.removed;
   if (!container.ok) return { ok: false, removed };
 
@@ -362,10 +530,7 @@ export function removeGpsMetadata(bytes: Uint8Array): GpsRemoval {
   removed ||= video.removed;
   if (!video.ok) return { ok: false, removed };
 
-  // Location written as text, which this function does not rewrite.
-  if (['GPSLatitude', 'GPSLongitude', 'com.apple.quicktime.location'].some((word) => containsAscii(bytes, word))) {
-    return { ok: false, removed };
-  }
+  if (hasUnreadText(bytes, inspected)) return { ok: false, removed };
   return { ok: true, removed };
 }
 

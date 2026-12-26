@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AlbumView } from '../../../album/AlbumView';
 import { deletionNotice, pastLockedNotice } from '../../../album/banners';
@@ -37,6 +37,7 @@ import { PinHint } from '../../../ui/PinHint';
 import { colors, GUTTER, spacing, type } from '../../../ui/theme';
 import { ShareRoomButton } from '../../../ui/ShareRoomButton';
 import { useBack } from '../../../ui/useBack';
+import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { useRefetchOnFocus } from '../../../ui/useRefetchOnFocus';
 import { PhotoActions } from '../../../upload/PhotoActions';
 import { UploadNotice } from '../../../upload/UploadNotice';
@@ -50,16 +51,22 @@ export default function RoomScreen() {
   const plans = usePlans();
   const { confirmCancel, cancelling } = useCancelSubscription();
 
-  const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId) });
+  // No websockets: a gathering a friend starts or ends shows up by reloading while the
+  // screen is in view (not while the browser tab is hidden).
+  const focused = useIsFocused();
+  const refetchInterval = focused ? OPEN_GATHERING_POLL_MS : false;
+  const room = useQuery({ queryKey: ['room', roomId], queryFn: () => api.getRoom(roomId), refetchInterval });
   const gatherings = useQuery({
     queryKey: ['gatherings', roomId],
     queryFn: () => api.listGatherings(roomId),
+    refetchInterval,
   });
   const openId = room.data?.openGathering?.id;
   const openDetail = useQuery({
     queryKey: ['gathering', openId],
     queryFn: () => api.getGathering(openId as string),
     enabled: openId !== undefined,
+    refetchInterval,
   });
 
   const reload = () => {
@@ -121,7 +128,7 @@ export default function RoomScreen() {
       />
       <ScrollView
         contentContainerStyle={{ paddingBottom: spacing.huge }}
-        refreshControl={<RefreshControl refreshing={room.isRefetching} onRefresh={reload} tintColor={colors.grey} />}>
+        >
         {openGathering ? (
           <Section style={styles.hero}>
             <View style={{ gap: spacing.xs }}>

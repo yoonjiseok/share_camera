@@ -5,6 +5,8 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
 
 server:
   port: ${PORT:8080}
@@ -18,6 +20,9 @@ app:
     access-token-ttl: 30m
     # Hypothesis value: the browser stays signed in this long, extended on every use.
     refresh-token-ttl: 365d
+    # A refresh token that was already exchanged is ignored this long (two tabs refreshing
+    # together); presented later, its whole session ends.
+    refresh-reuse-grace: 10s
     kakao:
       # REST API key of the Kakao app, and its client secret when one is switched on there.
       client-id: ${KAKAO_CLIENT_ID}
@@ -39,6 +44,9 @@ app:
     # of that participant is then refused.
     max-failures: 5
     lockout: 10m
+    # Password hashes computed at once, and how long a call waits for a place before 429.
+    max-concurrent-hashes: 4
+    hash-wait: 2s
   room:
     # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
     free-max-members: 10
@@ -67,6 +75,9 @@ app:
     pending-retention: 7d
     # Hypothesis value: the "한도 임박" banner is shown from this many photos.
     approaching-at: 80
+    # Uploads started and not finished that one participant / one room may have.
+    max-pending-per-uploader: 100
+    max-pending-per-room: 1000
   storage:
     # Cloudflare R2 S3 endpoint, e.g. https://<ACCOUNT_ID>.r2.cloudflarestorage.com
     endpoint: ${STORAGE_ENDPOINT}
@@ -81,6 +92,10 @@ app:
     view-url-ttl: 15m
     original-url-ttl: 5m
     deletion-interval: PT1H
+    # Largest file an upload address takes (50 MB, 1 MB, 5 MB).
+    max-original-bytes: 52428800
+    max-thumb-bytes: 1048576
+    max-preview-bytes: 5242880
   prepaid:
     # Hypothesis values: members per tier.
     small-max-members: 50
@@ -110,6 +125,11 @@ app:
     # Nightly clean-up (locked photo expiry, free retention, pending cleanup).
     daily-cron: "0 0 4 * * *"
     daily-zone: Asia/Seoul
+    # Expired or revoked refresh tokens and finished file deletions are kept this long.
+    history-retention: 30d
+  http:
+    # Largest request body (64 KB); photo files never come here.
+    max-body-bytes: 65536
   rate-limit:
     # true only when our own reverse proxy is in front: then the client address is the last
     # X-Forwarded-For entry. Otherwise the header is ignored.
@@ -122,6 +142,7 @@ app:
     # Per participant. One album selection can be hundreds of photos.
     upload-start: { max: 600, window: 10m }
     report: { max: 10, window: 10m }
+    set-pin: { max: 20, window: 10m }
   cors:
     # Comma-separated origins, other than the API's own, that may call with the cookie.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

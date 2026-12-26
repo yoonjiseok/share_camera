@@ -20,13 +20,15 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class InviteService {
 
     public record InviteResponse(String code, String url, Instant expiresAt) {}
 
-    public record InvitePreviewResponse(String roomName, int memberCount, boolean valid) {}
+    /** Name and count are null when the link is not usable any more. */
+    public record InvitePreviewResponse(String roomName, Integer memberCount, boolean valid) {}
 
     public record Joined(SessionService.Session session, UserResponse user, RoomResponse room) {}
 
@@ -48,6 +50,7 @@ public class InviteService {
     private final UserService userService;
     private final SessionService sessions;
     private final PinService pins;
+    private final TransactionTemplate tx;
 
     public InviteService(
             JdbcClient jdbc,
@@ -56,7 +59,9 @@ public class InviteService {
             UserService userService,
             SessionService sessions,
             PinService pins,
+            TransactionTemplate tx,
             AppProperties properties) {
+        this.tx = tx;
         this.pins = pins;
         this.userService = userService;
         this.sessions = sessions;
@@ -85,19 +90,27 @@ public class InviteService {
                     return new InviteResponse(code, inviteUrl(code), Db.instant(rs, "expires_at"));
                 })
                 .optional();
-        return existing.orElseGet(() -> create(userId, roomId));
+        return existing.orElseGet(() -> replaceLink(roomId));
     }
 
     /**
      * Revokes the room's previous active invite and creates a new one. A prepaid room's link
-     * lasts until the upload period ends, and none is made after that.
+     * lasts until the upload period ends, none is made after that, and only the room's creator
+     * may replace it: guests of an event must not be able to shut the others out.
      */
     @Transactional
     public InviteResponse create(UUID userId, UUID roomId) {
         roomService.requireMember(roomId, userId);
         // The room lock keeps a change of plan or event date from missing the new link.
         roomService.lockRoom(roomId);
+        if (plans.terms(roomId).prepaid() && !roomService.isCreator(roomId, userId)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "선결제 방의 초대 링크는 방 만든 사람만 새로 만들 수 있어요.");
+        }
+        return replaceLink(roomId);
+    }
 
+    /** The caller holds the room lock. */
+    private InviteResponse replaceLink(UUID roomId) {
         Instant now = Db.now();
         RoomPlans.Terms terms = plans.terms(roomId);
         Instant expiresAt = terms.prepaid() ? terms.keepUntil() : now.plus(config.expiry());
@@ -133,27 +146,46 @@ public class InviteService {
         } catch (ApiException e) {
             throw inviteNotFound();
         }
-        return new InvitePreviewResponse(room.name(), room.memberCount(), invite.usableAt(Db.now()));
+        return invite.usableAt(Db.now())
+                ? new InvitePreviewResponse(room.name(), room.memberCount(), true)
+                : new InvitePreviewResponse(null, null, false);
     }
 
     /**
      * CLAUDE.md "참여": creates the participant, joins the invite's room under the same rules as
      * {@link #accept} and starts a session, all or nothing.
      */
-    @Transactional
     public Joined join(String code, String nickname, String profileColor, Boolean ageConfirmed, String pin) {
         // An unknown code is answered before anything about the person is checked or stored.
-        findInvite(code);
+        InviteRow invite = findInvite(code);
+        String pinHash = null;
         if (pin != null) {
             PinService.requireAcceptable(pin);
+            // Hashing is slow on purpose: only for a join that can succeed, and before the
+            // transaction, so that no connection or lock is held meanwhile.
+            requireSeat(invite);
+            pinHash = pins.hash(pin);
         }
-        UUID userId = userService.createGuest(nickname, profileColor, ageConfirmed);
-        if (pin != null) {
-            // Before the room is locked: hashing is slow on purpose.
-            pins.setInitial(userId, pin);
+        String hash = pinHash;
+        return tx.execute(status -> {
+            UUID userId = userService.createGuest(nickname, profileColor, ageConfirmed);
+            if (hash != null) {
+                pins.setInitial(userId, hash);
+            }
+            RoomResponse room = accept(userId, code);
+            return new Joined(sessions.issue(userId), userService.get(userId), room);
+        });
+    }
+
+    /** An early answer for a join that would be refused; {@link #accept} decides. */
+    private void requireSeat(InviteRow invite) {
+        if (!invite.usableAt(Db.now())) {
+            throw inviteInvalid();
         }
-        RoomResponse room = accept(userId, code);
-        return new Joined(sessions.issue(userId), userService.get(userId), room);
+        RoomResponse room = roomService.getRoom(invite.roomId());
+        if (room.memberCount() >= room.maxMembers()) {
+            throw roomFull();
+        }
     }
 
     /** Public (no login): the members of a usable invite's room who can be recovered. */
@@ -192,6 +224,8 @@ public class InviteService {
     public RoomResponse accept(UUID userId, String code) {
         InviteRow invite = findInvite(code);
         UUID roomId = invite.roomId();
+        // User before room, as everywhere (a merge takes them in this order too).
+        userService.lockActive(userId);
 
         // Row lock so two people cannot take the last seat at the same time.
         if (!roomService.lockRoom(roomId)) {
@@ -214,9 +248,10 @@ public class InviteService {
         if (!invite.usableAt(now)) {
             throw inviteInvalid();
         }
+        userService.requireAgeConfirmed(userId);
         RoomResponse room = roomService.getRoom(roomId);
         if (room.memberCount() >= room.maxMembers()) {
-            throw new ApiException(ErrorCode.ROOM_FULL, "방 인원이 가득 찼어요.");
+            throw roomFull();
         }
 
         if (membership.isPresent()) {
@@ -257,6 +292,10 @@ public class InviteService {
             code.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
         }
         return code.toString();
+    }
+
+    private static ApiException roomFull() {
+        return new ApiException(ErrorCode.ROOM_FULL, "방 인원이 가득 찼어요.");
     }
 
     private static ApiException inviteNotFound() {

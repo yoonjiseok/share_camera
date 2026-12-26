@@ -451,7 +451,10 @@ public abstract class IntegrationTest {
     protected static Map<String, Object> uploadRequest(String contentHash, String source) {
         return Map.of(
                 "contentHash", contentHash,
-                "byteSize", 3,
+                // The sizes of what putFiles sends: each address's own field name.
+                "byteSize", "originalUrl".length(),
+                "thumbByteSize", "thumbUrl".length(),
+                "previewByteSize", "previewUrl".length(),
                 "width", 4032,
                 "height", 3024,
                 "mimeType", "image/jpeg",
@@ -631,6 +634,14 @@ public abstract class IntegrationTest {
                 .query(String.class)
                 .optional()
                 .orElse(null);
+    }
+
+    /** A membership put in directly, for a participant who could not join by invite. */
+    protected void seedMember(String roomId, Session user) {
+        jdbc.sql("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (:roomId, :userId, now())")
+                .param("roomId", UUID.fromString(roomId))
+                .param("userId", UUID.fromString(user.userId()))
+                .update();
     }
 
     /** Adds members straight into the table, to reach a member count without hundreds of joins. */

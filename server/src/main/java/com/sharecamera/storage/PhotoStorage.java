@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -23,7 +24,7 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 /**
  * Photo files in Cloudflare R2 (S3-compatible API). Photo bytes never pass through this
  * server: clients upload and download with short-lived presigned URLs, and the server only
- * signs URLs, checks that objects exist and deletes them. The bucket is never public.
+ * signs URLs, checks what was stored, copies and deletes. The bucket is never public.
  *
  * Presigned URLs must never be logged.
  */
@@ -68,11 +69,20 @@ public class PhotoStorage {
                 .build();
     }
 
-    /** URL the client PUTs the file to. Valid for the configured upload TTL. */
-    public String presignUpload(String key) {
+    /** What is stored under a key. */
+    public record StoredFile(long size, String contentType) {}
+
+    /**
+     * URL the client PUTs the file to. Valid for the configured upload TTL, and only for a body
+     * of exactly this length sent with this Content-Type: both are part of the signature.
+     */
+    public String presignUpload(String key, String contentType, long length) {
         return presigner
                 .presignPutObject(b -> b.signatureDuration(uploadUrlTtl)
-                        .putObjectRequest(r -> r.bucket(bucket).key(key)))
+                        .putObjectRequest(r -> r.bucket(bucket)
+                                .key(key)
+                                .contentType(contentType)
+                                .contentLength(length)))
                 .url()
                 .toString();
     }
@@ -86,18 +96,27 @@ public class PhotoStorage {
                 .toString();
     }
 
-    public boolean exists(String key) {
+    /** Empty when there is no such file. */
+    public Optional<StoredFile> find(String key) {
         try {
-            client.headObject(r -> r.bucket(bucket).key(key));
-            return true;
+            var head = client.headObject(r -> r.bucket(bucket).key(key));
+            return Optional.of(new StoredFile(head.contentLength(), head.contentType()));
         } catch (NoSuchKeyException e) {
-            return false;
+            return Optional.empty();
         } catch (S3Exception e) {
             if (e.statusCode() == 404) {
-                return false;
+                return Optional.empty();
             }
             throw e;
         }
+    }
+
+    /** Copy inside the bucket, type included; no bytes pass through this server. */
+    public void copy(String fromKey, String toKey) {
+        client.copyObject(r -> r.sourceBucket(bucket)
+                .sourceKey(fromKey)
+                .destinationBucket(bucket)
+                .destinationKey(toKey));
     }
 
     /** Deleting a key that does not exist succeeds, so a retried deletion is harmless. */

@@ -51,9 +51,12 @@ export const HAIRLINE = 1;
 
 // Custom fonts carry their weight in the family name; never combine them with fontWeight.
 // Two weights only: regular for reading, medium for anything that needs emphasis.
+// Each name is followed by the phone's own fonts: text shows at once and changes to Noto
+// Sans KR when that has loaded (sizes and line heights stay).
+const SYSTEM = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
 export const font = {
-  regular: 'NotoSansKR_400Regular',
-  medium: 'NotoSansKR_500Medium',
+  regular: `NotoSansKR_400Regular, ${SYSTEM}`,
+  medium: `NotoSansKR_500Medium, ${SYSTEM}`,
 };
 
 const text = (

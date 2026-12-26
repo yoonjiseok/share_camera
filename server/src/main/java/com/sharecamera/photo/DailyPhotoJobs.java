@@ -1,15 +1,18 @@
 package com.sharecamera.photo;
 
 import com.sharecamera.common.Db;
+import com.sharecamera.config.AppProperties;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * The daily jobs of CLAUDE.md "정기 작업" that touch photos. Each step runs on its own so a
+ * The daily jobs of CLAUDE.md "정기 작업" that touch photos, and the purge of old bookkeeping rows. Each step runs on its own so a
  * failure in one does not skip the others, and each photo / gathering is removed in its own
  * transaction. Nobody is notified: the web page shows banners instead.
  */
@@ -20,8 +23,13 @@ public class DailyPhotoJobs {
 
     private final PhotoRemover remover;
 
-    public DailyPhotoJobs(PhotoRemover remover) {
+    private final JdbcClient jdbc;
+    private final Duration historyRetention;
+
+    public DailyPhotoJobs(PhotoRemover remover, JdbcClient jdbc, AppProperties properties) {
         this.remover = remover;
+        this.jdbc = jdbc;
+        this.historyRetention = properties.jobs().historyRetention();
     }
 
     @Scheduled(cron = "${app.jobs.daily-cron}", zone = "${app.jobs.daily-zone}")
@@ -31,6 +39,18 @@ public class DailyPhotoJobs {
         step("free retention", () -> removePhotosPastFreeRetention(now));
         step("prepaid retention", () -> removePhotosPastKeepUntil(now));
         step("pending cleanup", () -> remover.deleteStalePending(now));
+        step("history purge", () -> purgeHistory(now));
+    }
+
+    /** Deletes refresh tokens long dead and file deletions long done; no files are touched. */
+    public int purgeHistory(Instant now) {
+        Instant cutoff = now.minus(historyRetention);
+        return jdbc.sql("DELETE FROM refresh_tokens WHERE expires_at <= :cutoff OR revoked_at <= :cutoff")
+                        .param("cutoff", Db.ts(cutoff))
+                        .update()
+                + jdbc.sql("DELETE FROM storage_deletions WHERE done_at <= :cutoff")
+                        .param("cutoff", Db.ts(cutoff))
+                        .update();
     }
 
     /** Removes locked photos whose lock_expires_at has passed. */

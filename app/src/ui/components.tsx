@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './Icon';
 import { colors, font, GUTTER, HAIRLINE, PAGE_WIDTH, radius, spacing, TOUCH, type } from './theme';
+import { useBackToClose } from './useBackToClose';
 
 export function Screen({
   children,
@@ -142,6 +143,9 @@ export function Button({
           : variant === 'outlineLight'
             ? colors.nightText
             : colors.ink;
+  // A disabled main button is greyed rather than faded, so that its title stays readable.
+  const greyed = disabled && !loading && variant === 'primary';
+  const titleColor = greyed ? colors.grey : textColor;
   return (
     <Pressable
       accessibilityRole="button"
@@ -161,20 +165,21 @@ export function Button({
         quiet && { paddingHorizontal: spacing.md },
         pressed && { opacity: quiet ? 0.5 : 0.8 },
         inactive && { opacity: 0.35 },
+        greyed && { opacity: 1, backgroundColor: colors.wash },
         style,
       ]}>
       {loading ? (
         <ActivityIndicator size="small" color={textColor} />
       ) : (
         <>
-          {icon && <Icon name={icon} color={textColor} size={18} />}
+          {icon && <Icon name={icon} color={titleColor} size={18} />}
           <Text
             numberOfLines={1}
             style={{
               fontFamily: quiet ? font.regular : font.medium,
               fontSize: size === 'lg' ? 15 : size === 'md' ? 14 : 13,
               letterSpacing: -0.2,
-              color: textColor,
+              color: titleColor,
             }}>
             {title}
           </Text>
@@ -406,6 +411,7 @@ export function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useBackToClose(visible, onClose);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       {/* The dimming covers the whole window; on a desktop the sheet is only as wide as the page. */}
@@ -459,6 +465,7 @@ type TextPromptProps = {
 
 // Single-line text prompt.
 export function TextPrompt(props: TextPromptProps) {
+  useBackToClose(props.visible, props.onClose);
   return (
     <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onClose}>
       {/* Mounted only while open, so the input starts from initialValue each time. */}

@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * New access token from the refresh cookie; the cookie is replaced and its lifetime starts again
-         * @description No body. A failure does not clear the cookie. When two tabs refresh at the same moment one of them gets 401; it can retry once, with the cookie the other one received.
+         * @description No body. A failure does not clear the cookie. When two tabs refresh at the same moment one of them gets 401; it can retry once, with the cookie the other one received. A token that was already exchanged and is presented again more than 10 seconds later ends its whole session (401 for the newer token too).
          */
         post: operations["refreshSession"];
         delete?: never;
@@ -53,7 +53,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke the cookie's refresh token and clear the cookie */
+        /** End the cookie's session (every refresh token of this browser) and clear the cookie */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -71,7 +71,7 @@ export interface paths {
         get?: never;
         /**
          * Set or change the caller's 6-digit password
-         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers (their refresh tokens are revoked; an access token they already hold works until it expires, at most 30 minutes). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted.
+         * @description One repeated digit (000000) or a straight run (123456, 654321) is refused with 400 VALIDATION, here and on join. A participant linked to Kakao cannot set one (400 VALIDATION), and linking Kakao removes an existing password. Changing an existing password disconnects the caller's other browsers (their refresh tokens are revoked; an access token they already hold works until it expires, at most 30 minutes). The calling browser stays signed in. Setting the first one disconnects nobody. Either way a recovery lock is lifted. Limited to 20 calls per 10 minutes.
          */
         put: operations["setPin"];
         post?: never;
@@ -140,7 +140,7 @@ export interface paths {
         put?: never;
         /**
          * Link a Kakao account to the caller
-         * @description When the Kakao account already belongs to another participant, the caller is merged into that one (memberships, photos, hearts, blocks, reports, sessions) and the answer is a session for it (`merged: true`); the caller's old access token stops working. Use the returned `accessToken` and `user` in every case.
+         * @description When the Kakao account already belongs to another participant, the caller is merged into that one (memberships, photos, hearts, blocks, reports) and the answer is a session for it (`merged: true`); the caller's old access token stops working. Use the returned `accessToken` and `user` in every case. A new link or a merge signs out every other browser of the participants involved (their refresh tokens are revoked; an access token already held by a browser of the surviving account works until it expires, at most 30 minutes). 400 `VALIDATION` also when the account to merge into was withdrawn meanwhile.
          */
         post: operations["linkKakao"];
         delete?: never;
@@ -237,7 +237,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Rename the room (any member) */
+        /** Rename the room (any member; a prepaid room only its creator) */
         patch: operations["renameRoom"];
         trace?: never;
     };
@@ -336,7 +336,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new invite; the room's previous invite stops working
-         * @description A prepaid room's link is valid until its photos are deleted (keep-until); after that none can be made (410 `INVITE_INVALID`, also from `GET /v1/rooms/{roomId}/invite`). Other rooms' links last 7 days.
+         * @description A prepaid room's link is valid until its photos are deleted (keep-until); after that none can be made (410 `INVITE_INVALID`, also from `GET /v1/rooms/{roomId}/invite`). Other rooms' links last 7 days. In a prepaid room only the creator may replace the link (403).
          */
         post: operations["createInvite"];
         delete?: never;
@@ -397,7 +397,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. */
+        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. Joining needs the age confirmation (`PATCH /v1/me` with `ageConfirmed`) first. */
         post: operations["acceptInvite"];
         delete?: never;
         options?: never;
@@ -478,7 +478,7 @@ export interface paths {
         /** The gathering's ready photos. Photos of users the caller blocked are left out. Locked photos are included, without file addresses unless the caller uploaded them. */
         get: operations["listPhotos"];
         put?: never;
-        /** Start uploading a photo. Returns the uploader's existing photo for the same `contentHash` in this gathering if there is one, otherwise creates a pending photo. Requires age confirmation. */
+        /** Start uploading a photo. Returns the uploader's existing photo for the same `contentHash` in this gathering if there is one, otherwise creates a pending photo. Requires age confirmation. The sizes of all three files are declared here and each upload address takes exactly that size and type. 429 also when the caller (100) or the room (1000) has too many unfinished uploads. */
         post: operations["startPhotoUpload"];
         delete?: never;
         options?: never;
@@ -497,7 +497,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tell the server the three files are uploaded. The server checks they exist and decides visible or locked. Uploader only. Idempotent. */
+        /** Tell the server the three files are uploaded. The server checks they exist and are what was declared, and decides visible or locked. Uploader only. Idempotent. After it the upload addresses have no effect on the photo. */
         post: operations["completePhotoUpload"];
         delete?: never;
         options?: never;
@@ -607,7 +607,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Block a user; their photos no longer appear in the caller's album listings. Idempotent. */
+        /**
+         * Block a user; their photos no longer appear in the caller's album listings. Idempotent.
+         * @description Only someone who shares or has shared a room with the caller; anyone else is 404.
+         */
         put: operations["blockUser"];
         post?: never;
         /** Unblock a user. Idempotent. */
@@ -968,8 +971,10 @@ export interface components {
             expiresAt: string;
         };
         InvitePreview: {
-            roomName: string;
-            memberCount: number;
+            /** @description Null when `valid` is false. */
+            roomName: string | null;
+            /** @description Null when `valid` is false. */
+            memberCount: number | null;
             valid: boolean;
         };
         StartGatheringRequest: {
@@ -1027,10 +1032,27 @@ export interface components {
              * @description Size of the original file in bytes.
              */
             byteSize: number;
+            /** Format: int64 */
+            thumbByteSize: number;
+            /** Format: int64 */
+            previewByteSize: number;
+            /**
+             * @default image/jpeg
+             * @enum {string}
+             */
+            thumbMimeType: "image/jpeg" | "image/webp";
+            /**
+             * @default image/jpeg
+             * @enum {string}
+             */
+            previewMimeType: "image/jpeg" | "image/webp";
             width: number;
             height: number;
-            /** @description Must start with `image/`. */
-            mimeType: string;
+            /**
+             * @description Type of the original file.
+             * @enum {string}
+             */
+            mimeType: "image/jpeg" | "image/heic" | "image/heif" | "image/png" | "image/webp";
             /**
              * Format: date-time
              * @description When the photo was taken. Stored and returned; it does not decide whether the upload is accepted.
@@ -1043,7 +1065,7 @@ export interface components {
             photo: components["schemas"]["Photo"];
             uploads: components["schemas"]["UploadUrls"] | null;
         };
-        /** @description Short-lived addresses; HTTP PUT the file bytes to each one. Any `Content-Type` header may be sent and is stored with the file. */
+        /** @description Short-lived addresses; HTTP PUT the file bytes to each one. Each is signed for the declared size and type: send exactly that many bytes with `Content-Type` equal to `mimeType` (original), `thumbMimeType` or `previewMimeType`, or the storage answers 403. */
         UploadUrls: {
             /** Format: uri */
             originalUrl: string;
@@ -1336,6 +1358,7 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
         };
     };
     removePin: {
@@ -1731,7 +1754,15 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Not a current member, or not the creator of a prepaid room (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
         };
     };
@@ -1901,7 +1932,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Not a current member, or not the creator of a prepaid room (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
             /** @description A prepaid room whose photos were deleted has no new links (`INVITE_INVALID`). */
             410: {
@@ -1925,7 +1964,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Preview. `valid` is false when the invite has expired or was replaced by a newer one. */
+            /** @description Preview. `valid` is false when the invite has expired or was replaced by a newer one; `roomName` and `memberCount` are then null. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1991,7 +2030,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            429: components["responses"]["RateLimited"];
+            /** @description Too many calls from this address, or (with a `pin`) too many passwords being processed at once (`RATE_LIMITED`); try again shortly. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     acceptInvite: {
@@ -2015,6 +2062,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description Age not confirmed (`AGE_NOT_CONFIRMED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description No invite has this code (`NOT_FOUND`). */
             404: {
                 headers: {
@@ -2245,7 +2301,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The upload is not accepted, whatever `source` and `takenAt` are. Free and subscribed rooms: an open gathering accepts uploads; a closed one until its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`. Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`). */
+            /** @description The upload is not accepted, whatever `source` and `takenAt` are; a resumed start of a pending photo follows the same rules. Free and subscribed rooms: an open gathering accepts uploads; a closed one until its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`. Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2277,6 +2333,15 @@ export interface operations {
                     "application/json": components["schemas"]["Photo"];
                 };
             };
+            /** @description A file differs from the declared size or type (`VALIDATION`); the photo is taken out, start it again. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             /** @description Not the uploader (`FORBIDDEN`). */
             403: {
@@ -2288,7 +2353,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). In a prepaid room also: outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
+            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also: outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;

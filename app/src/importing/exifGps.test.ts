@@ -151,10 +151,6 @@ describe('PNG', () => {
     return new Uint8Array(parts);
   };
 
-  it('refuses the ImageIO file, which also writes the position as XMP text', () => {
-    expect(removeGpsMetadata(fixture('gps.png')).ok).toBe(false);
-  });
-
   it('wipes the eXIf chunk and repairs its checksum', () => {
     const original = withoutXmp();
     const bytes = original.slice();

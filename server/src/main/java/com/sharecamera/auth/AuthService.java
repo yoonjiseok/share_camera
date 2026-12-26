@@ -95,10 +95,15 @@ public class AuthService {
             }
             // ON CONFLICT waits for a concurrent link of the same account before deciding.
             if (insertIdentity(userId, kakaoUserId)) {
+                // Whoever else is signed in as this participant (the password) is signed out.
+                sessions.revokeOthers(userId, null);
                 return new KakaoLink(sessions.issue(userId), false);
             }
-            UUID target = requireByKakao(kakaoUserId);
+            // Gone: the account that had it was withdrawn a moment ago.
+            UUID target = findByKakao(kakaoUserId).orElseThrow(AccountMerger::accountGone);
             merger.merge(userId, target, Db.now());
+            sessions.revokeOthers(userId, null);
+            sessions.revokeOthers(target, null);
             return new KakaoLink(sessions.issue(target), true);
         });
     }

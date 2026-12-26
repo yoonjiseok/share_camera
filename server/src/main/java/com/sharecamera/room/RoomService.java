@@ -204,7 +204,8 @@ public class RoomService {
 
     /**
      * The same rules as the daily retention jobs. Free room: a gathering's photos are due the
-     * retention after it ended, but not before the grace after the room's subscription ended.
+     * retention after it ended, but not before the grace after the room's subscription ended
+     * nor before the removal date of a locked photo in it.
      * Prepaid room: everything at keep_until.
      */
     private RoomDetailResponse.PhotoDeletion photoDeletion(UUID roomId, RoomPlans.Terms terms) {
@@ -219,15 +220,18 @@ public class RoomService {
             return ready == 0 ? null : new RoomDetailResponse.PhotoDeletion(terms.keepUntil(), ready);
         }
         Instant coverageEndedAt = terms.coverageEndedAt();
-        record Ended(Instant endedAt, int photoCount) {}
+        record Ended(Instant endedAt, int photoCount, Instant lockedUntil) {}
         List<Ended> gatherings = jdbc.sql("""
-                        SELECT g.ended_at, count(*) AS photo_count FROM gatherings g
+                        SELECT g.ended_at, count(*) AS photo_count,
+                               max(p.lock_expires_at) FILTER (WHERE p.locked) AS locked_until
+                          FROM gatherings g
                           JOIN photos p ON p.gathering_id = g.id AND p.status = 'ready'
                          WHERE g.room_id = :roomId AND g.status = 'closed'
                          GROUP BY g.id
                         """)
                 .param("roomId", roomId)
-                .query((rs, n) -> new Ended(Db.instant(rs, "ended_at"), rs.getInt("photo_count")))
+                .query((rs, n) -> new Ended(
+                        Db.instant(rs, "ended_at"), rs.getInt("photo_count"), Db.instant(rs, "locked_until")))
                 .list();
         Instant first = null;
         int count = 0;
@@ -235,6 +239,9 @@ public class RoomService {
             Instant due = gathering.endedAt().plus(limits.freeRetention());
             if (coverageEndedAt != null && coverageEndedAt.plus(grace).isAfter(due)) {
                 due = coverageEndedAt.plus(grace);
+            }
+            if (gathering.lockedUntil() != null && gathering.lockedUntil().isAfter(due)) {
+                due = gathering.lockedUntil();
             }
             if (first == null || due.isBefore(first)) {
                 first = due;
@@ -249,6 +256,9 @@ public class RoomService {
     @Transactional
     public RoomResponse rename(UUID userId, UUID roomId, String name) {
         requireMember(roomId, userId);
+        if (plans.terms(roomId).prepaid() && !isCreator(roomId, userId)) {
+            throw new ApiException(ErrorCode.FORBIDDEN, "선결제 방의 이름은 방 만든 사람만 바꿀 수 있어요.");
+        }
         jdbc.sql("UPDATE rooms SET name = :name WHERE id = :id")
                 .param("name", requireRoomName(name))
                 .param("id", roomId)

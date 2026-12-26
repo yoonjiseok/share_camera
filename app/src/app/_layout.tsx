@@ -2,8 +2,8 @@
 import { NotoSansKR_400Regular } from '@expo-google-fonts/noto-sans-kr/400Regular';
 import { NotoSansKR_500Medium } from '@expo-google-fonts/noto-sans-kr/500Medium';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { FontDisplay, useFonts } from 'expo-font';
+import { type ErrorBoundaryProps, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -11,23 +11,37 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SaveSheet } from '../album/SaveSheet';
 import { AuthProvider, useAuth } from '../auth/AuthContext';
-import { ErrorState, Loading } from '../ui/components';
+import { Button, Centered, EmptyState, ErrorState, Loading } from '../ui/components';
+import { ConfirmHost } from '../ui/ConfirmHost';
 import { KakaoHint } from '../ui/KakaoHint';
-import { colors, PAGE_WIDTH } from '../ui/theme';
+import { colors, PAGE_WIDTH, spacing } from '../ui/theme';
 import { onPhotoUploaded, startUploads } from '../upload';
+import { StrandedPhotos } from '../upload/StrandedPhotos';
+
+// A screen that failed to draw: say so and offer the way home (a full reload).
+export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+  return (
+    <Centered>
+      <EmptyState title="화면을 보여주지 못했어요" message="잠시 뒤 다시 시도해 주세요.">
+        <View style={{ gap: spacing.sm, marginTop: spacing.xl, alignSelf: 'stretch' }}>
+          <Button title="다시 시도" size="md" onPress={() => void retry()} />
+          <Button title="처음으로" variant="outline" size="md" onPress={() => window.location.assign('/')} />
+        </View>
+      </EmptyState>
+    </Centered>
+  );
+}
 
 // The browser tab's title on every screen (matches public/index.html).
 const SITE_TITLE = 'sharecamera · 모임 사진 모으기';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
-  const [fontsLoaded, fontError] = useFonts({
-    NotoSansKR_400Regular,
-    NotoSansKR_500Medium,
+  // Not waited for: the system font stands in until these arrive (theme.ts).
+  useFonts({
+    NotoSansKR_400Regular: { uri: NotoSansKR_400Regular, display: FontDisplay.SWAP },
+    NotoSansKR_500Medium: { uri: NotoSansKR_500Medium, display: FontDisplay.SWAP },
   });
-
-  // If the font cannot load, carry on with the system font rather than block the app.
-  if (!fontsLoaded && !fontError) return null;
 
   return (
     <SafeAreaProvider>
@@ -40,6 +54,8 @@ export default function RootLayout() {
             <RootStack />
           </View>
           <SaveSheet />
+          <StrandedPhotos />
+          <ConfirmHost />
         </AuthProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

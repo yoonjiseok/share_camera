@@ -1,13 +1,17 @@
-import type { Photo, UploadStart } from '../api/types';
+import type { Photo, UploadStart, UploadStartRequest } from '../api/types';
 import {
   createUploadQueue,
+  DECODE_ATTEMPTS,
   isPermanentFailure,
+  MAX_ATTEMPTS,
+  MAX_RESTARTS,
   retryDelay,
+  throttleDelay,
   type DroppedPhoto,
   type QueueDeps,
   type UploadItem,
 } from './queue';
-import { droppedText, uploadStatus } from './status';
+import { droppedText, uploadStatus, uploadStatusText } from './status';
 
 const photo = (id: string): Photo => ({
   id,
@@ -52,6 +56,9 @@ function setup(store = memoryStore()) {
     putFailures: 0,
     roundFails: false,
     startError: null as Error | null,
+    // Number of upcoming completions the server refuses because a file differs (400).
+    rejectFiles: 0,
+    completeError: null as Error | null,
     // Files that reached storage, by upload address. The fake server completes a photo
     // only when all three of its files are there, like the real one.
     arrived: new Set<string>(),
@@ -59,7 +66,8 @@ function setup(store = memoryStore()) {
   const calls = {
     prepare: [] as string[],
     start: [] as string[],
-    startBodies: [] as { source: string; takenAt: string }[],
+    startAs: [] as string[],
+    startBodies: [] as UploadStartRequest[],
     put: [] as { url: string; content: string; contentType: string }[],
     complete: [] as string[],
     uploaded: [] as boolean[],
@@ -100,9 +108,18 @@ function setup(store = memoryStore()) {
           previewKey: `${item.originalKey}.preview`,
           contentHash: content,
           byteSize: content.length,
+          thumbByteSize: `${content}.thumb`.length,
+          previewByteSize: `${content}.preview`.length,
+          thumbMimeType: 'image/jpeg',
+          previewMimeType: 'image/jpeg',
           width: 4,
           height: 3,
         };
+      },
+      async size(key) {
+        const content = store.files.get(key);
+        if (content === undefined) throw fail(0, 'FILE');
+        return content.length;
       },
       async put(url, key, contentType) {
         calls.put.push({ url, content: store.files.get(key) as string, contentType });
@@ -114,7 +131,8 @@ function setup(store = memoryStore()) {
       },
     },
     api: {
-      async startUpload(_gatheringId, body): Promise<UploadStart> {
+      async startUpload(_gatheringId, body, userId): Promise<UploadStart> {
+        calls.startAs.push(userId);
         calls.start.push(body.contentHash);
         calls.startBodies.push(body);
         if (state.startError) throw state.startError;
@@ -129,6 +147,13 @@ function setup(store = memoryStore()) {
       },
       async completeUpload(photoId) {
         calls.complete.push(photoId);
+        if (state.completeError) throw state.completeError;
+        if (state.rejectFiles > 0) {
+          state.rejectFiles -= 1;
+          // The server took the photo out, its files with it.
+          ['original', 'thumb', 'preview'].forEach((file) => state.arrived.delete(`${photoId}/${file}`));
+          throw Object.assign(new Error('올라온 파일이 사진 정보와 달라요.'), { status: 400, code: 'VALIDATION' });
+        }
         const all = ['original', 'thumb', 'preview'].every((file) => state.arrived.has(`${photoId}/${file}`));
         if (!all) throw fail(409, 'UPLOAD_INCOMPLETE');
         return photo(photoId);
@@ -153,12 +178,12 @@ function setup(store = memoryStore()) {
   };
 
   const queue = createUploadQueue(deps);
-  const input = (content: string, extra: { gatheringId?: string } = {}) => ({
+  const input = (content: string, extra: { gatheringId?: string; source?: 'camera' | 'picker' } = {}) => ({
     gatheringId: 'g1',
-    source: 'camera' as const,
+    source: 'camera' as 'camera' | 'picker',
     name: `${content}.heic`,
     blob: new Blob([content]),
-    mimeType: 'image/heic',
+    mimeType: 'image/heic' as const,
     takenAt: '2026-12-25T10:00:00Z',
     ...extra,
   });
@@ -305,7 +330,7 @@ describe('upload queue', () => {
   it('drops a photo whose upload window is over and says which', async () => {
     const { queue, state, input, items, store } = await ready();
     state.startError = fail(409, 'GATHERING_CLOSED');
-    await queue.enqueue(input('late'));
+    await queue.enqueue(input('late', { source: 'picker' }));
     await queue.drain();
 
     expect(items()).toEqual([]);
@@ -322,8 +347,8 @@ describe('upload queue', () => {
     async (code) => {
       const { queue, state, calls, input, items, store } = await ready();
       state.startError = Object.assign(new Error('행사 방이 알려 준 이유예요.'), { status: 409, code });
-      await queue.enqueue(input('a'));
-      await queue.enqueue(input('b'));
+      await queue.enqueue(input('a', { source: 'picker' }));
+      await queue.enqueue(input('b', { source: 'picker' }));
       await queue.drain();
       await queue.wake();
 
@@ -335,11 +360,12 @@ describe('upload queue', () => {
   );
 
   it('skips a photo the browser cannot open instead of sending a broken thumbnail', async () => {
-    const { queue, state, calls, input } = await ready();
+    const { queue, state, calls, input, advance } = await ready();
     state.undecodable.add('a');
-    await queue.enqueue(input('a'));
+    await queue.enqueue(input('a', { source: 'picker' }));
     await queue.enqueue(input('b'));
     await queue.drain();
+    for (let i = 0; i < DECODE_ATTEMPTS; i += 1) await advance(5 * 60_000);
 
     expect(calls.start).toEqual(['b']);
     expect(queue.getSnapshot().dropped).toMatchObject([{ name: 'a.heic', reason: 'decode' }]);
@@ -486,5 +512,291 @@ describe('upload queue', () => {
     await expect(queue.enqueue(input('a'))).rejects.toThrow();
     await queue.drain();
     expect(calls.start).toEqual([]);
+  });
+});
+
+// A photo just taken may exist nowhere but here.
+describe('camera photos are never deleted by the queue', () => {
+  it.each(['GATHERING_CLOSED', 'UPLOAD_PERIOD_OVER', 'ROOM_PHOTO_CAP'])(
+    'keeps a refused one (%s) as failed, with its file and the reason',
+    async (code) => {
+      const { queue, state, calls, input, items, store } = await ready();
+      state.startError = Object.assign(new Error('알려 준 이유예요.'), { status: 409, code });
+      await queue.enqueue(input('a'));
+      await queue.drain();
+
+      expect(items()).toMatchObject([{ status: 'failed', errorCode: code }]);
+      expect([...store.files.values()]).toContain('a');
+      // Refusals are not retried.
+      await queue.retry();
+      await queue.wake();
+      expect(calls.start).toEqual(['a']);
+      expect(items()).toHaveLength(1);
+    },
+  );
+
+  it('tries a failing decode a few times before giving up, and keeps a camera photo', async () => {
+    const { queue, state, calls, input, items, advance, store } = await ready();
+    state.undecodable.add('a');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    for (let i = 0; i < 10; i += 1) await advance(5 * 60_000);
+
+    expect(calls.prepare).toEqual(Array(DECODE_ATTEMPTS).fill('a'));
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'DECODE' }]);
+    expect([...store.files.values()]).toContain('a');
+  });
+
+  it('uploads a photo whose first decode failed', async () => {
+    const { queue, state, calls, input, items, advance } = await ready();
+    state.undecodable.add('a');
+    await queue.enqueue(input('a', { source: 'picker' }));
+    await queue.drain();
+    state.undecodable.clear();
+    await advance(retryDelay(1));
+
+    expect(items()).toEqual([]);
+    expect(calls.complete).toEqual(['p-a']);
+  });
+});
+
+describe('uploads that keep failing', () => {
+  it('end as failed with a plain reason, and can be tried again', async () => {
+    const { queue, state, calls, input, items, advance } = await ready();
+    state.putFailures = MAX_ATTEMPTS;
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    expect(uploadStatus(queue.getSnapshot())).toEqual({ kind: 'retrying', count: 1 });
+    for (let i = 0; i < MAX_ATTEMPTS + 3; i += 1) await advance(5 * 60_000);
+
+    expect(calls.start).toHaveLength(MAX_ATTEMPTS);
+    expect(items()).toMatchObject([{ status: 'failed' }]);
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ kind: 'failed', message: expect.stringContaining('여러 번') });
+
+    await queue.retry();
+    await queue.drain();
+    expect(items()).toEqual([]);
+  });
+
+  it('do not count attempts lost because the connection went away', async () => {
+    const { queue, state, input, items, advance } = await ready();
+    state.putFailures = 100;
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    const before = items()[0].attempts;
+    // Every further try happens while the browser reports no connection.
+    state.online = false;
+    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await advance(5 * 60_000);
+    expect(items()[0]).toMatchObject({ status: 'queued', attempts: before });
+  });
+});
+
+describe('another participant', () => {
+  it('leaves an item alone when the session turns out to be someone else’s', async () => {
+    const { queue, state, calls, input, items } = await ready();
+    state.startError = fail(401, 'OTHER_PARTICIPANT');
+    await queue.enqueue(input('a'));
+    await queue.drain();
+
+    expect(calls.put).toEqual([]);
+    expect(calls.startAs).toEqual(['u1']);
+    expect(items()).toMatchObject([{ status: 'queued', attempts: 0 }]);
+  });
+
+  it('lists what belongs to someone who is no longer signed in, and can discard it', async () => {
+    const { queue, state, input, store } = await ready();
+    state.online = false;
+    await queue.enqueue(input('a'));
+
+    expect((await queue.stranded('u2')).map((item) => item.name)).toEqual(['a.heic']);
+    expect(await queue.stranded(null)).toHaveLength(1);
+    expect(await queue.stranded('u1')).toEqual([]);
+
+    const [item] = await queue.stranded('u2');
+    await queue.discard(item.id);
+    expect(store.items.size + store.files.size).toBe(0);
+  });
+});
+
+describe('declared sizes and types', () => {
+  it('declares all three files at start and sends each with its declared type', async () => {
+    const { queue, calls, input } = await ready();
+    await queue.enqueue(input('abc'));
+    await queue.drain();
+
+    expect(calls.startBodies[0]).toMatchObject({
+      byteSize: 3,
+      thumbByteSize: 'abc.thumb'.length,
+      previewByteSize: 'abc.preview'.length,
+      mimeType: 'image/heic',
+      thumbMimeType: 'image/jpeg',
+      previewMimeType: 'image/jpeg',
+    });
+  });
+
+  it('declares the same values when an upload is resumed', async () => {
+    const { queue, state, calls, input } = await ready();
+    state.putFailures = 1;
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    await queue.wake();
+
+    expect(calls.startBodies).toHaveLength(2);
+    expect(calls.startBodies[1]).toEqual(calls.startBodies[0]);
+    expect(calls.prepare).toEqual(['a']);
+  });
+
+  const legacy = (): UploadItem => ({
+    id: 'old',
+    userId: 'u1',
+    gatheringId: 'g1',
+    source: 'camera',
+    name: 'a.heic',
+    mimeType: 'image/heic',
+    takenAt: '2026-12-25T10:00:00Z',
+    createdAt: 1,
+    originalKey: 'o',
+    status: 'queued',
+    attempts: 0,
+    nextAttemptAt: 0,
+    prepared: { thumbKey: 't', previewKey: 'p', contentHash: 'a', byteSize: 1, width: 4, height: 3 },
+  });
+
+  it('reads missing sizes of an older item from its stored copies', async () => {
+    const store = memoryStore();
+    store.items.set('old', legacy());
+    store.files.set('o', 'a').set('t', 'tt').set('p', 'ppp');
+    const { queue, calls, signIn, items } = setup(store);
+    await signIn();
+    await queue.drain();
+
+    expect(calls.startBodies[0]).toMatchObject({
+      thumbByteSize: 2,
+      previewByteSize: 3,
+      thumbMimeType: 'image/jpeg',
+      previewMimeType: 'image/jpeg',
+    });
+    expect(calls.prepare).toEqual([]);
+    expect(items()).toEqual([]);
+  });
+
+  it('makes the copies of an older item again when one is gone', async () => {
+    const store = memoryStore();
+    store.items.set('old', legacy());
+    store.files.set('o', 'a').set('t', 'tt');
+    const { queue, calls, signIn, items } = setup(store);
+    await signIn();
+    await queue.drain();
+
+    expect(calls.prepare).toEqual(['a']);
+    expect(items()).toEqual([]);
+    expect(store.files.size).toBe(0);
+  });
+
+  it('does not send an original over the maximum', async () => {
+    const store = memoryStore();
+    const item = legacy();
+    store.items.set('old', { ...item, prepared: { ...item.prepared!, byteSize: 52_428_801 } });
+    store.files.set('o', 'a').set('t', 'tt').set('p', 'ppp');
+    const { queue, calls, signIn, items } = setup(store);
+    await signIn();
+    await queue.drain();
+
+    expect(calls.start).toEqual([]);
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'SIZE' }]);
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ message: '50MB가 넘는 사진은 올릴 수 없어요.' });
+  });
+});
+
+describe('the server refuses the stored files (400 on complete)', () => {
+  it('starts the photo again from scratch and finishes', async () => {
+    const { queue, state, calls, input, items, advance, store } = await ready();
+    state.rejectFiles = 1;
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    expect(items()).toMatchObject([{ status: 'queued', restarts: 1 }]);
+    expect(items()[0].photoId).toBeUndefined();
+    // The old copies are gone; only the original waits.
+    expect([...store.files.values()]).toEqual(['a']);
+
+    await advance(retryDelay(1));
+    expect(calls.prepare).toEqual(['a', 'a']);
+    expect(calls.start).toEqual(['a', 'a']);
+    expect(items()).toEqual([]);
+    expect(store.files.size).toBe(0);
+  });
+
+  it.each(['camera', 'picker'] as const)('gives up after a few restarts and keeps the %s photo as failed', async (source) => {
+    const { queue, state, calls, input, items, advance, store } = await ready();
+    state.rejectFiles = 100;
+    await queue.enqueue(input('a', { source }));
+    await queue.drain();
+    for (let i = 0; i < 6; i += 1) await advance(5 * 60_000);
+
+    expect(calls.start).toHaveLength(MAX_RESTARTS + 1);
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'REJECTED_FILE' }]);
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ message: '올라온 파일이 사진 정보와 달라요.' });
+    expect([...store.files.values()]).toEqual(['a']);
+
+    // "다시" starts over with a fresh allowance.
+    state.rejectFiles = 0;
+    await queue.retry();
+    await queue.drain();
+    expect(items()).toEqual([]);
+  });
+});
+
+describe('too many unfinished uploads (429)', () => {
+  it('waits longer each time without failing anything, and starts nothing else meanwhile', async () => {
+    const { queue, state, calls, input, items, advance } = await ready();
+    state.startError = fail(429, 'RATE_LIMITED');
+    await queue.enqueue(input('a'));
+    await queue.enqueue(input('b'));
+    await queue.drain();
+
+    expect(calls.start).toEqual(['a']);
+    expect(uploadStatus(queue.getSnapshot())).toEqual({ kind: 'waiting', count: 2 });
+    expect(uploadStatusText(uploadStatus(queue.getSnapshot()))).toContain('잠시 뒤에');
+
+    await advance(throttleDelay(1) - 1);
+    expect(calls.start).toHaveLength(1);
+    for (let i = 0; i < MAX_ATTEMPTS * 2; i += 1) await advance(throttleDelay(100));
+    expect(items().map((item) => [item.status, item.attempts])).toEqual([
+      ['queued', 0],
+      ['queued', 0],
+    ]);
+    expect(throttleDelay(2)).toBeGreaterThan(throttleDelay(1));
+
+    state.startError = null;
+    await advance(throttleDelay(100));
+    expect(items()).toEqual([]);
+  });
+});
+
+describe('the upload period is over (409 on complete)', () => {
+  const closed = () => Object.assign(new Error('올릴 수 있는 기간이 끝났어요.'), { status: 409, code: 'GATHERING_CLOSED' });
+
+  it('keeps a camera photo with the server’s sentence and does not try again', async () => {
+    const { queue, state, calls, input, items, store } = await ready();
+    state.completeError = closed();
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    await queue.retry();
+    await queue.wake();
+
+    expect(calls.complete).toHaveLength(1);
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'GATHERING_CLOSED' }]);
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ message: '올릴 수 있는 기간이 끝났어요.' });
+    expect([...store.files.values()]).toContain('a');
+  });
+
+  it('drops a chosen photo, naming it with the server’s sentence', async () => {
+    const { queue, state, input, items } = await ready();
+    state.completeError = closed();
+    await queue.enqueue(input('a', { source: 'picker' }));
+    await queue.drain();
+
+    expect(items()).toEqual([]);
+    expect(droppedText(queue.getSnapshot().dropped)).toEqual(['a.heic: 올릴 수 있는 기간이 끝났어요.']);
   });
 });

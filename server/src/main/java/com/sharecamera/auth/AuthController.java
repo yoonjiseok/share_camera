@@ -100,6 +100,7 @@ public class AuthController {
             @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
             @RequestAttribute(name = AuthInterceptor.SESSION_ID, required = false) UUID sessionId,
             @RequestBody PinRequest request) {
+        rateLimiter.setPin(userId);
         pins.set(userId, request.pin(), sessionId);
     }
 

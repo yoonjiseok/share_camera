@@ -30,6 +30,7 @@ import { ProfileFields } from '../ui/ProfileFields';
 import { GUTTER, spacing, type } from '../ui/theme';
 import { useBack } from '../ui/useBack';
 import { useUploadQueue } from '../upload';
+import { saveToPhone, takenHere } from '../upload/rescue';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -37,7 +38,12 @@ export default function SettingsScreen() {
   const queryClient = useQueryClient();
   const { state, updateProfile, removePin, signOut, deleteAccount } = useAuth();
   const user = state.status === 'signedIn' ? state.user : null;
-  const waiting = useUploadQueue().items.length;
+  const queued = useUploadQueue().items;
+  const waiting = queued.length;
+  // Logging out or withdrawing drops what is waiting; a photo just taken may be only there.
+  const camera = takenHere(queued);
+  const keepFirst =
+    camera.length > 0 ? [{ text: '휴대폰에 저장', onPress: () => void saveToPhone(camera) }] : [];
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [saving, setSaving] = useState(false);
@@ -93,6 +99,7 @@ export default function SettingsScreen() {
     ].filter(Boolean);
     Alert.alert('로그아웃할까요?', notes.join('\n') || undefined, [
       { text: '취소', style: 'cancel' },
+      ...keepFirst,
       { text: '로그아웃', onPress: logout },
     ]);
   }
@@ -109,8 +116,9 @@ export default function SettingsScreen() {
   }
 
   function confirmDelete() {
-    Alert.alert('정말 탈퇴할까요?', '내가 올린 사진이 모든 방에서 사라지고 되돌릴 수 없어요.', [
+    Alert.alert('정말 탈퇴할까요?', ['내가 올린 사진이 모든 방에서 사라지고 되돌릴 수 없어요.', unsent].filter(Boolean).join('\n'), [
       { text: '취소', style: 'cancel' },
+      ...keepFirst,
       {
         text: '탈퇴하기',
         style: 'destructive',
@@ -336,6 +344,13 @@ export default function SettingsScreen() {
             setChoosingPin(true);
           }}
         />
+        {camera.length > 0 && (
+          <SheetItem
+            title={`올리지 못한 사진 ${camera.length}장 휴대폰에 저장`}
+            icon="download"
+            onPress={() => void saveToPhone(camera)}
+          />
+        )}
         <SheetItem
           title="그냥 로그아웃"
           danger

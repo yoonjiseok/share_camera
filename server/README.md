@@ -35,6 +35,7 @@ No secret lives in the repository. Set these in the environment (or a secret sto
 | `KAKAO_CLIENT_SECRET` | Optional. Client secret, only when it is switched on in the Kakao console | `<KAKAO_CLIENT_SECRET>` |
 | `INVITE_BASE_URL` | https base of invite links; a link is `{INVITE_BASE_URL}/i/{code}` | `https://<INVITE_HOST>` |
 | `PORT` | HTTP port (optional, default 8080) | `8080` |
+| `DB_POOL_SIZE` | Optional. Database connection pool size (default 10) | `10` |
 | `STORAGE_ENDPOINT` | S3 API endpoint of the photo storage (Cloudflare R2) | `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` |
 | `STORAGE_BUCKET` | Bucket for photo files. Must stay private (no public access) | `<BUCKET_NAME>` |
 | `STORAGE_ACCESS_KEY_ID` | Access key id of an R2 API token limited to that bucket (object read & write) | `<STORAGE_ACCESS_KEY_ID>` |
@@ -79,6 +80,17 @@ A prepaid room stays prepaid. `activatePrepaid`, `startSubscription` and `renewS
 confirmed payment will call. Until then only the `local` profile's dev endpoints reach them: **do not put them
 on a public endpoint without checking the payment with the provider.**
 
+## Uploads
+
+- An upload address is made only for a staging key (`uploads/...`) and is signed for the declared
+  `Content-Type` and length. Allowed: JPEG, HEIC/HEIF, PNG, WebP originals; JPEG or WebP copies.
+- Completion checks the three files (size and type), copies them inside the bucket to new keys
+  (`photos/...`) that never had an upload address, and only then makes the photo ready. A PUT with
+  an old address afterwards only writes a staging file.
+- Staging files are queued for deletion with `due_at` one upload-URL lifetime ahead. Copies are
+  queued before they are made and unqueued when a photo takes them, so none is left behind.
+- Cost: three copy operations and, for about two hours, double storage per photo.
+
 ## Sessions
 
 - The access token (30 minutes) is in the response body; send it as `Authorization: Bearer ...`.
@@ -88,6 +100,9 @@ on a public endpoint without checking the payment with the provider.**
   Another site cannot send it without a CORS preflight, which only `CORS_ALLOWED_ORIGINS` pass.
 - Joining, recovering with the password and Kakao login start a new session (one per browser); only
   hashes of refresh tokens and passwords are stored.
+- Logout ends the whole session. An exchanged refresh token presented again after the reuse grace
+  ends its session. A new Kakao link or a merge revokes every refresh token of the participants
+  involved.
 
 ## Password recovery
 
@@ -118,6 +133,7 @@ Fixed windows in memory (one server). Over the limit: 429 `RATE_LIMITED`.
 | `kakao-login.max` / `window` | 60 / 10m | client address |
 | `upload-start.max` / `window` | 600 / 10m | participant |
 | `report.max` / `window` | 10 / 10m | participant |
+| `set-pin.max` / `window` (`PUT /v1/me/pin`) | 20 / 10m | participant |
 | `trusted-proxy` | `false` | `true`: the client address is the last `X-Forwarded-For` entry. Only behind our own reverse proxy, which must append it |
 
 ## Tunable values
@@ -129,6 +145,12 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | --- | --- | --- |
 | `app.pin.iterations` (not in `CLAUDE.md`) | `600000` | `APP_PIN_ITERATIONS` |
 | `app.pin.max-failures` / `lockout` | `5` / `10m` | `APP_PIN_MAXFAILURES` / `APP_PIN_LOCKOUT` |
+| `app.pin.max-concurrent-hashes` / `hash-wait` (429 when no place frees up in time) | `4` / `2s` | `APP_PIN_MAXCONCURRENTHASHES` / `APP_PIN_HASHWAIT` |
+| `app.auth.refresh-reuse-grace` | `10s` | `APP_AUTH_REFRESHREUSEGRACE` |
+| `app.limit.max-pending-per-uploader` / `max-pending-per-room` | `100` / `1000` | `APP_LIMIT_MAXPENDINGPERUPLOADER` / `APP_LIMIT_MAXPENDINGPERROOM` |
+| `app.storage.max-original-bytes` / `max-thumb-bytes` / `max-preview-bytes` | `52428800` / `1048576` / `5242880` | `APP_STORAGE_MAXORIGINALBYTES` / `APP_STORAGE_MAXTHUMBBYTES` / `APP_STORAGE_MAXPREVIEWBYTES` |
+| `app.jobs.history-retention` (dead refresh tokens, finished file deletions) | `30d` | `APP_JOBS_HISTORYRETENTION` |
+| `app.http.max-body-bytes` | `65536` | `APP_HTTP_MAXBODYBYTES` |
 | `app.room.free-max-members` / `subscription-max-members` | `10` / `30` | `APP_ROOM_FREEMAXMEMBERS` / `APP_ROOM_SUBSCRIPTIONMAXMEMBERS` |
 | `app.prepaid.small-max-members` / `medium-max-members` / `large-max-members` | `50` / `150` / `300` | `APP_PREPAID_SMALLMAXMEMBERS` / `APP_PREPAID_MEDIUMMAXMEMBERS` / `APP_PREPAID_LARGEMAXMEMBERS` |
 | `app.prepaid.max-photos` / `max-photos-per-uploader` (safety caps) | `10000` / `300` | `APP_PREPAID_MAXPHOTOS` / `APP_PREPAID_MAXPHOTOSPERUPLOADER` |
@@ -164,9 +186,10 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 | every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; the room becomes free and gets `coverage_ended_at` | `SubscriptionExpiryJob` |
 | every hour | retry Kakao unlinks that failed at withdrawal | `ProviderUnlinkJob` |
 | daily 04:00 KST | remove locked photos whose `lock_expires_at` has passed | `DailyPhotoJobs` |
-| daily 04:00 KST | free rooms: remove photos of gatherings that ended more than 30 days ago. Skipped for 30 days after a room's subscription ended | `DailyPhotoJobs` |
+| daily 04:00 KST | free rooms: remove photos of gatherings that ended more than 30 days ago. Skipped for 30 days after a room's subscription ended, and for a gathering that still holds a locked photo whose removal date is ahead | `DailyPhotoJobs` |
 | daily 04:00 KST | prepaid rooms past `keep_until`: remove all their photos | `DailyPhotoJobs` |
 | daily 04:00 KST | delete rows pending for more than 7 days | `DailyPhotoJobs` |
+| daily 04:00 KST | delete refresh tokens expired or revoked, and file deletions done, more than 30 days ago | `DailyPhotoJobs` |
 | daily 03:30 KST | beta only (`DB_EXPORT_ENABLED=true`): `pg_dump` the database, upload it to the storage bucket under `db-exports/`, queue all but the 14 newest dumps for deletion | `DbExportJob` |
 
 The export needs the `pg_dump` program (the `Dockerfile` installs it). If it cannot be started or fails, the job
@@ -318,7 +341,7 @@ in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the
 - `com.sharecamera.user` — profile, guest creation, merging two participants (`AccountMerger`), withdrawal
 - `com.sharecamera.room`, `invite`, `gathering` — rooms, invite links and joining, gatherings
 - `com.sharecamera.photo` — upload flow, album, hearts, removal (`PhotoRemover` is the only code that removes photos), daily jobs
-- `com.sharecamera.storage` — presigned URLs, existence check, the file deletion job (the only code that deletes files)
+- `com.sharecamera.storage` — presigned URLs, file check and copy, the file deletion job (the only code that deletes files)
 - `com.sharecamera.plan` — room plans: rules and caps (`RoomPlans`), every change of a plan (`RoomPlanService`), expiry
 - `com.sharecamera.backup` — beta database export
 - `com.sharecamera.report`, `block` — reports (operator is notified at once) and blocks

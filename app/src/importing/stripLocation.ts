@@ -1,3 +1,4 @@
+import type { UploadStartRequest } from '../api/types';
 import { UploadError } from '../upload/errors';
 import { readTakenAt, removeGpsMetadata } from './exifGps';
 import { detectFormat, MIME_TYPES } from './imageFormat';
@@ -5,7 +6,7 @@ import { detectFormat, MIME_TYPES } from './imageFormat';
 export type StrippedPhoto = {
   // The bytes to upload: the chosen file with its location wiped, never re-encoded.
   blob: Blob;
-  mimeType: string;
+  mimeType: UploadStartRequest['mimeType'];
   // Capture time written in the file, or null.
   takenAt: string | null;
 };

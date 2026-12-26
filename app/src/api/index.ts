@@ -45,9 +45,9 @@ const client = createApiClient({
 });
 
 // For answers that start a session: they carry the access token and set the cookie.
-async function starting<T extends { accessToken: string }>(response: Promise<T>): Promise<T> {
+async function starting<T extends { accessToken: string; user: { id: string } }>(response: Promise<T>): Promise<T> {
   const result = await response;
-  client.setAccessToken(result.accessToken);
+  client.setAccessToken(result.accessToken, result.user.id);
   return result;
 }
 
@@ -108,10 +108,11 @@ export const api = {
     client.request<GatheringDetail>('GET', `/v1/gatherings/${id(gatheringId)}`),
 
   // Upload: start -> PUT three files to the returned URLs -> complete.
-  startUpload: (gatheringId: string, body: UploadStartRequest) =>
-    client.request<UploadStart>('POST', `/v1/gatherings/${id(gatheringId)}/photos`, { body }),
-  completeUpload: (photoId: string) =>
-    client.request<Photo>('POST', `/v1/photos/${id(photoId)}/complete`),
+  // `userId`: whose photo it is. Not sent when the session is somebody else's.
+  startUpload: (gatheringId: string, body: UploadStartRequest, userId?: string) =>
+    client.request<UploadStart>('POST', `/v1/gatherings/${id(gatheringId)}/photos`, { body, as: userId }),
+  completeUpload: (photoId: string, userId?: string) =>
+    client.request<Photo>('POST', `/v1/photos/${id(photoId)}/complete`, { as: userId }),
 
   listPhotos: (
     gatheringId: string,

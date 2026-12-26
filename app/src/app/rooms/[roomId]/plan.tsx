@@ -153,7 +153,10 @@ export default function PlanScreen() {
             />
           </>
         ) : (
-          <Button title="결제 준비 중이에요" disabled onPress={() => {}} />
+          <>
+            <Button title="결제 준비 중이에요" disabled onPress={() => {}} />
+            <Button title={params.fresh ? '친구 초대하기' : '방으로 가기'} variant="outline" onPress={done} />
+          </>
         )}
       </View>
     </Screen>

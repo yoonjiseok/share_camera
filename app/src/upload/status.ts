@@ -1,29 +1,44 @@
-import type { DroppedPhoto, QueueSnapshot, UploadItem } from './queue';
+import { type DroppedPhoto, MAX_ATTEMPTS, type QueueSnapshot, type UploadItem } from './queue';
 
 // What to tell the user about the upload queue (optionally for one gathering only).
 export type UploadStatus =
   | { kind: 'idle' }
   | { kind: 'uploading'; count: number }
+  // Something went wrong and will be tried again.
+  | { kind: 'retrying'; count: number }
+  // The server asked to wait before starting more uploads.
+  | { kind: 'waiting'; count: number }
   | { kind: 'offline'; count: number }
   | { kind: 'failed'; count: number; message: string };
 
 const FAILURE_MESSAGES: Record<string, string> = {
   LOCATION: '위치 정보를 지울 수 없어 올리지 않았어요.',
   FILE: '사진 파일을 읽지 못했어요.',
+  SIZE: '50MB가 넘는 사진은 올릴 수 없어요.',
+  REJECTED_FILE: '올라간 파일이 사진 정보와 달라 올리지 못했어요.',
   QUOTA: '휴대폰 저장 공간이 부족해요. 공간을 비우고 다시 시도해 주세요.',
   FORBIDDEN: '이 방의 멤버가 아니어서 올리지 못했어요.',
 };
 
-export function failureMessage(item: Pick<UploadItem, 'errorCode'>): string {
-  return FAILURE_MESSAGES[item.errorCode ?? ''] ?? '사진을 올리지 못했어요.';
+export function failureMessage(item: Pick<UploadItem, 'errorCode' | 'errorMessage' | 'attempts'>): string {
+  const code = item.errorCode ?? '';
+  if (item.errorMessage) return item.errorMessage;
+  if (code === 'GATHERING_CLOSED') return `${DROP_MESSAGES.window}.`;
+  if (code === 'DECODE') return '이 브라우저에서 열 수 없는 사진이라 올리지 못했어요.';
+  if (FAILURE_MESSAGES[code]) return FAILURE_MESSAGES[code];
+  if (item.attempts >= MAX_ATTEMPTS) return '여러 번 시도했지만 올리지 못했어요. 인터넷 연결을 확인해 주세요.';
+  return '사진을 올리지 못했어요.';
 }
 
 export function uploadStatus(snapshot: QueueSnapshot, gatheringId?: string): UploadStatus {
   const items = gatheringId ? snapshot.items.filter((item) => item.gatheringId === gatheringId) : snapshot.items;
-  const pending = items.filter((item) => item.status !== 'failed').length;
+  const waiting = items.filter((item) => item.status !== 'failed');
+  const pending = waiting.length;
   const failed = items.filter((item) => item.status === 'failed');
   if (pending > 0) {
-    return snapshot.paused === 'offline' ? { kind: 'offline', count: pending } : { kind: 'uploading', count: pending };
+    if (snapshot.paused === 'offline') return { kind: 'offline', count: pending };
+    if (snapshot.throttled) return { kind: 'waiting', count: pending };
+    return { kind: waiting.some((item) => item.attempts > 0) ? 'retrying' : 'uploading', count: pending };
   }
   if (failed.length > 0) return { kind: 'failed', count: failed.length, message: failureMessage(failed[0]) };
   return { kind: 'idle' };
@@ -33,6 +48,10 @@ export function uploadStatusText(status: UploadStatus): string | null {
   switch (status.kind) {
     case 'uploading':
       return `${status.count}장을 방에 올리는 중이에요`;
+    case 'retrying':
+      return `${status.count}장이 잘 안 올라가서 다시 시도하고 있어요`;
+    case 'waiting':
+      return `올리는 중인 사진이 많아요. ${status.count}장은 잠시 뒤에 이어서 올려요`;
     case 'offline':
       return `인터넷이 연결되면 ${status.count}장을 이어서 올려요`;
     case 'failed':

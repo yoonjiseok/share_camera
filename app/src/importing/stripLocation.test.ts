@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { itxt, latin, png } from './__fixtures__/build';
 import { stripLocation } from './stripLocation';
 
 const file = (name: string) => new Blob([new Uint8Array(readFileSync(join(__dirname, '__fixtures__', name)))]);
@@ -20,7 +21,8 @@ describe('stripLocation', () => {
   });
 
   it('refuses a photo whose location it cannot remove', async () => {
-    await expect(stripLocation(file('gps.png'))).rejects.toMatchObject({ code: 'LOCATION' });
+    const compressed = new Blob([png(itxt('XML:com.adobe.xmp', latin('x'), 1))]);
+    await expect(stripLocation(compressed)).rejects.toMatchObject({ code: 'LOCATION' });
   });
 
   it('refuses a file that is not an accepted image, whatever it is called', async () => {

@@ -20,3 +20,8 @@ export const THUMB_EDGE = 480;
 export const PREVIEW_EDGE = 2048;
 // How often the album reloads while a gathering is open (no websockets).
 export const OPEN_GATHERING_POLL_MS = 10_000;
+
+// Upload maximums in bytes; they mirror StartUploadRequest in the server's openapi.yaml.
+export const MAX_ORIGINAL_BYTES = 52_428_800;
+export const MAX_THUMB_BYTES = 1_048_576;
+export const MAX_PREVIEW_BYTES = 5_242_880;

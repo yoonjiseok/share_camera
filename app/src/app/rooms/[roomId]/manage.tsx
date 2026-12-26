@@ -57,6 +57,9 @@ export default function RoomManageScreen() {
 
   const { name, plan, createdByMe, subscription } = room.data;
 
+  // An event room is renamed by its creator only.
+  const mayRename = plan !== 'prepaid' || createdByMe;
+
   function confirmLeave() {
     const paying = subscription?.paidByMe && !subscription.cancelRequestedAt;
     const note = paying ? ' 구독 결제는 방에 남아요. 해지는 설정에서 할 수 있어요.' : '';
@@ -71,12 +74,12 @@ export default function RoomManageScreen() {
       <Header title="방 설정" onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: spacing.huge }}>
         <Section>
-          <Row label="방 이름 바꾸기" onPress={() => setRenaming(true)}>
+          <Row label="방 이름 바꾸기" onPress={mayRename ? () => setRenaming(true) : undefined}>
             <Text style={[type.body, { flex: 1 }]}>방 이름</Text>
             <Text numberOfLines={1} style={[type.caption, { flexShrink: 1 }]}>
               {name}
             </Text>
-            <Chevron />
+            {mayRename && <Chevron />}
           </Row>
           <Row
             last

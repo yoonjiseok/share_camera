@@ -87,10 +87,15 @@ public class PinService {
         }
     }
 
+    /** The hash to store. Slow on purpose: call it outside any transaction. */
+    public String hash(String pin) {
+        return hasher.limited(() -> hasher.hash(pin));
+    }
+
     /** The first password of a participant being created in the caller's transaction. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void setInitial(UUID userId, String pin) {
-        store(userId, hasher.hash(pin));
+    public void setInitial(UUID userId, String hash) {
+        store(userId, hash);
     }
 
     /**
@@ -101,7 +106,7 @@ public class PinService {
     public void set(UUID userId, String pin, UUID keepSession) {
         requireAcceptable(pin);
         // Hashed before the transaction so no row lock is held meanwhile.
-        String hash = hasher.hash(pin);
+        String hash = hash(pin);
         replace(userId, hash, keepSession);
     }
 
@@ -175,7 +180,7 @@ public class PinService {
         }
         // The row lock is held from reading the count to writing it, so parallel guesses take
         // turns. The transaction commits for a wrong password too: the count must stay.
-        Attempt attempt = tx.execute(status -> attempt(roomId, userId, pin));
+        Attempt attempt = hasher.limited(() -> tx.execute(status -> attempt(roomId, userId, pin)));
         return switch (attempt.outcome()) {
             case OK -> attempt.session();
             case WRONG -> throw new ApiException(ErrorCode.UNAUTHORIZED, "비밀번호를 확인해 주세요.");

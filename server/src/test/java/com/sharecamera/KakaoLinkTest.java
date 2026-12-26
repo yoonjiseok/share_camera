@@ -104,10 +104,10 @@ class KakaoLinkTest extends IntegrationTest {
                 .isZero();
         assertThat(get("/v1/rooms/" + onlyGuest, merged.accessToken()).status()).isEqualTo(200);
 
-        // The guest is gone: access token, recovery password and identity; its browser sessions are the merged user's.
+        // The guest is gone: access token, recovery password, identity and browser sessions.
         assertThat(userStatus(guest.userId())).isEqualTo("deleted");
         assertError(get("/v1/me", guest.accessToken()), 401, "UNAUTHORIZED");
-        assertThat(session(refresh(guest.refreshToken())).userId()).isEqualTo(main.userId());
+        assertError(asResponse(refresh(guest.refreshToken())), 401, "UNAUTHORIZED");
     }
 
     @Test

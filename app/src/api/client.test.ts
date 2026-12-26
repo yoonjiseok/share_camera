@@ -156,3 +156,25 @@ describe('api client session', () => {
     expect(calls[0].headers.Authorization).toBeUndefined();
   });
 });
+
+describe('a request never changes hands', () => {
+  const other = () => json(200, { accessToken: 'access-2', user: { ...user, id: 'u2' } });
+
+  it('is not replayed when the refreshed session is another participant’s', async () => {
+    const { client, count, server } = setup({ refresh: [ok('access-1'), other] });
+    await client.restore();
+    server.valid = 'access-2';
+
+    await expect(client.request('POST', '/v1/rooms')).rejects.toMatchObject({ code: 'OTHER_PARTICIPANT' });
+    expect(count('/v1/rooms')).toBe(1);
+  });
+
+  it('is not sent at all when it was made for somebody else', async () => {
+    const { client, count } = setup({ refresh: [ok('access-1')] });
+    await client.restore();
+    client.setAccessToken('access-1', 'u2');
+
+    await expect(client.request('POST', '/v1/rooms', { as: 'u1' })).rejects.toMatchObject({ code: 'OTHER_PARTICIPANT' });
+    expect(count('/v1/rooms')).toBe(0);
+  });
+});

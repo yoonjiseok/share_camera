@@ -12,10 +12,11 @@ const DB_NAME = 'sharecamera-upload';
 const ORPHAN_AGE_MS = 60 * 60_000;
 
 let opening: Promise<IDBDatabase | null> | null = null;
+let opened = false;
 const memory: Record<StoreName, Map<string, unknown>> = { items: new Map(), dropped: new Map(), blobs: new Map() };
 
 function open(): Promise<IDBDatabase | null> {
-  opening ??= new Promise((resolve) => {
+  opening ??= new Promise((resolve, reject) => {
     try {
       const request = indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => {
@@ -23,8 +24,24 @@ function open(): Promise<IDBDatabase | null> {
         request.result.createObjectStore('dropped', { keyPath: 'id' });
         request.result.createObjectStore('blobs', { keyPath: 'key' });
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      request.onsuccess = () => {
+        const db = request.result;
+        // The browser may close the connection itself: the next use opens a new one.
+        db.onclose = () => (opening = null);
+        db.onversionchange = () => {
+          db.close();
+          opening = null;
+        };
+        opened = true;
+        resolve(db);
+      };
+      // Once it has worked, a failed reopening is tried again later rather than replaced by
+      // the in-memory store, which does not have what was saved.
+      request.onerror = () => {
+        if (!opened) return resolve(null);
+        opening = null;
+        reject(request.error);
+      };
     } catch {
       resolve(null);
     }
@@ -40,9 +57,19 @@ const isQuota = (error: unknown) => (error as { name?: string } | null)?.name ==
 
 // One transaction on one store; `work` returns a reader for the result.
 async function run<T>(name: StoreName, mode: IDBTransactionMode, work: (store: IDBObjectStore) => () => T): Promise<T> {
-  const db = (await open()) as IDBDatabase;
+  let db = (await open()) as IDBDatabase;
+  let transaction: IDBTransaction;
+  try {
+    transaction = db.transaction(name, mode);
+  } catch (error) {
+    // Closed without telling: open again, once.
+    if ((error as { name?: string }).name !== 'InvalidStateError') throw error;
+    opening = null;
+    db = (await open()) as IDBDatabase;
+    transaction = db.transaction(name, mode);
+  }
+  // Nothing is awaited from here on: an idle transaction commits by itself.
   return new Promise<T>((resolve, reject) => {
-    const transaction = db.transaction(name, mode);
     const result = work(transaction.objectStore(name));
     transaction.oncomplete = () => resolve(result());
     const fail = () => reject(isQuota(transaction.error) ? new UploadError('QUOTA') : transaction.error);

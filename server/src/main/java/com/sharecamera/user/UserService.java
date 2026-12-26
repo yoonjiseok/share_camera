@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -37,6 +38,22 @@ public class UserService {
                         .query(Integer.class)
                         .single()
                 > 0;
+    }
+
+    /**
+     * Holds off a withdrawal until the caller's transaction ends, and refuses a participant who
+     * is (being) withdrawn: nothing new is made for them. Taken before any room or gathering lock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockActive(UUID userId) {
+        boolean active = !jdbc.sql("SELECT id FROM users WHERE id = :id AND status = 'active' FOR SHARE")
+                .param("id", userId)
+                .query()
+                .listOfRows()
+                .isEmpty();
+        if (!active) {
+            throw new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요.");
+        }
     }
 
     public UserResponse get(UUID userId) {

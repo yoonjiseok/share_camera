@@ -11,6 +11,7 @@ import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
 import com.sharecamera.user.UserService;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -18,16 +19,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 /**
  * Photo upload flow, album listing, hearts and removal (CLAUDE.md "사진이 올라가는 순서").
@@ -44,7 +47,12 @@ public class PhotoService {
             Integer height,
             String mimeType,
             Instant takenAt,
-            String source) {}
+            String source,
+            Long thumbByteSize,
+            Long previewByteSize,
+            // Both optional: JPEG when left out.
+            String thumbMimeType,
+            String previewMimeType) {}
 
     public record Uploads(String originalUrl, String thumbUrl, String previewUrl) {}
 
@@ -108,6 +116,15 @@ public class PhotoService {
 
     private record GatheringRow(
             UUID id, UUID roomId, String status, boolean limitExempt, boolean event, Instant endedAt) {}
+
+    /** What was declared for one of a photo's three files; size is null in rows from before. */
+    private record Declared(Long size, String mimeType) {}
+
+    private static final Set<String> ORIGINAL_TYPES =
+            Set.of("image/jpeg", "image/heic", "image/heif", "image/png", "image/webp");
+    private static final Set<String> COPY_TYPES = Set.of("image/jpeg", "image/webp");
+    private static final String DEFAULT_COPY_TYPE = "image/jpeg";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private static final String PHOTO_SELECT = """
             SELECT p.id, p.gathering_id, p.room_id, p.uploader_id, p.status, p.source, p.width, p.height,
@@ -176,62 +193,125 @@ public class PhotoService {
         Instant now = Db.now();
         RoomPlans.Terms terms = plans.terms(gathering.roomId());
         if (existing.isPresent()) {
-            // Nothing is uploaded into a prepaid room outside its period, resumed uploads included.
-            if (terms.prepaid() && !existing.get().ready()) {
-                RoomPlans.requireUploadPeriod(terms, now);
+            PhotoRow row = existing.get();
+            if (!row.ready()) {
+                // A resumed upload is accepted under the same rule as a new one.
+                requireAccepted(gathering, terms, now);
+                declare(row.id(), request);
             }
-            return startResponse(existing.get(), userId);
+            return startResponse(row, userId);
         }
 
+        requireAccepted(gathering, terms, now);
         if (terms.prepaid()) {
-            requireEventUpload(gathering, terms, now);
             // Refused early here; the decision that counts is made at completion.
             ErrorCode full = reachedCap(gathering.roomId(), userId);
             if (full != null) {
                 throw capReached(full);
             }
-        } else {
-            requireAcceptingUploads(gathering, now);
         }
-
-        UUID photoId = UuidV7.generate();
-        String prefix = "photos/" + gathering.roomId() + "/" + gatheringId + "/" + photoId + "/";
-        try {
-            jdbc.sql("""
-                            INSERT INTO photos (id, gathering_id, room_id, uploader_id, status, source,
-                                                original_key, thumb_key, preview_key, content_hash,
-                                                byte_size, width, height, mime_type, taken_at, created_at)
-                            VALUES (:id, :gatheringId, :roomId, :uploaderId, 'pending', :source,
-                                    :originalKey, :thumbKey, :previewKey, :contentHash,
-                                    :byteSize, :width, :height, :mimeType, :takenAt, :now)
-                            """)
-                    .param("id", photoId)
-                    .param("gatheringId", gatheringId)
-                    .param("roomId", gathering.roomId())
-                    .param("uploaderId", userId)
-                    .param("source", request.source())
-                    .param("originalKey", prefix + "original")
-                    .param("thumbKey", prefix + "thumb")
-                    .param("previewKey", prefix + "preview")
-                    .param("contentHash", request.contentHash())
-                    .param("byteSize", request.byteSize())
-                    .param("width", request.width())
-                    .param("height", request.height())
-                    .param("mimeType", request.mimeType())
-                    .param("takenAt", Db.ts(request.takenAt()))
-                    .param("now", Db.ts(now))
-                    .update();
-        } catch (DuplicateKeyException e) {
-            // The same photo was started twice at once ("찍기" and "고르기"): use the winner's row.
-        }
+        tx.executeWithoutResult(status -> insertPending(userId, gathering, request, now));
         PhotoRow row = findLive(gatheringId, userId, request.contentHash())
                 .orElseThrow(() -> new IllegalStateException("photo row vanished during upload start"));
         return startResponse(row, userId);
     }
 
+    private void insertPending(UUID userId, GatheringRow gathering, StartUploadRequest request, Instant now) {
+        userService.lockActive(userId);
+        requirePendingPlace(userId, gathering.roomId());
+        UUID photoId = UuidV7.generate();
+        // Staging keys: the only ones upload addresses are made for. Completion copies away.
+        String prefix = PhotoRemover.STAGING_PREFIX + gathering.roomId() + "/" + gathering.id() + "/" + photoId + "/";
+        // Nothing is inserted when the same photo was started twice at once ("찍기" and "고르기").
+        jdbc.sql("""
+                        INSERT INTO photos (id, gathering_id, room_id, uploader_id, status, source,
+                                            original_key, thumb_key, preview_key, content_hash,
+                                            byte_size, width, height, mime_type, taken_at, created_at,
+                                            thumb_byte_size, thumb_mime_type, preview_byte_size, preview_mime_type)
+                        VALUES (:id, :gatheringId, :roomId, :uploaderId, 'pending', :source,
+                                :originalKey, :thumbKey, :previewKey, :contentHash,
+                                :byteSize, :width, :height, :mimeType, :takenAt, :now,
+                                :thumbByteSize, :thumbMimeType, :previewByteSize, :previewMimeType)
+                        ON CONFLICT (gathering_id, uploader_id, content_hash) WHERE status <> 'removed' DO NOTHING
+                        """)
+                .param("id", photoId)
+                .param("gatheringId", gathering.id())
+                .param("roomId", gathering.roomId())
+                .param("uploaderId", userId)
+                .param("source", request.source())
+                .param("originalKey", prefix + "original")
+                .param("thumbKey", prefix + "thumb")
+                .param("previewKey", prefix + "preview")
+                .param("contentHash", request.contentHash())
+                .param("byteSize", request.byteSize())
+                .param("width", request.width())
+                .param("height", request.height())
+                .param("mimeType", request.mimeType())
+                .param("takenAt", Db.ts(request.takenAt()))
+                .param("now", Db.ts(now))
+                .param("thumbByteSize", request.thumbByteSize())
+                .param("thumbMimeType", copyType(request.thumbMimeType()))
+                .param("previewByteSize", request.previewByteSize())
+                .param("previewMimeType", copyType(request.previewMimeType()))
+                .update();
+    }
+
+    /** Unfinished uploads hold files nobody sees, so there are only so many at once. */
+    private void requirePendingPlace(UUID uploaderId, UUID roomId) {
+        record Pending(int mine, int room) {}
+        Pending pending = jdbc.sql("""
+                        SELECT (SELECT count(*) FROM photos
+                                 WHERE uploader_id = :uploaderId AND status = 'pending') AS mine,
+                               (SELECT count(*) FROM photos
+                                 WHERE room_id = :roomId AND status = 'pending') AS room
+                        """)
+                .param("uploaderId", uploaderId)
+                .param("roomId", roomId)
+                .query((rs, n) -> new Pending(rs.getInt("mine"), rs.getInt("room")))
+                .single();
+        if (pending.mine() >= limits.maxPendingPerUploader() || pending.room() >= limits.maxPendingPerRoom()) {
+            throw new ApiException(ErrorCode.RATE_LIMITED, "끝나지 않은 업로드가 너무 많아요. 잠시 후 다시 시도해 주세요.");
+        }
+    }
+
+    /** A resumed upload may have made its reduced copies anew: the addresses follow the latest. */
+    private void declare(UUID photoId, StartUploadRequest request) {
+        jdbc.sql("""
+                        UPDATE photos
+                           SET byte_size = :byteSize, mime_type = :mimeType,
+                               thumb_byte_size = :thumbByteSize, thumb_mime_type = :thumbMimeType,
+                               preview_byte_size = :previewByteSize, preview_mime_type = :previewMimeType
+                         WHERE id = :id AND status = 'pending'
+                        """)
+                .param("byteSize", request.byteSize())
+                .param("mimeType", request.mimeType())
+                .param("thumbByteSize", request.thumbByteSize())
+                .param("thumbMimeType", copyType(request.thumbMimeType()))
+                .param("previewByteSize", request.previewByteSize())
+                .param("previewMimeType", copyType(request.previewMimeType()))
+                .param("id", photoId)
+                .update();
+    }
+
+    /** Original, thumbnail and preview, in that order. */
+    private List<Declared> declared(UUID photoId) {
+        return jdbc.sql("""
+                        SELECT byte_size, mime_type, thumb_byte_size, thumb_mime_type,
+                               preview_byte_size, preview_mime_type
+                          FROM photos WHERE id = :id
+                        """)
+                .param("id", photoId)
+                .query((rs, n) -> List.of(
+                        new Declared(rs.getObject("byte_size", Long.class), rs.getString("mime_type")),
+                        new Declared(rs.getObject("thumb_byte_size", Long.class), rs.getString("thumb_mime_type")),
+                        new Declared(rs.getObject("preview_byte_size", Long.class), rs.getString("preview_mime_type"))))
+                .single();
+    }
+
     /**
-     * Upload completion (CLAUDE.md "업로드 완료"): checks that the three files exist, then
-     * decides visible or locked under the gathering's row lock. Idempotent.
+     * Upload completion (CLAUDE.md "업로드 완료"): checks that the three files are what was
+     * declared, copies them out of reach of the upload addresses, then decides visible or locked
+     * under the gathering's row lock. Idempotent.
      */
     public PhotoResponse complete(UUID userId, UUID photoId) {
         PhotoRow photo = findLivePhoto(photoId, userId);
@@ -243,28 +323,70 @@ public class PhotoService {
         }
         // Someone who left the room meanwhile no longer adds photos to it.
         roomService.requireMember(photo.roomId(), userId);
-        RoomPlans.Terms terms = plans.terms(photo.roomId());
-        if (terms.prepaid()) {
-            RoomPlans.requireUploadPeriod(terms, Db.now());
-        }
+        requireAccepted(findGathering(photo.gatheringId()), plans.terms(photo.roomId()), Db.now());
+
         // Network calls to the storage happen before the database transaction starts.
-        if (!storage.exists(photo.originalKey())
-                || !storage.exists(photo.thumbKey())
-                || !storage.exists(photo.previewKey())) {
-            throw new ApiException(ErrorCode.UPLOAD_INCOMPLETE, "사진 파일이 아직 다 올라오지 않았어요.");
-        }
+        List<String> staged = List.of(photo.originalKey(), photo.thumbKey(), photo.previewKey());
+        requireDeclaredFiles(photo, staged);
+        List<String> finals = copyOut(photo, staged);
 
         Instant now = Db.now();
         // A refusal is thrown after the transaction: the clean-up of the refused photo stays.
-        Optional<ErrorCode> refused = tx.execute(status -> finish(photo, now));
+        Optional<ErrorCode> refused = tx.execute(status -> finish(photo, staged, finals, now));
         if (refused != null && refused.isPresent()) {
             throw capReached(refused.get());
         }
         return toResponse(findLivePhoto(photoId, userId), userId);
     }
 
+    /** A file that differs from what was declared takes the photo out. */
+    private void requireDeclaredFiles(PhotoRow photo, List<String> keys) {
+        List<Declared> declared = declared(photo.id());
+        boolean differs = false;
+        for (int i = 0; i < keys.size(); i++) {
+            PhotoStorage.StoredFile file = storage.find(keys.get(i)).orElseThrow(PhotoService::uploadIncomplete);
+            Declared expected = declared.get(i);
+            // A row from before the sizes were declared: a resumed start declares them.
+            if (expected.size() == null) {
+                throw uploadIncomplete();
+            }
+            Set<String> allowed = i == 0 ? ORIGINAL_TYPES : COPY_TYPES;
+            differs |= file.size() != expected.size()
+                    || !expected.mimeType().equals(file.contentType())
+                    || !allowed.contains(expected.mimeType());
+        }
+        if (differs) {
+            remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_INVALID_FILE, Db.now());
+            throw new ApiException(ErrorCode.VALIDATION, "올라온 파일이 사진 정보와 달라요. 다시 올려 주세요.");
+        }
+    }
+
+    /**
+     * Copies the files to keys no upload address was ever made for, new ones at every attempt, so
+     * that nothing can change a completed photo.
+     */
+    private List<String> copyOut(PhotoRow photo, List<String> staged) {
+        byte[] random = new byte[8];
+        RANDOM.nextBytes(random);
+        String suffix = "-" + HexFormat.of().formatHex(random);
+        String prefix = "photos/" + photo.roomId() + "/" + photo.gatheringId() + "/" + photo.id() + "/";
+        List<String> finals =
+                List.of(prefix + "original" + suffix, prefix + "thumb" + suffix, prefix + "preview" + suffix);
+        remover.queueCopies(finals, Db.now());
+        try {
+            for (int i = 0; i < staged.size(); i++) {
+                storage.copy(staged.get(i), finals.get(i));
+            }
+        } catch (NoSuchKeyException e) {
+            throw uploadIncomplete();
+        }
+        return finals;
+    }
+
     /** @return why the photo was refused and taken out; empty when it became ready */
-    private Optional<ErrorCode> finish(PhotoRow photo, Instant now) {
+    private Optional<ErrorCode> finish(PhotoRow photo, List<String> staged, List<String> finals, Instant now) {
+        // User, room, gathering: the order everywhere.
+        userService.lockActive(photo.uploaderId());
         // Room before gathering, as everywhere. The plan cannot change, and the room-wide cap
         // cannot be passed by two photos, while this is held.
         jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR NO KEY UPDATE")
@@ -293,10 +415,13 @@ public class PhotoService {
             return Optional.empty();
         }
 
+        // Checked again under the locks: the gathering or the period may have ended meanwhile.
+        requireAccepted(gathering, terms, Db.now());
+
         if (terms.prepaid()) {
             ErrorCode full = reachedCap(photo.roomId(), photo.uploaderId());
             if (full != null) {
-                remover.removeRefused(photo.id(), photo.uploaderId(), now);
+                remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_OVER_CAP, now);
                 return Optional.of(full);
             }
         }
@@ -311,9 +436,13 @@ public class PhotoService {
 
         jdbc.sql("""
                         UPDATE photos
-                           SET status = 'ready', uploaded_at = :now, locked = :locked, lock_expires_at = :lockExpiresAt
+                           SET status = 'ready', uploaded_at = :now, locked = :locked, lock_expires_at = :lockExpiresAt,
+                               original_key = :originalKey, thumb_key = :thumbKey, preview_key = :previewKey
                          WHERE id = :id
                         """)
+                .param("originalKey", finals.get(0))
+                .param("thumbKey", finals.get(1))
+                .param("previewKey", finals.get(2))
                 .param("now", Db.ts(now))
                 .param("locked", locked)
                 .param(
@@ -322,6 +451,7 @@ public class PhotoService {
                         Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("id", photo.id())
                 .update();
+        remover.keepCopies(finals, staged, now);
         // Photos uploaded after the gathering closed do not move its last-activity time.
         jdbc.sql("""
                         UPDATE gatherings
@@ -361,8 +491,13 @@ public class PhotoService {
                         : "이 방에 담을 수 있는 " + prepaidConfig.maxPhotos() + "장이 모두 찼어요.");
     }
 
-    /** A prepaid room takes uploads during its period, into its event gathering only. */
-    private void requireEventUpload(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
+    /** Whether the gathering takes photos now: asked for every upload, new or resumed. */
+    private void requireAccepted(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
+        if (!terms.prepaid()) {
+            requireAcceptingUploads(gathering, now);
+            return;
+        }
+        // A prepaid room takes uploads during its period, into its event gathering only.
         RoomPlans.requireUploadPeriod(terms, now);
         if (!gathering.event()) {
             throw new ApiException(ErrorCode.GATHERING_CLOSED, "끝난 모임에는 사진을 올릴 수 없어요.");
@@ -503,19 +638,21 @@ public class PhotoService {
         }
     }
 
-    private static void validate(StartUploadRequest request) {
+    private void validate(StartUploadRequest request) {
         boolean valid = request != null
                 && request.contentHash() != null
                 && CONTENT_HASH.matcher(request.contentHash()).matches()
-                && request.byteSize() != null
-                && request.byteSize() > 0
+                && fits(request.byteSize(), storageConfig.maxOriginalBytes())
+                && fits(request.thumbByteSize(), storageConfig.maxThumbBytes())
+                && fits(request.previewByteSize(), storageConfig.maxPreviewBytes())
                 && request.width() != null
                 && request.width() > 0
                 && request.height() != null
                 && request.height() > 0
                 && request.mimeType() != null
-                && request.mimeType().startsWith("image/")
-                && request.mimeType().length() <= 100
+                && ORIGINAL_TYPES.contains(request.mimeType())
+                && COPY_TYPES.contains(copyType(request.thumbMimeType()))
+                && COPY_TYPES.contains(copyType(request.previewMimeType()))
                 && request.takenAt() != null
                 && ("camera".equals(request.source()) || "picker".equals(request.source()));
         if (!valid) {
@@ -523,14 +660,28 @@ public class PhotoService {
         }
     }
 
+    private static boolean fits(Long size, long max) {
+        return size != null && size > 0 && size <= max;
+    }
+
+    private static String copyType(String declared) {
+        return declared == null ? DEFAULT_COPY_TYPE : declared;
+    }
+
     private UploadStartResponse startResponse(PhotoRow row, UUID userId) {
-        Uploads uploads = row.ready()
-                ? null
-                : new Uploads(
-                        storage.presignUpload(row.originalKey()),
-                        storage.presignUpload(row.thumbKey()),
-                        storage.presignUpload(row.previewKey()));
+        Uploads uploads = null;
+        if (!row.ready()) {
+            List<Declared> declared = declared(row.id());
+            uploads = new Uploads(
+                    presignUpload(row.originalKey(), declared.get(0)),
+                    presignUpload(row.thumbKey(), declared.get(1)),
+                    presignUpload(row.previewKey(), declared.get(2)));
+        }
         return new UploadStartResponse(toResponse(row, userId), uploads);
+    }
+
+    private String presignUpload(String key, Declared declared) {
+        return storage.presignUpload(key, declared.mimeType(), declared.size());
     }
 
     private PhotoResponse toResponse(PhotoRow row, UUID viewerId) {
@@ -592,6 +743,10 @@ public class PhotoService {
                 rs.getBoolean("limit_exempt"),
                 rs.getBoolean("is_event"),
                 Db.instant(rs, "ended_at"));
+    }
+
+    private static ApiException uploadIncomplete() {
+        return new ApiException(ErrorCode.UPLOAD_INCOMPLETE, "사진 파일이 아직 다 올라오지 않았어요.");
     }
 
     private static ApiException photoNotFound() {

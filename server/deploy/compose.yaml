@@ -40,6 +40,8 @@ services:
       # Fixed by this file: the database is the service above.
       DB_URL: jdbc:postgresql://db:5432/sharecamera
       PORT: "8080"
+      # Overrides the env file: the "local" profile (log in as anyone) must never be on here.
+      SPRING_PROFILES_ACTIVE: ""
       # Beta only (CLAUDE.md "정기 작업"): daily database export into the storage bucket.
       DB_EXPORT_ENABLED: "true"
       # The port below is only reachable through our reverse proxy, which appends the client's

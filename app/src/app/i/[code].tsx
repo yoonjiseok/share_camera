@@ -27,7 +27,7 @@ export default function InviteScreen() {
   const user = state.status === 'signedIn' ? state.user : null;
   // Whether the form is needed is settled when the screen opens, so it does not vanish
   // while joining creates the session.
-  const [needsProfile] = useState(() => !user || !isProfileComplete(user));
+  const [needsProfile, setNeedsProfile] = useState(() => !user || !isProfileComplete(user));
 
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
@@ -56,8 +56,10 @@ export default function InviteScreen() {
     router.push(`/rooms/${joinedRoomId}`);
   }, [joinedRoomId, ready, router, queryClient]);
 
+  // Also when the session ended while the screen was open (signed out elsewhere).
+  const showForm = needsProfile || !user;
   const trimmed = nickname.trim();
-  const canSubmit = !needsProfile || Boolean(trimmed && profileColor && ageConfirmed);
+  const canSubmit = !showForm || Boolean(trimmed && profileColor && ageConfirmed);
 
   async function enter() {
     if (!code || !canSubmit || busy) return;
@@ -70,12 +72,16 @@ export default function InviteScreen() {
         const body = { nickname: trimmed, profileColor, ageConfirmed: true as const, ...(pin ? { pin } : {}) };
         setJoinedRoomId((await join(code, body)).id);
       } else {
-        if (needsProfile && profileColor) await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
+        if (showForm && profileColor) await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
         setJoinedRoomId((await api.acceptInvite(code)).id);
       }
     } catch (error) {
       if (isGone(error)) setGone(true);
-      else setFailure(joinFailure(error));
+      else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
+        // The server has no confirmation for this participant: ask on the form.
+        setNeedsProfile(true);
+        setFailure(errorMessage(error));
+      } else setFailure(joinFailure(error));
       setBusy(false);
     }
   }
@@ -103,7 +109,7 @@ export default function InviteScreen() {
     return (
       <Recover
         code={code}
-        roomName={preview.data.roomName}
+        roomName={preview.data.roomName ?? ''}
         onBack={() => setReturning(false)}
         onJoined={setJoinedRoomId}
         onGone={() => setGone(true)}
@@ -126,7 +132,7 @@ export default function InviteScreen() {
     </Text>
   );
 
-  if (!needsProfile) {
+  if (!showForm) {
     return (
       <Screen style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.lg }}>
         <View style={{ flex: 1, justifyContent: 'center' }}>{heading}</View>
@@ -187,7 +193,7 @@ function joinFailure(error: unknown): string {
   if (error instanceof ApiError && error.code === 'ROOM_FULL') {
     return '방 인원이 가득 찼어요. 방을 만든 사람에게 알려 주세요.';
   }
-  // Which rule a password broke is in the server's sentence.
-  if (error instanceof ApiError && error.code === 'VALIDATION') return serverMessage(error);
+  // Which rule a password broke, or what to wait for, is in the server's sentence.
+  if (error instanceof ApiError && (error.code === 'VALIDATION' || error.code === 'RATE_LIMITED')) return serverMessage(error);
   return errorMessage(error);
 }

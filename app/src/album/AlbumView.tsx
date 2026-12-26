@@ -72,6 +72,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const [working, setWorking] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
 
+  // The album is behind the viewer then: reloading it would only shift what is being looked at.
+  const viewing = viewerIndex !== null;
   const gathering = useQuery({
     queryKey: ['gathering', gatheringId],
     queryFn: () => api.getGathering(gatheringId),
@@ -93,7 +95,9 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: (query) =>
-      focused && open && (query.state.data?.pages.length ?? 0) <= MAX_POLLED_PAGES ? OPEN_GATHERING_POLL_MS : false,
+      focused && open && !viewing && (query.state.data?.pages.length ?? 0) <= MAX_POLLED_PAGES
+        ? OPEN_GATHERING_POLL_MS
+        : false,
   });
 
   const reload = () => {
@@ -113,6 +117,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const viewable = useMemo(() => all.filter(isViewable), [all]);
   const tiles = useMemo(() => gridTiles(all), [all]);
   const back = useBack(roomId && !asRoom ? `/rooms/${roomId}` : '/');
+  // Nothing left to view: the viewer must not come back when a photo arrives.
+  if (viewerIndex !== null && viewable.length === 0 && !photos.isFetching) setViewerIndex(null);
 
   if (gathering.isPending || (roomId !== undefined && room.isPending)) return <Loading />;
   if (gathering.isError) {
@@ -403,8 +409,6 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
               columnWrapperStyle={{ gap: GAP }}
               contentContainerStyle={{ gap: GAP, paddingBottom: spacing.xxl, flexGrow: 1 }}
               renderItem={renderTile}
-              refreshing={photos.isRefetching && !photos.isFetchingNextPage && !open}
-              onRefresh={reload}
               onEndReached={() => {
                 if (photos.hasNextPage && !photos.isFetchingNextPage) void photos.fetchNextPage();
               }}

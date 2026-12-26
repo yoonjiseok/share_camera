@@ -15,6 +15,8 @@ type RequestOptions = {
   body?: unknown;
   // false for joining, logging in and the invite preview.
   auth?: boolean;
+  // The participant this request is for: it is not sent under anybody else's session.
+  as?: string;
 };
 
 export type ApiClient = {
@@ -22,7 +24,7 @@ export type ApiClient = {
   // New access token from the refresh cookie. Null: there is no session.
   restore(): Promise<Session | null>;
   // For calls whose answer starts a session (join, Kakao), and with null after withdrawal.
-  setAccessToken(token: string | null): void;
+  setAccessToken(token: string | null, userId?: string): void;
   logout(): Promise<void>;
 };
 
@@ -41,6 +43,8 @@ export function createApiClient({
 }: ClientOptions): ApiClient {
   // In memory only. What survives a reload is the HttpOnly cookie, which scripts cannot read.
   let accessToken: string | null = null;
+  // Whose session that is.
+  let sessionUser: string | null = null;
   // Counts sessions set from outside, so a refresh that was already on its way cannot
   // overwrite a newer one.
   let generation = 0;
@@ -93,6 +97,7 @@ export function createApiClient({
     if (response.status === 401) {
       const had = accessToken !== null;
       accessToken = null;
+      sessionUser = null;
       if (had) onSessionEnded();
       return null;
     }
@@ -100,6 +105,7 @@ export function createApiClient({
     const session = await parse<Session>(response);
     if (startedAt !== generation) return null;
     accessToken = session.accessToken;
+    sessionUser = session.user.id;
     onSession(session);
     return session;
   }
@@ -113,13 +119,20 @@ export function createApiClient({
   }
 
   async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-    const { body, auth = true } = options;
+    const { body, auth = true, as } = options;
     if (!auth) return parse<T>(await send(method, path, body));
 
     const authorized = (token: string) => send(method, path, body, { Authorization: `Bearer ${token}` });
     if (accessToken === null) await restore();
     const used = accessToken;
     if (used === null) throw new ApiError(401, 'UNAUTHORIZED');
+    const issuer = as ?? sessionUser;
+    const sameParticipant = () => {
+      if (issuer !== null && sessionUser !== null && issuer !== sessionUser) {
+        throw new ApiError(401, 'OTHER_PARTICIPANT');
+      }
+    };
+    sameParticipant();
 
     const response = await authorized(used);
     if (response.status !== 401) return parse<T>(response);
@@ -127,12 +140,15 @@ export function createApiClient({
     // Another request may have refreshed already while this one was in flight.
     if (accessToken === used) await restore();
     if (accessToken === null) throw new ApiError(401, 'UNAUTHORIZED');
+    // Another tab may have joined as someone else: never replay under that session.
+    sameParticipant();
     return parse<T>(await authorized(accessToken));
   }
 
-  function setAccessToken(token: string | null) {
+  function setAccessToken(token: string | null, userId?: string) {
     generation += 1;
     accessToken = token;
+    sessionUser = token === null ? null : (userId ?? null);
   }
 
   async function logout(): Promise<void> {

@@ -113,12 +113,12 @@ class PhotoUploadTest extends IntegrationTest {
 
         // Two of three files are still not enough.
         JsonNode uploads = started.body().get("uploads");
-        assertThat(httpPut(uploads.get("originalUrl").asText(), new byte[] {1})).isEqualTo(200);
-        assertThat(httpPut(uploads.get("thumbUrl").asText(), new byte[] {1})).isEqualTo(200);
+        assertThat(httpPut(uploads.get("originalUrl").asText(), new byte["originalUrl".length()])).isEqualTo(200);
+        assertThat(httpPut(uploads.get("thumbUrl").asText(), new byte["thumbUrl".length()])).isEqualTo(200);
         assertError(post("/v1/photos/" + photoId + "/complete", owner.accessToken(), null), 409, "UPLOAD_INCOMPLETE");
         assertThat(photoStatus(photoId)).isEqualTo("pending");
 
-        assertThat(httpPut(uploads.get("previewUrl").asText(), new byte[] {1})).isEqualTo(200);
+        assertThat(httpPut(uploads.get("previewUrl").asText(), new byte["previewUrl".length()])).isEqualTo(200);
         assertThat(post("/v1/photos/" + photoId + "/complete", owner.accessToken(), null).status())
                 .isEqualTo(200);
     }
@@ -291,7 +291,8 @@ class PhotoUploadTest extends IntegrationTest {
         Session unconfirmed = login(uniqueProviderUserId());
         String roomId = createRoom(owner, "우리 방");
         join(friend, roomId, owner);
-        join(unconfirmed, roomId, owner);
+        // Put in directly: joining itself needs the age confirmation.
+        seedMember(roomId, unconfirmed);
         String gatheringId = startGathering(owner, roomId);
         String photoId = uploadFilesOnly(owner, gatheringId);
 

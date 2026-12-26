@@ -38,7 +38,7 @@ public class ReportService {
     /** Stores the report, then notifies the operator. A failed notification does not lose the report. */
     public void report(UUID reporterId, UUID photoId, String reason) {
         rateLimiter.report(reporterId);
-        String text = Texts.requireName(reason, REASON_MAX_LENGTH, "신고 사유를 1~" + REASON_MAX_LENGTH + "자로 입력해 주세요.");
+        String text = Texts.requireText(reason, REASON_MAX_LENGTH, "신고 사유를 1~" + REASON_MAX_LENGTH + "자로 입력해 주세요.");
         if (photoId == null) {
             throw new ApiException(ErrorCode.VALIDATION, "신고할 사진을 골라 주세요.");
         }
