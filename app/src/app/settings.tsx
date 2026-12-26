@@ -7,6 +7,7 @@ import { api } from '../api';
 import { ApiError, errorMessage, serverMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { startKakaoLogin } from '../auth/kakao';
+import { cleanNickname, isNicknameTaken } from '../auth/nickname';
 import { config } from '../config';
 import { Alert } from '../ui/alert';
 import {
@@ -47,6 +48,7 @@ export default function SettingsScreen() {
   const [nickname, setNickname] = useState(user?.nickname ?? '');
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [saving, setSaving] = useState(false);
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [choosingPin, setChoosingPin] = useState(false);
   const [offeringPin, setOfferingPin] = useState(false);
@@ -67,16 +69,19 @@ export default function SettingsScreen() {
     onError: (error) => Alert.alert('차단을 풀지 못했어요', errorMessage(error)),
   });
 
-  const trimmed = nickname.trim();
-  const changed = trimmed !== (user?.nickname ?? '') || profileColor !== (user?.profileColor ?? null);
+  const trimmed = cleanNickname(nickname);
+  const renamed = trimmed !== cleanNickname(user?.nickname ?? '');
+  const changed = renamed || profileColor !== (user?.profileColor ?? null);
 
   async function save() {
     if (!trimmed || !profileColor) return;
     setSaving(true);
+    setNicknameError(null);
     try {
-      await updateProfile({ nickname: trimmed, profileColor });
+      await updateProfile(renamed ? { nickname: trimmed, profileColor } : { profileColor });
     } catch (error) {
-      Alert.alert('저장하지 못했어요', errorMessage(error));
+      if (isNicknameTaken(error)) setNicknameError(errorMessage(error));
+      else Alert.alert('저장하지 못했어요', errorMessage(error));
     } finally {
       setSaving(false);
     }
@@ -151,8 +156,12 @@ export default function SettingsScreen() {
           <ProfileFields
             nickname={nickname}
             profileColor={profileColor}
-            onChangeNickname={setNickname}
+            onChangeNickname={(value) => {
+              setNickname(value);
+              setNicknameError(null);
+            }}
             onChangeColor={setProfileColor}
+            nicknameError={nicknameError}
           />
           <Button
             title="프로필 저장"

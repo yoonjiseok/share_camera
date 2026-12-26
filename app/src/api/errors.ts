@@ -20,6 +20,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   NOT_FOUND: '찾을 수 없어요. 이미 사라졌을 수 있어요.',
   VALIDATION: '입력한 내용을 다시 확인해 주세요.',
   ROOM_FULL: '방 인원이 가득 찼어요.',
+  NICKNAME_TAKEN: '이 방에서 이미 쓰는 이름이에요. 다른 이름을 넣어 주세요.',
   INVITE_INVALID: '초대 링크가 만료됐거나 더 이상 쓸 수 없어요. 친구에게 새 링크를 부탁해 주세요.',
   GATHERING_ALREADY_OPEN: '이미 진행 중인 모임이 있어요.',
   AGE_NOT_CONFIRMED: '만 14세 이상 확인이 필요해요.',

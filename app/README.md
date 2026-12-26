@@ -67,6 +67,18 @@ Title, meta tags and `lang` are in `public/index.html`.
 - Big rooms: the photo grid is virtualized and paged (60 a page), rooms with more than 8 members
   get a searchable member picker instead of chips.
 
+## Nicknames
+
+- Two current members of a room cannot share a nickname; the server decides (409 `NICKNAME_TAKEN`)
+  and there is no lookup before joining. `src/auth/nickname.ts` cleans what is typed the way the
+  server stores it.
+- Join screen, onboarding and settings show the refusal under the nickname field
+  (`src/ui/NicknameField.tsx`, which takes the focus); what else was typed stays.
+- Someone with a session whose name is taken in the room gets a step of its own
+  (`src/ui/SameName.tsx`): `PATCH /v1/me`, then accept again. The name changes in every room.
+- The album marks the room's creator next to the name (viewer caption, filter chips, "친구 고르기"),
+  as its own element, so that a nickname cannot pose as the mark.
+
 ## Members and moderation
 
 - `RoomDetail` carries `memberCount` and `memberPreview` (the first 8). Lists (the invite screen,

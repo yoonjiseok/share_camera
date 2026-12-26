@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.9.0
+  version: 0.10.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -316,6 +316,11 @@ paths:
     patch:
       operationId: updateMe
       summary: Update nickname / profile color, or confirm age. Omitted fields are unchanged.
+      description: >
+        A nickname is one per participant, the same in every room. A new one is refused with
+        409 `NICKNAME_TAKEN` when another current member of any room the caller is a current
+        member of has it (compared as under `Nickname`); nothing in the request is then
+        changed. Changing only the case or spacing of one's own name is never refused.
       requestBody:
         required: true
         content:
@@ -333,6 +338,13 @@ paths:
           $ref: '#/components/responses/Validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: >
+            The new nickname is in use in one of the caller's rooms (`NICKNAME_TAKEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       operationId: withdraw
       summary: Withdraw. Access and refresh tokens and the password stop working immediately.
@@ -905,6 +917,8 @@ paths:
         Nothing is created when it is refused. A caller who already has a session uses
         `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for
         coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits).
+        Current members of a room cannot share a nickname (see `Nickname`): 409
+        `NICKNAME_TAKEN`. Only this call tells whether a name is taken; there is no lookup.
       security: []
       requestBody:
         required: true
@@ -935,7 +949,8 @@ paths:
         '409':
           description: >
             The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30,
-            prepaid 50 / 150 / 300 by tier.
+            prepaid 50 / 150 / 300 by tier. Or a current member has the caller's nickname
+            (`NICKNAME_TAKEN`); a full room answers `ROOM_FULL` first.
           content:
             application/json:
               schema:
@@ -963,7 +978,9 @@ paths:
       summary: >
         Join the invite's room. Returns the room unchanged if already a member.
         Rejoining after leaving is allowed. Joining needs the age confirmation
-        (`PATCH /v1/me` with `ageConfirmed`) first.
+        (`PATCH /v1/me` with `ageConfirmed`) first. Entering (not for someone already a
+        member) is refused with 409 `NICKNAME_TAKEN` when a current member has the caller's
+        nickname; change it with `PATCH /v1/me` and call again.
       responses:
         '200':
           description: The joined room.
@@ -990,7 +1007,8 @@ paths:
         '409':
           description: >
             The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30,
-            prepaid 50 / 150 / 300 by tier.
+            prepaid 50 / 150 / 300 by tier. Or a current member has the caller's nickname
+            (`NICKNAME_TAKEN`); a full room answers `ROOM_FULL` first.
           content:
             application/json:
               schema:
@@ -1719,6 +1737,7 @@ components:
             - NOT_FOUND
             - VALIDATION
             - ROOM_FULL
+            - NICKNAME_TAKEN
             - INVITE_INVALID
             - GATHERING_ALREADY_OPEN
             - AGE_NOT_CONFIRMED
@@ -1835,14 +1854,22 @@ components:
           items:
             $ref: '#/components/schemas/PinMember'
 
+    Nickname:
+      type: string
+      minLength: 1
+      maxLength: 20
+      description: >
+        Stored trimmed, with each run of spaces (Unicode ones included) as one space; the
+        length is counted after that. No control characters. Two current members of one room
+        may not have equal nicknames: compared in Unicode NFC, trimmed, spaces collapsed,
+        ignoring case. Duplicates from before this rule, or made by a Kakao merge, stay.
+
     JoinRequest:
       type: object
       required: [nickname, profileColor, ageConfirmed]
       properties:
         nickname:
-          type: string
-          minLength: 1
-          maxLength: 20
+          $ref: '#/components/schemas/Nickname'
         profileColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -1888,10 +1915,7 @@ components:
       type: object
       properties:
         nickname:
-          type: string
-          minLength: 1
-          maxLength: 20
-          description: Trimmed by the server; must not be blank.
+          $ref: '#/components/schemas/Nickname'
         profileColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -2553,7 +2577,7 @@ components:
 
     UploaderCount:
       type: object
-      required: [userId, nickname, profileColor, count]
+      required: [userId, nickname, profileColor, count, isCreator]
       properties:
         userId:
           type: string
@@ -2565,6 +2589,9 @@ components:
           type: [string, 'null']
         count:
           type: integer
+        isCreator:
+          type: boolean
+          description: This uploader made the room ("방 만든 사람").
 
     StartUploadRequest:
       type: object

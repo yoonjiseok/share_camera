@@ -1,7 +1,7 @@
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { NICKNAME_MAX_LENGTH, PROFILE_COLORS } from '../constants';
-import { styles } from './components';
+import { PROFILE_COLORS } from '../constants';
+import { NicknameField } from './NicknameField';
 import { colors, spacing, type } from './theme';
 
 type Props = {
@@ -9,24 +9,15 @@ type Props = {
   profileColor: string | null;
   onChangeNickname: (value: string) => void;
   onChangeColor: (value: string) => void;
+  // Why the server refused the nickname.
+  nicknameError?: string | null;
 };
 
 // Nickname and profile color inputs, shared by onboarding and settings.
-export function ProfileFields({ nickname, profileColor, onChangeNickname, onChangeColor }: Props) {
+export function ProfileFields({ nickname, profileColor, onChangeNickname, onChangeColor, nicknameError }: Props) {
   return (
     <View style={{ gap: spacing.xxl }}>
-      <View style={{ gap: spacing.xs }}>
-        <Text style={type.label}>닉네임</Text>
-        <TextInput
-          accessibilityLabel="닉네임"
-          value={nickname}
-          onChangeText={onChangeNickname}
-          placeholder="친구들이 알아볼 이름"
-          placeholderTextColor={colors.placeholder}
-          maxLength={NICKNAME_MAX_LENGTH}
-          style={styles.input}
-        />
-      </View>
+      <NicknameField value={nickname} onChange={onChangeNickname} error={nicknameError} />
       <View style={{ gap: spacing.sm }}>
         <Text style={type.label}>프로필 색</Text>
         <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 }}>

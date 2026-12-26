@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { cleanNickname, isNicknameTaken } from '../auth/nickname';
 import { AgeCheck } from '../ui/AgeCheck';
 import { Alert } from '../ui/alert';
 import { Button, Screen } from '../ui/components';
@@ -18,17 +19,20 @@ export default function OnboardingScreen() {
   const [profileColor, setProfileColor] = useState<string | null>(user?.profileColor ?? null);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
 
-  const trimmed = nickname.trim();
+  const trimmed = cleanNickname(nickname);
   const canSubmit = Boolean(trimmed && profileColor && ageConfirmed);
 
   async function submit() {
     if (!canSubmit || !profileColor) return;
     setSaving(true);
+    setNicknameError(null);
     try {
       await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
     } catch (error) {
-      Alert.alert('저장하지 못했어요', errorMessage(error));
+      if (isNicknameTaken(error)) setNicknameError(errorMessage(error));
+      else Alert.alert('저장하지 못했어요', errorMessage(error));
       setSaving(false);
     }
   }
@@ -47,8 +51,12 @@ export default function OnboardingScreen() {
         <ProfileFields
           nickname={nickname}
           profileColor={profileColor}
-          onChangeNickname={setNickname}
+          onChangeNickname={(value) => {
+            setNickname(value);
+            setNicknameError(null);
+          }}
           onChangeColor={setProfileColor}
+          nicknameError={nicknameError}
         />
         <AgeCheck checked={ageConfirmed} onToggle={() => setAgeConfirmed((value) => !value)} />
         <View style={{ flex: 1 }} />

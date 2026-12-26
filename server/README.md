@@ -120,6 +120,22 @@ The payer sees `payment` on `GET /v1/rooms/{roomId}` and `GET /v1/me/payments`; 
 withdrawn participant keep amounts and the provider's payment id; nothing else in them points to the person
 beyond the user id.
 
+## Nicknames
+
+`CLAUDE.md` "닉네임": one per participant, and two current members of a room may not share it. Equal means
+equal in NFC, trimmed, with runs of Unicode spaces as one, ignoring case (`user.Nicknames`); the stored form is
+trimmed and collapsed, existing rows are not rewritten. Refusals are 409 `NICKNAME_TAKEN`.
+
+| Way | Checked against | Locks |
+| --- | --- | --- |
+| join, accept (entering only, after the member cap) | the room's current members | user row `FOR SHARE`, room row `FOR UPDATE` |
+| `PATCH /v1/me` with a name that is not equal to the current one | current members of every room the caller is in | user row `FOR NO KEY UPDATE`, then those room rows by id `FOR NO KEY UPDATE` |
+| password recovery, Kakao login, Kakao link / merge, already a member | not checked | |
+
+A merge can put two equal names into one room, and duplicates from before stay. No endpoint tells whether a
+name is taken before joining: it would let anyone with a link list the members. Lookalike letters and
+invisible characters (zero-width space and the like) are not folded.
+
 ## Room moderation
 
 The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; code in `moderation`).

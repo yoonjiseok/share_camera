@@ -146,6 +146,8 @@ class ModerationTest extends HardeningSupport {
     void removingAllOfOnePersonNeverReachesTheirOtherRooms() throws Exception {
         Room mine = room();
         Room other = room();
+        // Both rooms' guests are "하객", and one room cannot hold two.
+        patch("/v1/me", mine.guest().accessToken(), Map.of("nickname", "두 방 하객"));
         join(mine.guest(), other.id(), other.creator());
         String here = upload(mine.guest(), mine.gatheringId());
         String there = upload(mine.guest(), other.gatheringId());

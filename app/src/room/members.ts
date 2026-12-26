@@ -14,7 +14,7 @@ export function uploaderOf(
   counts: UploaderCount[],
   userId: string,
   myId: string,
-): { name: string; nickname: string | null; profileColor: string | null } {
+): { name: string; nickname: string | null; profileColor: string | null; isCreator: boolean } {
   const entry = counts.find((item) => item.userId === userId);
   // Missing: the counts are older than the photo. Without a nickname: they withdrew.
   const other = entry ? (entry.nickname ?? '나간 친구') : '친구';
@@ -22,5 +22,6 @@ export function uploaderOf(
     name: userId === myId ? '나' : other,
     nickname: entry?.nickname ?? null,
     profileColor: entry?.profileColor ?? null,
+    isCreator: entry?.isCreator === true,
   };
 }

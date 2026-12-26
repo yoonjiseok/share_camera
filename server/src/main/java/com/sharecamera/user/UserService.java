@@ -4,11 +4,11 @@ import com.sharecamera.auth.ProviderUnlinkService;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
-import com.sharecamera.common.Texts;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.photo.PhotoRemover;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserService {
 
-    private static final int NICKNAME_MAX_LENGTH = 20;
     private static final Pattern PROFILE_COLOR = Pattern.compile("^#[0-9A-Fa-f]{6}$");
 
     private final JdbcClient jdbc;
@@ -56,6 +55,77 @@ public class UserService {
         }
     }
 
+    /**
+     * Refuses the participant's nickname when a current member of the room already has it.
+     * The caller holds the participant's user row and the room row lock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireNicknameFree(UUID userId, UUID roomId) {
+        String nickname = get(userId).nickname();
+        if (nickname != null) {
+            requireNicknameFree(userId, nickname, List.of(roomId));
+        }
+    }
+
+    private void requireNicknameFree(UUID userId, String nickname, List<UUID> roomIds) {
+        if (roomIds.isEmpty()) {
+            return;
+        }
+        String key = Nicknames.key(nickname);
+        boolean taken = jdbc.sql("""
+                        SELECT u.nickname FROM room_members m
+                          JOIN users u ON u.id = m.user_id
+                         WHERE m.room_id IN (:roomIds) AND m.left_at IS NULL AND m.user_id <> :userId
+                           AND u.nickname IS NOT NULL
+                        """)
+                .param("roomIds", roomIds)
+                .param("userId", userId)
+                .query(String.class)
+                .list()
+                .stream()
+                .anyMatch(other -> Nicknames.key(other).equals(key));
+        if (taken) {
+            throw new ApiException(ErrorCode.NICKNAME_TAKEN, "이 방에서 이미 쓰는 이름이에요. 다른 이름을 넣어 주세요.");
+        }
+    }
+
+    /**
+     * A nickname is one for all rooms, so a new one has to be free in every room the
+     * participant is in. Changing only the case or spacing of one's own name is no new name,
+     * also when it is a duplicate from before. Lock order as everywhere: user row, then room
+     * rows by id.
+     */
+    private void rename(UUID userId, String nickname) {
+        // Holds off the participant's own joins, so that the rooms below stay all of them.
+        boolean renamed = jdbc.sql(
+                        "SELECT nickname FROM users WHERE id = :id AND status = 'active' FOR NO KEY UPDATE")
+                .param("id", userId)
+                .query((rs, n) -> {
+                    String current = rs.getString("nickname");
+                    return current == null || !Nicknames.key(current).equals(Nicknames.key(nickname));
+                })
+                .optional()
+                .orElseThrow(() -> new ApiException(ErrorCode.UNAUTHORIZED, "다시 로그인해 주세요."));
+        if (renamed) {
+            // Not FOR UPDATE: an upload being started refers to the room and must not be in the way.
+            List<UUID> roomIds = jdbc.sql("""
+                            SELECT id FROM rooms
+                             WHERE deleted_at IS NULL
+                               AND id IN (SELECT room_id FROM room_members
+                                           WHERE user_id = :userId AND left_at IS NULL)
+                             ORDER BY id FOR NO KEY UPDATE
+                            """)
+                    .param("userId", userId)
+                    .query((rs, n) -> Db.uuid(rs, "id"))
+                    .list();
+            requireNicknameFree(userId, nickname, roomIds);
+        }
+        jdbc.sql("UPDATE users SET nickname = :nickname WHERE id = :id")
+                .param("nickname", nickname)
+                .param("id", userId)
+                .update();
+    }
+
     public UserResponse get(UUID userId) {
         return jdbc.sql("""
                         SELECT u.id, u.nickname, u.profile_color, u.age_confirmed_at IS NOT NULL AS age_confirmed,
@@ -86,12 +156,7 @@ public class UserService {
     @Transactional
     public UserResponse update(UUID userId, String nickname, String profileColor, Boolean ageConfirmed) {
         if (nickname != null) {
-            String value = Texts.requireName(
-                    nickname, NICKNAME_MAX_LENGTH, "닉네임은 1~" + NICKNAME_MAX_LENGTH + "자로 입력해 주세요.");
-            jdbc.sql("UPDATE users SET nickname = :nickname WHERE id = :id")
-                    .param("nickname", value)
-                    .param("id", userId)
-                    .update();
+            rename(userId, Nicknames.require(nickname));
         }
         if (profileColor != null) {
             if (!PROFILE_COLOR.matcher(profileColor).matches()) {

@@ -159,9 +159,13 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
           <IconButton name="close" label="닫기" color={colors.nightText} onPress={onClose} />
           <Avatar nickname={uploader.nickname} color={uploader.profileColor} size={28} />
           <View style={{ flex: 1, marginLeft: spacing.xs }}>
-            <Text numberOfLines={1} style={[type.bodyMedium, { fontSize: 14, lineHeight: 20 }, { color: colors.nightText }]}>
-              {uploaderName}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <Text numberOfLines={1} style={[type.bodyMedium, { flexShrink: 1, fontSize: 14, lineHeight: 20 }, { color: colors.nightText }]}>
+                {uploaderName}
+              </Text>
+              {/* Its own element: a nickname cannot pose as it. */}
+              {uploader.isCreator && <Text style={[type.small, { color: colors.nightMuted }]}>방 만든 사람</Text>}
+            </View>
             <Text numberOfLines={1} style={[type.small, { color: colors.nightMuted }]}>
               {formatDateTime(photo.takenAt)}
               {photo.locked ? ' · 친구들에게는 잠겨 보여요' : ''}

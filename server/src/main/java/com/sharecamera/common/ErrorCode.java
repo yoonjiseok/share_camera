@@ -9,6 +9,7 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND),
     VALIDATION(HttpStatus.BAD_REQUEST),
     ROOM_FULL(HttpStatus.CONFLICT),
+    NICKNAME_TAKEN(HttpStatus.CONFLICT),
     INVITE_INVALID(HttpStatus.GONE),
     GATHERING_ALREADY_OPEN(HttpStatus.CONFLICT),
     AGE_NOT_CONFIRMED(HttpStatus.FORBIDDEN),

@@ -6,7 +6,9 @@ import { ScrollView, Text, View } from 'react-native';
 import { api } from '../../api';
 import { ApiError, errorMessage, serverMessage } from '../../api/errors';
 import { isProfileComplete, useAuth } from '../../auth/AuthContext';
+import { cleanNickname, isNicknameTaken } from '../../auth/nickname';
 import { pinProblem } from '../../auth/pin';
+import { SessionNicknameTaken } from '../../invite/enter';
 import { isInviteCode } from '../../invite/link';
 import { AgeCheck } from '../../ui/AgeCheck';
 import { Button, EmptyState, ErrorState, Loading, Screen } from '../../ui/components';
@@ -14,6 +16,7 @@ import { LegalLinks } from '../../ui/LegalLinks';
 import { PinField } from '../../ui/PinField';
 import { ProfileFields } from '../../ui/ProfileFields';
 import { Recover } from '../../ui/Recover';
+import { SameName } from '../../ui/SameName';
 import { GUTTER, spacing, type } from '../../ui/theme';
 
 // The invite link and QR, {site}/i/{code}. With a session one tap joins; without one, a
@@ -41,6 +44,9 @@ export default function InviteScreen() {
   // The room's creator kicked this participant: no form and no button to try again.
   const [kicked, setKicked] = useState(false);
   const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
+  // The room has a member with this participant's nickname: ask for another.
+  const [sameName, setSameName] = useState(false);
 
   const preview = useQuery({
     queryKey: ['invitePreview', code],
@@ -60,7 +66,7 @@ export default function InviteScreen() {
 
   // Also when the session ended while the screen was open (signed out elsewhere).
   const showForm = needsProfile || !user;
-  const trimmed = nickname.trim();
+  const trimmed = cleanNickname(nickname);
   const canSubmit = !showForm || Boolean(trimmed && profileColor && ageConfirmed);
 
   async function enter() {
@@ -69,26 +75,54 @@ export default function InviteScreen() {
     if (problem) return setFailure(problem);
     setBusy(true);
     setFailure(null);
+    setNicknameError(null);
+    // Whether the refusal is about entering the room or about saving the profile.
+    let accepting = false;
     try {
       if (!user && profileColor) {
         const body = { nickname: trimmed, profileColor, ageConfirmed: true as const, ...(pin ? { pin } : {}) };
         setJoinedRoomId((await join(code, body)).id);
       } else {
         if (showForm && profileColor) await updateProfile({ nickname: trimmed, profileColor, ageConfirmed: true });
+        accepting = true;
         setJoinedRoomId((await api.acceptInvite(code)).id);
       }
     } catch (error) {
-      if (isGone(error)) setGone(true);
-      else if (error instanceof ApiError && error.code === 'KICKED_FROM_ROOM') {
-        setKicked(true);
-        void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-      } else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
-        // The server has no confirmation for this participant: ask on the form.
-        setNeedsProfile(true);
-        setFailure(errorMessage(error));
-      } else setFailure(joinFailure(error));
-      setBusy(false);
+      refused(error, accepting);
     }
+  }
+
+  // From the "같은 이름" step: the new name first, which changes it in every room, then in.
+  async function renameAndEnter(name: string) {
+    if (!code || busy) return;
+    setBusy(true);
+    setFailure(null);
+    setNicknameError(null);
+    let accepting = false;
+    try {
+      await updateProfile({ nickname: name });
+      accepting = true;
+      setJoinedRoomId((await api.acceptInvite(code)).id);
+    } catch (error) {
+      refused(error, accepting);
+    }
+  }
+
+  function refused(error: unknown, accepting: boolean) {
+    if (error instanceof SessionNicknameTaken) setSameName(true);
+    else if (isNicknameTaken(error)) {
+      if (accepting) setSameName(true);
+      setNicknameError(errorMessage(error));
+    } else if (isGone(error)) setGone(true);
+    else if (error instanceof ApiError && error.code === 'KICKED_FROM_ROOM') {
+      setKicked(true);
+      void queryClient.invalidateQueries({ queryKey: ['rooms'] });
+    } else if (error instanceof ApiError && error.code === 'AGE_NOT_CONFIRMED') {
+      // The server has no confirmation for this participant: ask on the form.
+      setNeedsProfile(true);
+      setFailure(errorMessage(error));
+    } else setFailure(joinFailure(error));
+    setBusy(false);
   }
 
   const goHome = () => router.replace('/');
@@ -132,6 +166,20 @@ export default function InviteScreen() {
     );
   }
 
+  if (sameName && user) {
+    return (
+      <SameName
+        currentName={user.nickname ?? ''}
+        busy={busy}
+        nicknameError={nicknameError}
+        notice={failure}
+        onChangeName={() => setNicknameError(null)}
+        onSave={(name) => void renameAndEnter(name)}
+        onLater={goHome}
+      />
+    );
+  }
+
   const heading = (
     <View style={{ alignItems: 'center', gap: spacing.sm }}>
       <Text style={type.label}>초대받은 모임방</Text>
@@ -169,8 +217,12 @@ export default function InviteScreen() {
         <ProfileFields
           nickname={nickname}
           profileColor={profileColor}
-          onChangeNickname={setNickname}
+          onChangeNickname={(value) => {
+            setNickname(value);
+            setNicknameError(null);
+          }}
           onChangeColor={setProfileColor}
+          nicknameError={nicknameError}
         />
         {!user && (
           <View style={{ gap: spacing.xs, marginTop: -spacing.sm }}>

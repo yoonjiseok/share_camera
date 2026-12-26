@@ -166,7 +166,10 @@ export interface paths {
         delete: operations["withdraw"];
         options?: never;
         head?: never;
-        /** Update nickname / profile color, or confirm age. Omitted fields are unchanged. */
+        /**
+         * Update nickname / profile color, or confirm age. Omitted fields are unchanged.
+         * @description A nickname is one per participant, the same in every room. A new one is refused with 409 `NICKNAME_TAKEN` when another current member of any room the caller is a current member of has it (compared as under `Nickname`); nothing in the request is then changed. Changing only the case or spacing of one's own name is never refused.
+         */
         patch: operations["updateMe"];
         trace?: never;
     };
@@ -507,7 +510,7 @@ export interface paths {
         put?: never;
         /**
          * Join without login
-         * @description Creates the participant, joins the invite's room and starts a session in one step. Nothing is created when it is refused. A caller who already has a session uses `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits).
+         * @description Creates the participant, joins the invite's room and starts a session in one step. Nothing is created when it is refused. A caller who already has a session uses `POST /v1/invites/{code}/accept` instead. An optional `pin` sets the password for coming back on another device (`400 VALIDATION` unless exactly 6 ASCII digits). Current members of a room cannot share a nickname (see `Nickname`): 409 `NICKNAME_TAKEN`. Only this call tells whether a name is taken; there is no lookup.
          */
         post: operations["joinAsGuest"];
         delete?: never;
@@ -527,7 +530,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. Joining needs the age confirmation (`PATCH /v1/me` with `ageConfirmed`) first. */
+        /** Join the invite's room. Returns the room unchanged if already a member. Rejoining after leaving is allowed. Joining needs the age confirmation (`PATCH /v1/me` with `ageConfirmed`) first. Entering (not for someone already a member) is refused with 409 `NICKNAME_TAKEN` when a current member has the caller's nickname; change it with `PATCH /v1/me` and call again. */
         post: operations["acceptInvite"];
         delete?: never;
         options?: never;
@@ -876,7 +879,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "RECOVERY_BLOCKED" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -925,8 +928,10 @@ export interface components {
         PinMemberList: {
             members: components["schemas"]["PinMember"][];
         };
+        /** @description Stored trimmed, with each run of spaces (Unicode ones included) as one space; the length is counted after that. No control characters. Two current members of one room may not have equal nicknames: compared in Unicode NFC, trimmed, spaces collapsed, ignoring case. Duplicates from before this rule, or made by a Kakao merge, stay. */
+        Nickname: string;
         JoinRequest: {
-            nickname: string;
+            nickname: components["schemas"]["Nickname"];
             profileColor: string;
             /** @constant */
             ageConfirmed: true;
@@ -950,8 +955,7 @@ export interface components {
             hasPin: boolean;
         };
         UpdateMeRequest: {
-            /** @description Trimmed by the server; must not be blank. */
-            nickname?: string;
+            nickname?: components["schemas"]["Nickname"];
             profileColor?: string;
             /**
              * @description Only `true` is accepted; confirmation cannot be taken back.
@@ -1296,6 +1300,8 @@ export interface components {
             nickname: string | null;
             profileColor: string | null;
             count: number;
+            /** @description This uploader made the room ("방 만든 사람"). */
+            isCreator: boolean;
         };
         StartUploadRequest: {
             /** @description Hash of the original file (hex or base64), used to avoid uploading the same photo twice. */
@@ -1876,6 +1882,15 @@ export interface operations {
             };
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthorized"];
+            /** @description The new nickname is in use in one of the caller's rooms (`NICKNAME_TAKEN`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getPlans: {
@@ -2560,7 +2575,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. */
+            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. Or a current member has the caller's nickname (`NICKNAME_TAKEN`); a full room answers `ROOM_FULL` first. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2628,7 +2643,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. */
+            /** @description The room is at the member cap of its plan (`ROOM_FULL`): free 10, subscription 30, prepaid 50 / 150 / 300 by tier. Or a current member has the caller's nickname (`NICKNAME_TAKEN`); a full room answers `ROOM_FULL` first. */
             409: {
                 headers: {
                     [name: string]: unknown;

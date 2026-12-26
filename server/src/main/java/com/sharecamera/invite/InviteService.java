@@ -219,8 +219,9 @@ public class InviteService {
 
     /**
      * Joins the invite's room. Already a member: returns the room unchanged.
-     * Left before: clears left_at. Kicked by the creator: refused. Enforces the member cap of the room's plan: every way into
-     * a room goes through here.
+     * Left before: clears left_at. Kicked by the creator: refused. Enforces the member cap of the room's plan and that no
+     * current member has the same nickname: every way into a room goes through here (a Kakao
+     * merge, which may bring in a duplicate, aside).
      */
     @Transactional
     public RoomResponse accept(UUID userId, String code) {
@@ -259,6 +260,8 @@ public class InviteService {
         if (room.memberCount() >= room.maxMembers()) {
             throw roomFull();
         }
+        // After the cap, and only on the way in: whoever is a member already is not asked.
+        userService.requireNicknameFree(userId, roomId);
 
         if (membership.isPresent()) {
             jdbc.sql("UPDATE room_members SET left_at = NULL WHERE room_id = :roomId AND user_id = :userId")

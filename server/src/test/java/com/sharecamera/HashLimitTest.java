@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -121,10 +122,13 @@ class HashLimitTest extends IntegrationTest {
         assertError(put("/v1/me/pin", guest.accessToken(), Map.of("pin", PIN)), 429, "RATE_LIMITED");
     }
 
+    private final AtomicInteger joins = new AtomicInteger();
+
+    /** A new name each time: one room cannot hold two of the same. */
     private Response joinWithPin(String code) throws Exception {
         return post(
                 "/v1/invites/" + code + "/join",
                 null,
-                Map.of("nickname", "하객", "profileColor", "#3366FF", "ageConfirmed", true, "pin", PIN));
+                Map.of("nickname", "비번" + joins.getAndIncrement(), "profileColor", "#3366FF", "ageConfirmed", true, "pin", PIN));
     }
 }

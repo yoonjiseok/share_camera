@@ -12,13 +12,14 @@ it('keeps one row per person across pages', () => {
 
 it('names uploaders from the gathering counts', () => {
   const counts = [
-    { userId: 'a', nickname: '하나', profileColor: '#FFFFFF', count: 2 },
-    { userId: 'b', nickname: null, profileColor: null, count: 1 },
+    { userId: 'a', nickname: '하나', profileColor: '#FFFFFF', count: 2, isCreator: true },
+    { userId: 'b', nickname: null, profileColor: null, count: 1, isCreator: false },
   ];
   expect(uploaderOf(counts, 'a', 'z').name).toBe('하나');
   expect(uploaderOf(counts, 'a', 'a').name).toBe('나');
   expect(uploaderOf(counts, 'b', 'z').name).toBe('나간 친구');
   expect(uploaderOf(counts, 'x', 'z').name).toBe('친구');
+  expect(['a', 'b', 'x'].map((id) => uploaderOf(counts, id, 'z').isCreator)).toEqual([true, false, false]);
 });
 
 describe('removeInBatches', () => {

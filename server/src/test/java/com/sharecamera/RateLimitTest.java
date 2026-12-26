@@ -73,10 +73,13 @@ class RateLimitTest extends IntegrationTest {
         assertError(post("/v1/reports", friend.accessToken(), report), 429, "RATE_LIMITED");
     }
 
+    private int joins;
+
     private int joinFrom(String address, String forwardedFor, String code) throws Exception {
         var request = MockMvcRequestBuilders.request(HttpMethod.POST, "/v1/invites/" + code + "/join")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"nickname\":\"guest\",\"profileColor\":\"#000000\",\"ageConfirmed\":true}")
+                // A new name each time: one room cannot hold two of the same.
+                .content("{\"nickname\":\"g" + joins++ + "\",\"profileColor\":\"#000000\",\"ageConfirmed\":true}")
                 .with(servletRequest -> {
                     servletRequest.setRemoteAddr(address);
                     return servletRequest;

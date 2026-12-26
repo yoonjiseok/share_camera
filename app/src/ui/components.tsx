@@ -235,15 +235,19 @@ export function Chip({
   selected,
   onPress,
   icon,
+  mark,
 }: {
   label: string;
   selected?: boolean;
   onPress: () => void;
   icon?: IconName;
+  // Said about whoever the label names, set apart so that a label cannot pose as it.
+  mark?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={mark ? `${label}, ${mark}` : undefined}
       accessibilityState={{ selected }}
       onPress={onPress}
       style={({ pressed }) => [styles.chipTarget, pressed && { opacity: 0.55 }]}>
@@ -258,6 +262,11 @@ export function Chip({
           }}>
           {label}
         </Text>
+        {mark && (
+          <Text style={{ fontFamily: font.regular, fontSize: 11, color: selected ? colors.nightMuted : colors.grey }}>
+            {mark}
+          </Text>
+        )}
       </View>
     </Pressable>
   );

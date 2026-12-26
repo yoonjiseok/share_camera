@@ -35,6 +35,10 @@ public record GatheringDetailResponse(
         Instant importDeadline,
         List<UploaderCount> uploaderCounts) {
 
-    /** @param nickname null for someone who withdrew */
-    public record UploaderCount(UUID userId, String nickname, String profileColor, int count) {}
+    /**
+     * @param nickname null for someone who withdrew
+     * @param isCreator this person made the room
+     */
+    public record UploaderCount(
+            UUID userId, String nickname, String profileColor, int count, boolean isCreator) {}
 }

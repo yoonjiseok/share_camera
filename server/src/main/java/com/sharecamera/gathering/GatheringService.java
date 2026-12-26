@@ -144,13 +144,15 @@ public class GatheringService {
                 .single();
         // Same grouping and block filter as the album listing.
         List<GatheringDetailResponse.UploaderCount> uploaderCounts = jdbc.sql("""
-                        SELECT p.uploader_id, u.nickname, u.profile_color, count(*) AS photo_count
+                        SELECT p.uploader_id, u.nickname, u.profile_color, count(*) AS photo_count,
+                               r.created_by = p.uploader_id AS is_creator
                           FROM photos p
                           JOIN users u ON u.id = p.uploader_id
+                          JOIN rooms r ON r.id = p.room_id
                          WHERE p.gathering_id = :id AND p.status = 'ready'
                            AND NOT EXISTS (SELECT 1 FROM blocks b
                                             WHERE b.blocker_id = :viewerId AND b.blocked_id = p.uploader_id)
-                         GROUP BY p.uploader_id, u.nickname, u.profile_color
+                         GROUP BY p.uploader_id, u.nickname, u.profile_color, r.created_by
                          ORDER BY photo_count DESC, p.uploader_id
                         """)
                 .param("id", gatheringId)
@@ -159,7 +161,8 @@ public class GatheringService {
                         Db.uuid(rs, "uploader_id"),
                         rs.getString("nickname"),
                         rs.getString("profile_color"),
-                        rs.getInt("photo_count")))
+                        rs.getInt("photo_count"),
+                        rs.getBoolean("is_creator")))
                 .list();
         RoomPlans.Terms terms = plans.terms(gathering.roomId());
         boolean limitApplies = terms.free() && !limitExempt;

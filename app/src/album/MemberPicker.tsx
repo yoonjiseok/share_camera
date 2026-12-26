@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Text } from 'react-native';
+import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 
 import { errorMessage } from '../api/errors';
 import type { Member } from '../api/types';
@@ -58,15 +58,18 @@ export function MemberPicker({
           const name = item.userId === myId ? '나' : (item.nickname ?? '새 친구');
           return (
             <Row
-              label={`${name}, 사진 ${count.get(item.userId) ?? 0}장`}
+              label={`${name}${item.isCreator ? ', 방 만든 사람' : ''}, 사진 ${count.get(item.userId) ?? 0}장`}
               onPress={() => {
                 setSearch('');
                 onSelect(item);
               }}>
               <Avatar nickname={item.nickname} color={item.profileColor} size={28} />
-              <Text numberOfLines={1} style={[item.userId === selected ? type.bodyMedium : type.body, { flex: 1 }]}>
-                {name}
-              </Text>
+              <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                <Text numberOfLines={1} style={[item.userId === selected ? type.bodyMedium : type.body, { flexShrink: 1 }]}>
+                  {name}
+                </Text>
+                {item.isCreator && <Text style={type.small}>방 만든 사람</Text>}
+              </View>
               <Text style={type.small}>{count.get(item.userId) ?? 0}장</Text>
               {item.userId === selected && <Icon name="check" size={16} color={colors.ink} />}
             </Row>

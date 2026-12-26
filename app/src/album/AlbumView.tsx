@@ -301,6 +301,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
             />
             <Chip
               label={picked ? (picked.nickname ?? '새 친구') : '친구 고르기'}
+              mark={picked?.isCreator ? '방 만든 사람' : undefined}
               selected={picked !== null}
               onPress={() => setPicking(true)}
             />
@@ -313,6 +314,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
               <Chip
                 key={member.userId}
                 label={count === undefined ? name : `${name} ${count}`}
+                mark={member.isCreator ? '방 만든 사람' : undefined}
                 selected={uploaderId === member.userId}
                 onPress={() => setUploaderId(member.userId)}
               />
