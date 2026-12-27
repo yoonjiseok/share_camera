@@ -16,6 +16,8 @@ public enum ErrorCode {
     PHOTO_LOCKED(HttpStatus.FORBIDDEN),
     GATHERING_CLOSED(HttpStatus.CONFLICT),
     UPLOAD_INCOMPLETE(HttpStatus.CONFLICT),
+    /** The upload being completed was taken out: it must not be started again by itself. */
+    PHOTO_REMOVED(HttpStatus.GONE),
     KAKAO_REQUIRED(HttpStatus.FORBIDDEN),
     KAKAO_ALREADY_LINKED(HttpStatus.CONFLICT),
     UPLOAD_NOT_OPEN_YET(HttpStatus.CONFLICT),

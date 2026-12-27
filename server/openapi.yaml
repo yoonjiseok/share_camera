@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.11.0
+  version: 0.11.1
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -1048,9 +1048,10 @@ paths:
             a pending photo follows the same rules.
             Free and subscribed rooms: an open gathering accepts uploads; a closed one until
             its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`.
-            Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and
-            `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only
-            into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is
+            Prepaid rooms: into the event gathering only between `uploadFrom`
+            (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it),
+            resumed uploads included. An earlier gathering, the one closed by the purchase
+            included, goes by the free rooms' rule whatever the upload period is. A new photo is
             also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`,
             `ROOM_PHOTO_CAP`).
           content:
@@ -1148,9 +1149,19 @@ paths:
           description: >
             The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts
             uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also:
-            outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety
+            the event gathering outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety
             cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out
             and its files are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: >
+            The caller's photo was taken out (`PHOTO_REMOVED`): by the uploader, the room's
+            creator, a clean-up job or a refusal at completion. Do not start it again unless
+            the person asks. A row that does not exist at all is `NOT_FOUND`, as is someone
+            else's removed photo.
           content:
             application/json:
               schema:
@@ -1615,6 +1626,7 @@ components:
             - PHOTO_LOCKED
             - GATHERING_CLOSED
             - UPLOAD_INCOMPLETE
+            - PHOTO_REMOVED
             - KAKAO_REQUIRED
             - KAKAO_ALREADY_LINKED
             - UPLOAD_NOT_OPEN_YET
@@ -2394,8 +2406,7 @@ components:
               format: date-time
               description: >
                 When uploads into the closed gathering stop being accepted (`endedAt` plus
-                24 hours; in a prepaid room `uploadUntil` for the event gathering and
-                `endedAt` for earlier ones). Null while the gathering is open.
+                24 hours; `uploadUntil` for the event gathering of a prepaid room). Null while the gathering is open.
             uploaderCounts:
               type: array
               description: >

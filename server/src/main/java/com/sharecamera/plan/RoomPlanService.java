@@ -61,7 +61,8 @@ public class RoomPlanService {
     /**
      * The room becomes a prepaid room for one event: an open gathering is closed, the event
      * gathering is opened, every locked photo is unlocked and the room's links stay usable
-     * until the upload period ends.
+     * until the upload period ends. The closed gathering still takes uploads for the ordinary
+     * window after its end.
      *
      * @param payerId the room's creator
      * @return number of locked photos that were unlocked

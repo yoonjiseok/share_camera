@@ -975,6 +975,21 @@ describe('a participant who is no longer in the room', () => {
     expect(items()).toMatchObject([{ status: 'failed', errorCode: 'FORBIDDEN' }]);
   });
 
+  it.each(['camera', 'picker'] as const)('quietly drops a %s photo that was removed from the room', async (source) => {
+    const { queue, state, calls, input, store, items } = await ready();
+    state.putFailures = 1;
+    await queue.enqueue(input('a', { source }));
+    await queue.drain();
+    state.completeError = fail(410, 'PHOTO_REMOVED');
+    await queue.wake();
+
+    expect(items()).toEqual([]);
+    expect(queue.getSnapshot().dropped).toEqual([]);
+    expect(store.items.size + store.files.size).toBe(0);
+    // Not started over.
+    expect(calls.start).toEqual(['a']);
+  });
+
   it('leaves a photo that alone went away as it was', async () => {
     const { queue, state, input, items } = await ready();
     state.completeError = fail(404, 'NOT_FOUND');

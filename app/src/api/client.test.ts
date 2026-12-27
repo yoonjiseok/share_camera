@@ -1,5 +1,6 @@
 import { createApiClient, REFRESH_BUSY_MS, REFRESH_RETRY_MS } from './client';
 import { ApiError } from './errors';
+import { API_TIMEOUT_MS } from '../constants';
 import type { Session, User } from './types';
 
 // Cast: compiles whether or not the generated User still has fields the app no longer uses.
@@ -196,5 +197,62 @@ describe('a request never changes hands', () => {
 
     await expect(client.request('POST', '/v1/rooms', { as: 'u1' })).rejects.toMatchObject({ code: 'OTHER_PARTICIPANT' });
     expect(count('/v1/rooms')).toBe(0);
+  });
+});
+
+describe('the time limit', () => {
+  // A request or a body that only ends when it is aborted.
+  const hang = (signal: AbortSignal) =>
+    new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  function timed(fetchFn: (url: string, init: RequestInit) => Promise<Response>) {
+    const timers: { expire: () => void; ms: number; cancelled: boolean }[] = [];
+    const onSessionEnded = jest.fn();
+    const client = createApiClient({
+      baseUrl: 'https://api.test',
+      onSession: jest.fn(),
+      onSessionEnded,
+      fetchFn: fetchFn as unknown as typeof fetch,
+      wait: async () => {},
+      deadline: (expire, ms) => {
+        const timer = { expire, ms, cancelled: false };
+        timers.push(timer);
+        return () => void (timer.cancelled = true);
+      },
+    });
+    return { client, timers, onSessionEnded };
+  }
+
+  it('turns a request that hangs into a network error', async () => {
+    const { client, timers } = timed((_, init) => hang(init.signal as AbortSignal));
+    const request = client.request('GET', '/v1/invites/abc', { auth: false });
+    const refused = expect(request).rejects.toMatchObject({ status: 0, code: 'NETWORK' });
+    expect(timers[0].ms).toBe(API_TIMEOUT_MS);
+    timers[0].expire();
+    await refused;
+  });
+
+  it.each([200, 401])('covers a %i answer whose body never arrives, without signing out', async (status) => {
+    let calls = 0;
+    const { client, timers, onSessionEnded } = timed(async (_, init) => {
+      if ((calls += 1) === 1) return json(200, session('access-1'));
+      return { status, ok: status === 200, json: () => hang(init.signal as AbortSignal) } as unknown as Response;
+    });
+    await client.restore();
+    const refused = expect(client.restore()).rejects.toMatchObject({ code: 'NETWORK' });
+    await flush();
+    timers[1].expire();
+    // A refused refresh is asked twice.
+    await flush();
+    timers[2]?.expire();
+    await refused;
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('is lifted once the answer is in', async () => {
+    const { client, timers } = timed(async () => json(200, {}));
+    await client.request('GET', '/v1/invites/abc', { auth: false });
+    expect(timers).toMatchObject([{ cancelled: true }]);
   });
 });

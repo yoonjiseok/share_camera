@@ -69,7 +69,7 @@ Every change of a plan is a method of `plan.RoomPlanService`:
 
 | Method | Change |
 | --- | --- |
-| `activatePrepaid(payer, room, tier, eventDate)` | free → prepaid. Closes an open gathering, opens the event gathering, unlocks locked photos, sets the upload window and keep-until, extends usable invite links to the end of the window |
+| `activatePrepaid(payer, room, tier, eventDate)` | free → prepaid. Closes an open gathering (it takes uploads for the ordinary window after its end), opens the event gathering, unlocks locked photos, sets the upload window and keep-until, extends usable invite links to the end of the window |
 | `startSubscription(payer, room, periodEnd)` | free → subscription. Unlocks locked photos, clears the previous end |
 | `renewSubscription(room, periodEnd)` | moves the period end forward; `false` when nothing is in force |
 | `requestCancel(user, room)` | payer only; stays in force until the period end (`POST /v1/rooms/{roomId}/subscription/cancel`) |

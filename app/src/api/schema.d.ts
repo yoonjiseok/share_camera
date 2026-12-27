@@ -811,7 +811,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "PHOTO_REMOVED" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -1193,7 +1193,7 @@ export interface components {
             limitExempt: boolean;
             /**
              * Format: date-time
-             * @description When uploads into the closed gathering stop being accepted (`endedAt` plus 24 hours; in a prepaid room `uploadUntil` for the event gathering and `endedAt` for earlier ones). Null while the gathering is open.
+             * @description When uploads into the closed gathering stop being accepted (`endedAt` plus 24 hours; `uploadUntil` for the event gathering of a prepaid room). Null while the gathering is open.
              */
             importDeadline: string | null;
             /** @description Ready photos per uploader as the caller's album shows them, most photos first. Locked photos count; photos of users the caller blocked are left out. */
@@ -2613,7 +2613,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The upload is not accepted, whatever `source` and `takenAt` are; a resumed start of a pending photo follows the same rules. Free and subscribed rooms: an open gathering accepts uploads; a closed one until its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`. Prepaid rooms: only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included, and only into the event gathering (`GATHERING_CLOSED` for an earlier one). A new photo is also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`). */
+            /** @description The upload is not accepted, whatever `source` and `takenAt` are; a resumed start of a pending photo follows the same rules. Free and subscribed rooms: an open gathering accepts uploads; a closed one until its `importDeadline` (24 hours after it closed), else `GATHERING_CLOSED`. Prepaid rooms: into the event gathering only between `uploadFrom` (`UPLOAD_NOT_OPEN_YET` before it) and `uploadUntil` (`UPLOAD_PERIOD_OVER` from it), resumed uploads included. An earlier gathering, the one closed by the purchase included, goes by the free rooms' rule whatever the upload period is. A new photo is also refused when a safety cap is reached (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2665,8 +2665,17 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also: outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
+            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also: the event gathering outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller's photo was taken out (`PHOTO_REMOVED`): by the uploader, the room's creator, a clean-up job or a refusal at completion. Do not start it again unless the person asks. A row that does not exist at all is `NOT_FOUND`, as is someone else's removed photo. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

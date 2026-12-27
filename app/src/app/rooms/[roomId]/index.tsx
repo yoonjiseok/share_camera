@@ -13,7 +13,7 @@ import { gatheringCaption } from '../../../gathering/label';
 import { StartGathering } from '../../../gathering/StartGathering';
 import { dailyStartUsed } from '../../../gathering/startState';
 import { useEndGathering } from '../../../gathering/useEndGathering';
-import { dayOf, stillKept } from '../../../plan/dates';
+import { dayOf, momentOf, stillKept } from '../../../plan/dates';
 import { useCancelSubscription } from '../../../plan/useCancelSubscription';
 import { usePlans } from '../../../plan/usePlans';
 import { NewLinkSuggestion } from '../../../room/NewLinkSuggestion';
@@ -266,8 +266,8 @@ export default function RoomScreen() {
             tone="neutral"
             title={
               subscription.cancelRequestedAt
-                ? `구독을 해지했어요 · ${dayOf(subscription.currentPeriodEnd)}까지`
-                : `구독 방 · ${dayOf(subscription.currentPeriodEnd)}까지`
+                ? `구독을 해지했어요 · ${momentOf(subscription.currentPeriodEnd)}까지`
+                : `구독 방 · ${momentOf(subscription.currentPeriodEnd)}까지`
             }
             message={`${subscription.paidByMe ? '내가 결제 중이에요. ' : '방 만든 사람이 결제 중이에요. '}${
               subscription.cancelRequestedAt

@@ -1,5 +1,6 @@
 import type { PrepaidState } from '../api/types';
 import { gatheringDate, inKorea } from '../gathering/label';
+import { formatTime } from '../ui/format';
 
 // Event rooms are dated by the Korean calendar, whatever time zone the phone is in.
 // Display only: the server decides whether an upload is accepted.
@@ -17,6 +18,9 @@ export const lastEventDay = (now: number = Date.now()) => koreanDay(now + EVENT_
 
 // "12월 27일 (일)" for an instant.
 export const dayOf = (at: string, now?: number) => gatheringDate(at, now);
+
+// "1월 2일 (토) 오전 9:00", for a deadline that ends at that instant and not with the day.
+export const momentOf = (at: string, now?: number) => `${gatheringDate(at, now)} ${formatTime(at)}`;
 
 // The same for a calendar date such as an event date.
 export const eventDay = (date: string, now?: number) => gatheringDate(`${date}T00:00:00+09:00`, now);

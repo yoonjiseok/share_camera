@@ -24,6 +24,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   INVITE_INVALID: '초대 링크가 만료됐거나 더 이상 쓸 수 없어요. 친구에게 새 링크를 부탁해 주세요.',
   GATHERING_ALREADY_OPEN: '이미 진행 중인 모임이 있어요.',
   AGE_NOT_CONFIRMED: '만 14세 이상 확인이 필요해요.',
+  PHOTO_REMOVED: '방에서 뺀 사진이에요.',
   PHOTO_LOCKED: '잠긴 사진이에요. 방 종류를 바꾸면 볼 수 있어요.',
   GATHERING_CLOSED: '이미 끝난 모임이에요.',
   UPLOAD_INCOMPLETE: '사진이 아직 다 올라가지 않았어요. 잠시 뒤 다시 시도해 주세요.',

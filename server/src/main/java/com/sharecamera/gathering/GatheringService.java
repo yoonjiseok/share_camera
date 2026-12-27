@@ -168,9 +168,8 @@ public class GatheringService {
         boolean limitApplies = terms.free() && !limitExempt;
         Instant importDeadline = null;
         if (gathering.endedAt() != null) {
-            if (terms.prepaid()) {
-                // Only the event gathering takes uploads in a prepaid room.
-                importDeadline = isEvent(gatheringId) ? terms.uploadUntil() : gathering.endedAt();
+            if (terms.prepaid() && isEvent(gatheringId)) {
+                importDeadline = terms.uploadUntil();
             } else {
                 importDeadline = gathering.endedAt().plus(importWindow);
             }

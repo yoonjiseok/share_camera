@@ -1,5 +1,6 @@
 import { ApiError } from './errors';
 import type { ApiErrorCode, Session } from './types';
+import { API_TIMEOUT_MS } from '../constants';
 
 type ClientOptions = {
   baseUrl: string;
@@ -9,6 +10,8 @@ type ClientOptions = {
   onSessionEnded: () => void;
   fetchFn?: typeof fetch;
   wait?: (ms: number) => Promise<void>;
+  // Runs `expire` after `ms`; returns a function that cancels it.
+  deadline?: (expire: () => void, ms: number) => () => void;
 };
 
 type RequestOptions = {
@@ -18,6 +21,9 @@ type RequestOptions = {
   // The participant this request is for: it is not sent under anybody else's session.
   as?: string;
 };
+
+// An answer with its body already read, inside the time limit.
+type Reply = { status: number; ok: boolean; data?: unknown; unreadable?: unknown };
 
 export type ApiClient = {
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
@@ -43,6 +49,10 @@ export function createApiClient({
   onSessionEnded,
   fetchFn = fetch,
   wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  deadline = (expire, ms) => {
+    const timer = setTimeout(expire, ms);
+    return () => clearTimeout(timer);
+  },
 }: ClientOptions): ApiClient {
   // In memory only. What survives a reload is the HttpOnly cookie, which scripts cannot read.
   let accessToken: string | null = null;
@@ -53,50 +63,53 @@ export function createApiClient({
   let generation = 0;
   let refreshing: Promise<Session | null> | null = null;
 
-  async function send(method: string, path: string, body?: unknown, extra?: Record<string, string>) {
+  async function send(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Reply> {
     const headers: Record<string, string> = { Accept: 'application/json', ...extra };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    // A request can hang for good after a network switch.
+    const abort = new AbortController();
+    const cancel = deadline(() => abort.abort(), API_TIMEOUT_MS);
     try {
-      return await fetchFn(`${baseUrl}${path}`, {
+      const response = await fetchFn(`${baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         // The session cookie travels with the calls that set or use it.
         credentials: 'include',
+        signal: abort.signal,
       });
+      const reply: Reply = { status: response.status, ok: response.ok };
+      if (response.status !== 204) {
+        try {
+          reply.data = await response.json();
+        } catch (error) {
+          // Cut off by the time limit, which says nothing about the answer.
+          if (abort.signal.aborted) throw error;
+          reply.unreadable = error;
+        }
+      }
+      return reply;
     } catch {
       throw new ApiError(0, 'NETWORK');
+    } finally {
+      cancel();
     }
   }
 
-  async function toError(response: Response): Promise<ApiError> {
-    let code: ApiErrorCode | 'UNKNOWN' = response.status === 401 ? 'UNAUTHORIZED' : 'UNKNOWN';
-    let message: string | undefined;
-    try {
-      const data = (await response.json()) as { code?: ApiErrorCode; message?: string };
-      if (data.code) code = data.code;
-      message = data.message;
-    } catch {
-      // Body was not JSON; keep the status-based code.
-    }
-    return new ApiError(response.status, code, message);
+  function toError({ status, data }: Reply): ApiError {
+    // No data: the body was not JSON; keep the status-based code.
+    const body = (data ?? {}) as { code?: ApiErrorCode; message?: string };
+    return new ApiError(status, body.code || (status === 401 ? 'UNAUTHORIZED' : 'UNKNOWN'), body.message);
   }
 
-  async function parse<T>(response: Response): Promise<T> {
-    if (!response.ok) throw await toError(response);
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+  function parse<T>(reply: Reply): T {
+    if (!reply.ok) throw toError(reply);
+    if (reply.unreadable) throw reply.unreadable;
+    return reply.data as T;
   }
 
-  async function isBusy(response: Response): Promise<boolean> {
-    if (response.status !== 401) return false;
-    try {
-      const data = (await response.clone().json()) as { code?: string };
-      return data.code === 'REFRESH_RETRY';
-    } catch {
-      return false;
-    }
-  }
+  const isBusy = (reply: Reply) =>
+    reply.status === 401 && (reply.data as { code?: string } | undefined)?.code === 'REFRESH_RETRY';
 
   async function runRefresh(): Promise<Session | null> {
     const startedAt = generation;
@@ -108,13 +121,13 @@ export function createApiClient({
     }
     // The cookie's token was exchanged seconds ago and the answer may never have arrived
     // (weak network, page closed). The server takes it again once its short grace is over.
-    for (let tries = 0; tries < REFRESH_BUSY_TRIES && (await isBusy(response)); tries++) {
+    for (let tries = 0; tries < REFRESH_BUSY_TRIES && isBusy(response); tries++) {
       await wait(REFRESH_BUSY_MS);
       response = await post();
     }
     if (startedAt !== generation) return null;
     // Still undecided: not a sign-out. The caller sees an error and can try again.
-    if (await isBusy(response)) throw new ApiError(401, 'REFRESH_RETRY');
+    if (isBusy(response)) throw new ApiError(401, 'REFRESH_RETRY');
     if (startedAt !== generation) return null;
     if (response.status === 401) {
       const had = accessToken !== null;
@@ -124,7 +137,7 @@ export function createApiClient({
       return null;
     }
     // Anything else (server error, rate limit) says nothing about the session.
-    const session = await parse<Session>(response);
+    const session = parse<Session>(response);
     if (startedAt !== generation) return null;
     accessToken = session.accessToken;
     sessionUser = session.user.id;
@@ -176,7 +189,7 @@ export function createApiClient({
   async function logout(): Promise<void> {
     // A refresh still on its way would set a new cookie after the logout cleared it.
     await refreshing?.catch(() => {});
-    await parse<void>(await send('POST', '/v1/auth/logout', undefined, CSRF_HEADER));
+    parse<void>(await send('POST', '/v1/auth/logout', undefined, CSRF_HEADER));
     setAccessToken(null);
   }
 

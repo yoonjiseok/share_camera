@@ -303,6 +303,41 @@ class PhotoRemovalTest extends IntegrationTest {
     }
 
     @Test
+    void completingAPhotoThatWasTakenOutSaysSoToItsUploaderOnly() throws Exception {
+        Session owner = newUser("방장");
+        Session guest = newUser("손님");
+        Session other = newUser("다른 손님");
+        String roomId = createRoom(owner, "우리 방");
+        join(guest, roomId, owner);
+        join(other, roomId, owner);
+        String gatheringId = startGathering(owner, roomId);
+        String pending = uploadFilesOnly(guest, gatheringId);
+        String ready = uploadPhoto(guest, gatheringId).get("id").asText();
+        String hash = (String) photoRow(pending).get("content_hash");
+        assertThat(delete("/v1/photos/" + pending, owner.accessToken(), null).status()).isEqualTo(204);
+        assertThat(delete("/v1/photos/" + ready, owner.accessToken(), null).status()).isEqualTo(204);
+
+        for (String id : List.of(pending, ready)) {
+            Response refused = post("/v1/photos/" + id + "/complete", guest.accessToken(), null);
+            assertError(refused, 410, "PHOTO_REMOVED");
+            assertThat(refused.body().get("message").asText()).isEqualTo("뺀 사진이에요.");
+            // Anyone else learns nothing about it.
+            assertError(post("/v1/photos/" + id + "/complete", other.accessToken(), null), 404, "NOT_FOUND");
+            assertError(post("/v1/photos/" + id + "/complete", newUser("남").accessToken(), null), 404, "NOT_FOUND");
+        }
+
+        // Starting the same picture again on purpose still makes a new photo.
+        Response again = startUpload(guest, gatheringId, hash, "picker");
+        assertThat(again.status()).isEqualTo(200);
+        assertThat(again.body().get("photo").get("id").asText()).isNotEqualTo(pending);
+
+        // Membership is asked first.
+        assertThat(post("/v1/rooms/" + roomId + "/leave", guest.accessToken(), null).status())
+                .isEqualTo(204);
+        assertError(post("/v1/photos/" + ready + "/complete", guest.accessToken(), null), 403, "FORBIDDEN");
+    }
+
+    @Test
     void withdrawingTakesOutEveryPhotoTheUserUploadedAndNobodyElses() throws Exception {
         Session owner = newUser("방장");
         Session leaver = newUser("탈퇴자");

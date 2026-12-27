@@ -43,7 +43,7 @@ describe('payment wording', () => {
     expect(refundNote({ ...paid, refundable: true, refundReason: null })).toBe('방을 쓰기 전에 환불할 수 있어요');
     expect(
       refundNote({ ...paid, refundable: true, refundReason: null, refundDeadline: '2027-01-02T00:00:00Z' }, at),
-    ).toContain('2027년 1월 2일');
+    ).toContain('2027년 1월 2일 (토) 오전 9:00까지');
     expect(refundNote({ ...paid, status: 'refunded', refundReason: 'ALREADY_REFUNDED' })).toBeNull();
   });
 });

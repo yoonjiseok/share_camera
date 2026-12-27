@@ -16,7 +16,7 @@ export const toFiles = (files: SaveFile[]) =>
 export const canShare = (files: SaveFile[]) =>
   window.matchMedia('(pointer: coarse)').matches && (navigator.canShare?.({ files: toFiles(files) }) ?? false);
 
-export function download(blob: Blob, name: string): void {
+export function download(blob: Blob, name: string, keepMs = 60_000): void {
   const href = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = href;
@@ -24,7 +24,7 @@ export function download(blob: Blob, name: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  setTimeout(() => URL.revokeObjectURL(href), keepMs);
 }
 
 // Call from a tap with the files already in memory: the share sheet opens only from a tap.

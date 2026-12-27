@@ -343,6 +343,9 @@ export function createUploadQueue(deps: QueueDeps) {
     // Discarded by the user while it was uploading.
     if (!current) return;
     const { code, status } = error as Failure;
+    // Taken out of the room after it had been sent: it must not go up again, and there is
+    // nothing to tell.
+    if (code === 'PHOTO_REMOVED') return remove(current);
     const reason = DROP_REASONS[code ?? ''];
     // Only sets how long to wait next: there is no limit on tries.
     const attempts = current.attempts + 1;

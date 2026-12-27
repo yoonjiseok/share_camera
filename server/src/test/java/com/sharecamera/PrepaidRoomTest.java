@@ -174,16 +174,65 @@ class PrepaidRoomTest extends HardeningSupport {
     }
 
     @Test
-    void anEarlierGatheringTakesNoUploadsInAPrepaidRoom() throws Exception {
+    void theGatheringClosedByThePurchaseStillTakesUploadsForADay() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        String earlier = startLimitedGathering(owner, roomId);
+        seedReadyPhotos(earlier, owner, 100);
+        // Under way when the creator pays.
+        String pending = uploadFilesOnly(owner, earlier);
+        String hash = (String) photoRow(pending).get("content_hash");
+
+        // The event's own upload period has not begun.
+        prepay(roomId, "small", seoulDay(7));
+
+        assertThat(startUpload(owner, earlier, hash, "camera").status()).isEqualTo(200);
+        assertThat(post("/v1/photos/" + pending + "/complete", owner.accessToken(), null).status()).isEqualTo(200);
+        JsonNode added = uploadPhoto(owner, earlier);
+        assertThat(added.get("locked").asBoolean()).isFalse();
+        assertThat(photoLocked(pending)).isFalse();
+        JsonNode detail = get("/v1/gatherings/" + earlier, owner.accessToken()).body();
+        assertThat(Instant.parse(detail.get("importDeadline").asText()))
+                .isEqualTo(Instant.parse(detail.get("endedAt").asText()).plus(Duration.ofHours(24)));
+        assertThat(detail.get("photoLimit").isNull()).isTrue();
+        // Not a photo of the event: the date stays movable.
+        assertThat(room(owner, roomId).get("prepaid").get("canChangeEventDate").asBoolean()).isTrue();
+        // The event gathering keeps its own period.
+        assertError(startUpload(owner, eventGathering(roomId), newHash(), "picker"), 409, "UPLOAD_NOT_OPEN_YET");
+    }
+
+    @Test
+    void anEarlierGatheringTakesNoUploadsADayAfterItEnded() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "결혼식");
         String earlier = startGathering(owner, roomId);
         prepay(roomId, "small", seoulDay(0));
+        String pending = uploadFilesOnly(owner, earlier);
+        String hash = (String) photoRow(pending).get("content_hash");
+        jdbc.sql("UPDATE gatherings SET ended_at = now() - interval '24 hours 1 second' WHERE id = :id")
+                .param("id", UUID.fromString(earlier))
+                .update();
 
         assertError(startUpload(owner, earlier, newHash(), "picker"), 409, "GATHERING_CLOSED");
-        JsonNode detail = get("/v1/gatherings/" + earlier, owner.accessToken()).body();
-        assertThat(detail.get("importDeadline").asText()).isEqualTo(detail.get("endedAt").asText());
-        assertThat(detail.get("photoLimit").isNull()).isTrue();
+        assertError(startUpload(owner, earlier, hash, "camera"), 409, "GATHERING_CLOSED");
+        assertError(post("/v1/photos/" + pending + "/complete", owner.accessToken(), null), 409, "GATHERING_CLOSED");
+        assertThat(photoStatus(pending)).isEqualTo("pending");
+    }
+
+    @Test
+    void theSafetyCapsCountUploadsIntoAnEarlierGathering() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "결혼식");
+        String earlier = startGathering(owner, roomId);
+        seedReadyPhotos(earlier, owner, 299);
+        prepay(roomId, "small", seoulDay(7));
+        String last = uploadFilesOnly(owner, earlier);
+        String over = uploadFilesOnly(owner, earlier);
+
+        assertThat(post("/v1/photos/" + last + "/complete", owner.accessToken(), null).status()).isEqualTo(200);
+        assertError(post("/v1/photos/" + over + "/complete", owner.accessToken(), null), 409, "UPLOADER_PHOTO_CAP");
+        assertThat(photoStatus(over)).isEqualTo("removed");
+        assertError(startUpload(owner, earlier, newHash(), "picker"), 409, "UPLOADER_PHOTO_CAP");
     }
 
     @Test

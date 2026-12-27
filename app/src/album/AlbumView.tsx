@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, useIsFocused, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { deletionNotice } from './banners';
@@ -8,10 +8,11 @@ import { MemberPicker } from './MemberPicker';
 import { EventHeader } from './EventHeader';
 import { earliestLockExpiry, gridTiles, isViewable, limitSummary, tileKind, type GridTile } from './limit';
 import { PhotoViewer } from './PhotoViewer';
+import { gatheringSignature, shouldReloadPhotos } from './polling';
 import { saveMany } from './save';
 import { api } from '../api';
 import { errorMessage, isRoomClosed } from '../api/errors';
-import type { Member, Photo, PhotoSort } from '../api/types';
+import type { GatheringDetail, Member, Photo, PhotoPage, PhotoSort } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { OPEN_GATHERING_POLL_MS } from '../constants';
 import { gatheringCaption } from '../gathering/label';
@@ -55,6 +56,9 @@ const MAX_MEMBER_CHIPS = 8;
 // A reload fetches every page seen so far, so someone far down a big album is not polled.
 const MAX_POLLED_PAGES = 3;
 
+// `listed`: the gathering's signature when this page was asked for.
+type ListedPage = PhotoPage & { listed?: string };
+
 // One gathering's photos. An event room has one gathering and shows this as its room
 // screen (`asRoom`).
 export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom?: boolean }) {
@@ -97,19 +101,54 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   });
   const photos = useInfiniteQuery({
     queryKey: ['photos', gatheringId, { uploaderId, sort }],
-    queryFn: ({ pageParam }) => api.listPhotos(gatheringId, { uploaderId, sort, cursor: pageParam, limit: PAGE_SIZE }),
+    queryFn: async ({ pageParam }): Promise<ListedPage> => {
+      // Read before asking: a change during the request then shows as a difference.
+      const known = queryClient.getQueryData<GatheringDetail>(['gathering', gatheringId]);
+      const listed = known && gatheringSignature(known);
+      const page = await api.listPhotos(gatheringId, { uploaderId, sort, cursor: pageParam, limit: PAGE_SIZE });
+      return { ...page, listed };
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
+    // Only while there is nothing to show (the first load failed): tried again periodically.
     refetchInterval: (query) =>
-      focused && !isRoomClosed(query.state.error) && open && !viewing && (query.state.data?.pages.length ?? 0) <= MAX_POLLED_PAGES
-        ? OPEN_GATHERING_POLL_MS
-        : false,
+      focused && !viewing && open && !query.state.data && !isRoomClosed(query.state.error) ? OPEN_GATHERING_POLL_MS : false,
   });
+
+  // The list is not polled: it is fetched again when the polled gathering says it changed.
+  const signature = gathering.data && gatheringSignature(gathering.data);
+  const allowed =
+    focused &&
+    !viewing &&
+    !isRoomClosed(gathering.error) &&
+    !isRoomClosed(photos.error) &&
+    (photos.data?.pages.length ?? 0) <= MAX_POLLED_PAGES;
+  const { data: listData, dataUpdatedAt: listedAt, refetch: refetchPhotos } = photos;
+  const listed = listData?.pages[0]?.listed;
+  const polledAt = gathering.dataUpdatedAt;
+  useEffect(() => {
+    if (signature === undefined || !listData) return;
+    if (listed === undefined) {
+      // Fetched before the gathering was known (both load at once): it counts as of now.
+      queryClient.setQueryData<InfiniteData<ListedPage>>(
+        ['photos', gatheringId, { uploaderId, sort }],
+        (data) => data && { ...data, pages: data.pages.map((page) => ({ ...page, listed: signature })) },
+        { updatedAt: listedAt },
+      );
+      return;
+    }
+    const ageMs = Date.now() - listedAt;
+    if (shouldReloadPhotos({ allowed, open, sort, signature, listed, ageMs })) {
+      void refetchPhotos({ cancelRefetch: false });
+    }
+    // `polledAt` also runs this when a poll changed nothing, for the age of the list.
+  }, [polledAt, signature, listData, listed, listedAt, allowed, open, sort, uploaderId, gatheringId, queryClient, refetchPhotos]);
 
   const reload = () => {
     void room.refetch();
     void gathering.refetch();
-    void photos.refetch();
+    // Shares a request the effect above may have just started.
+    void photos.refetch({ cancelRefetch: false });
   };
   useRefetchOnFocus(reload);
   // An event room's earlier gatherings (from before it was paid for) stay reachable.

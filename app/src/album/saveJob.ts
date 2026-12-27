@@ -1,4 +1,5 @@
 import type { Photo } from '../api/types';
+import { DOWNLOAD_SETTLE_MS, ZIP_BATCH_MAX_BYTES, ZIP_BATCH_MAX_FILES } from '../constants';
 import { detectFormat, EXTENSIONS } from '../importing/imageFormat';
 import { koreanDay } from '../plan/dates';
 
@@ -13,7 +14,8 @@ export type SaveState =
   | { phase: 'idle' }
   | { phase: 'fetching'; done: number; total: number }
   // A batch is waiting for a tap: browsers only share or download from a tap.
-  | { phase: 'ready'; delivery: Delivery; count: number; done: number; total: number }
+  // `part`: which ZIP file this is, when the photos do not fit into one.
+  | { phase: 'ready'; delivery: Delivery; count: number; done: number; total: number; part?: number }
   // shared: photos went to the share sheet. folder: photos were downloaded as files.
   | { phase: 'done'; saved: number; failed: number; total: number; shared: boolean; folder: boolean; error?: string };
 
@@ -24,7 +26,9 @@ export type SaveDeps = {
   canShare(files: SaveFile[]): boolean;
   share(files: SaveFile[]): Promise<void>;
   zip(files: SaveFile[]): Promise<Blob>;
-  download(blob: Blob, name: string): void;
+  // The blob's address is released after `keepMs` (a generous default without it).
+  download(blob: Blob, name: string, keepMs?: number): void;
+  wait(ms: number): Promise<void>;
   errorMessage(error: unknown): string;
 };
 
@@ -33,7 +37,7 @@ export type BatchLimits = { share: { count: number; bytes: number }; zip: { coun
 export const BATCH_LIMITS: BatchLimits = {
   // Chrome on Android refuses to share more than 10 files or more than 50 MB at once.
   share: { count: 10, bytes: 50 * 1024 * 1024 },
-  zip: { count: 200, bytes: 300 * 1024 * 1024 },
+  zip: { count: ZIP_BATCH_MAX_FILES, bytes: ZIP_BATCH_MAX_BYTES },
 };
 
 export async function fileName(photo: Pick<Photo, 'id' | 'takenAt'>, index: number, blob: Blob): Promise<string> {
@@ -99,15 +103,25 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
         const blob = single ? files[0].blob : await deps.zip(files);
         if (stale()) return false;
         parts += 1;
-        const name = single ? files[0].name : `sharecamera${last && parts === 1 ? '' : `-${parts}`}.zip`;
+        const whole = last && parts === 1;
+        const name = single ? files[0].name : `sharecamera${whole ? '' : `-${parts}`}.zip`;
+        // The ZIP is a copy: the originals need not stay in memory beside it.
+        files.length = 0;
         // Everything in one go needs no extra tap.
-        if (last && parts === 1 && !shareFailed) {
+        if (whole && !shareFailed) {
           deps.download(blob, name);
           saved += count;
           folder = true;
           return true;
         }
-        return waitForTap('download', count, async () => deps.download(blob, name), () => ((folder = true), (saved += count)));
+        const act = async () => {
+          if (last) return deps.download(blob, name);
+          // More follows: this ZIP is let go of before the next photos are fetched.
+          deps.download(blob, name, DOWNLOAD_SETTLE_MS);
+          set({ phase: 'fetching', done, total });
+          await deps.wait(DOWNLOAD_SETTLE_MS);
+        };
+        return waitForTap('download', count, act, () => ((folder = true), (saved += count)), whole ? undefined : parts);
       };
 
       const waitForTap = (
@@ -115,6 +129,7 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
         count: number,
         act: () => Promise<void>,
         onDone: () => void,
+        part?: number,
       ): Promise<boolean> =>
         new Promise((resolve, reject) => {
           const offer = () => {
@@ -125,6 +140,8 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
                   () => {
                     if (stale()) return false;
                     onDone();
+                    // Lets go of the batch, which this would otherwise keep alive.
+                    cancelled = () => {};
                     resolve(true);
                     return true;
                   },
@@ -139,7 +156,7 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
                   },
                 ),
             };
-            set({ phase: 'ready', delivery: kind, count, done, total });
+            set({ phase: 'ready', delivery: kind, count, done, total, part });
           };
           offer();
           cancelled = () => resolve(false);

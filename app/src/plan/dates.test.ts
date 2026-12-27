@@ -3,6 +3,7 @@ import {
   eventDay,
   koreanDay,
   lastUploadDay,
+  momentOf,
   nearCap,
   stillKept,
   windowState,
@@ -23,6 +24,11 @@ describe('Korean calendar dates', () => {
   it('writes an event date with its weekday, and the year only when it differs', () => {
     expect(eventDay('2026-12-27', at('2026-12-26T00:00:00Z'))).toBe('12월 27일 (일)');
     expect(eventDay('2027-01-02', at('2026-12-26T00:00:00Z'))).toBe('2027년 1월 2일 (토)');
+  });
+
+  it('writes a deadline with its Korean time of day', () => {
+    expect(momentOf('2027-01-02T00:00:00Z', at('2027-01-01T00:00:00Z'))).toBe('1월 2일 (토) 오전 9:00');
+    expect(momentOf('2027-01-02T15:30:00Z', at('2026-12-26T00:00:00Z'))).toBe('2027년 1월 3일 (일) 오전 12:30');
   });
 
   it('counts D-day in Korean days', () => {

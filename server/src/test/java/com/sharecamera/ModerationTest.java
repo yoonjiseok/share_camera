@@ -297,7 +297,7 @@ class ModerationTest extends HardeningSupport {
         assertError(put("/v1/photos/" + others + "/heart", token, null), 403, "FORBIDDEN");
         assertError(startUpload(room.guest(), room.gatheringId(), newHash(), "camera"), 403, "FORBIDDEN");
         assertError(post("/v1/photos/" + own + "/complete", token, null), 403, "FORBIDDEN");
-        assertError(post("/v1/photos/" + pending + "/complete", token, null), 404, "NOT_FOUND");
+        assertError(post("/v1/photos/" + pending + "/complete", token, null), 403, "FORBIDDEN");
         assertError(get("/v1/rooms/" + roomId + "/invite", token), 403, "FORBIDDEN");
         assertError(post("/v1/rooms/" + roomId + "/invites", token, null), 403, "FORBIDDEN");
         assertThat(get("/v1/rooms", token).body().get("rooms")).isEmpty();

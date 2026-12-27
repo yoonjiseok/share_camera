@@ -163,7 +163,7 @@ class HardeningUploadTest extends HardeningSupport {
     }
 
     @Test
-    void anUploadStartedBeforePrepayingDoesNotGoIntoTheEarlierGathering() throws Exception {
+    void anUploadStartedBeforePrepayingStillGoesIntoTheEarlierGathering() throws Exception {
         Session owner = newUser("방장");
         String roomId = createRoom(owner, "결혼식");
         String earlier = startGathering(owner, roomId);
@@ -171,8 +171,9 @@ class HardeningUploadTest extends HardeningSupport {
         String hash = (String) photoRow(pending).get("content_hash");
         prepay(roomId, "small", seoulDay(0));
 
-        assertError(startUpload(owner, earlier, hash, "camera"), 409, "GATHERING_CLOSED");
-        assertError(post("/v1/photos/" + pending + "/complete", owner.accessToken(), null), 409, "GATHERING_CLOSED");
+        assertThat(startUpload(owner, earlier, hash, "camera").status()).isEqualTo(200);
+        assertThat(post("/v1/photos/" + pending + "/complete", owner.accessToken(), null).status()).isEqualTo(200);
+        assertThat(photoStatus(pending)).isEqualTo("ready");
     }
 
     @Test

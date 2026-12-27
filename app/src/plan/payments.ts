@@ -1,5 +1,5 @@
 import type { Payment, Plans } from '../api/types';
-import { dayOf } from './dates';
+import { dayOf, momentOf } from './dates';
 import { photoCountText, priceText } from './wording';
 
 // What the payer reads about payments and refunds. The server decides what can be refunded.
@@ -49,7 +49,7 @@ export function refundNote(
   if (payment.status !== 'paid') return null;
   if (payment.refundable) {
     return payment.refundDeadline
-      ? `${dayOf(payment.refundDeadline, now)}까지, 방을 쓰기 전에 환불할 수 있어요`
+      ? `${momentOf(payment.refundDeadline, now)}까지, 방을 쓰기 전에 환불할 수 있어요`
       : '방을 쓰기 전에 환불할 수 있어요';
   }
   return REFUND_REASONS[payment.refundReason ?? ''] ?? '환불할 수 없는 결제예요';

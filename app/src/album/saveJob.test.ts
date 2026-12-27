@@ -1,4 +1,5 @@
 import type { Photo } from '../api/types';
+import { DOWNLOAD_SETTLE_MS } from '../constants';
 import { createSaveJob, type SaveDeps, type SaveFile, type SaveState } from './saveJob';
 
 const photos = (count: number) =>
@@ -7,7 +8,7 @@ const photos = (count: number) =>
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setup({ phone = false } = {}) {
-  const calls = { downloads: [] as string[], shared: [] as number[], zipped: [] as string[][], fetched: 0, held: 0 };
+  const calls = { downloads: [] as string[], shared: [] as number[], zipped: [] as string[][], fetched: 0, kept: [] as (number | undefined)[], waits: [] as number[] };
   const state = { failing: new Set<string>(), shareError: null as Error | null, unauthorized: false };
   const deps: SaveDeps = {
     getUrl: async (id) => {
@@ -28,7 +29,11 @@ function setup({ phone = false } = {}) {
       calls.zipped.push(files.map((file) => file.name));
       return new Blob(['zip']);
     },
-    download: (_blob, name) => void calls.downloads.push(name),
+    download: (_blob, name, keepMs) => {
+      calls.downloads.push(name);
+      calls.kept.push(keepMs);
+    },
+    wait: async (ms) => void calls.waits.push(ms),
     errorMessage: () => '로그인이 만료됐어요.',
   };
   const job = createSaveJob(deps, { share: { count: 2, bytes: 1_000 }, zip: { count: 3, bytes: 1_000 } });
@@ -73,7 +78,7 @@ describe('saving originals', () => {
     await flush();
 
     // Three are held; the fourth is what showed that the batch was full.
-    expect(phase()).toMatchObject({ phase: 'ready', delivery: 'download', count: 3 });
+    expect(phase()).toMatchObject({ phase: 'ready', delivery: 'download', count: 3, part: 1 });
     expect(calls.fetched).toBe(4);
     job.deliver();
     await flush();
@@ -83,7 +88,41 @@ describe('saving originals', () => {
     await done;
 
     expect(calls.downloads).toEqual(['sharecamera-1.zip', 'sharecamera-2.zip', 'sharecamera-3.zip']);
+    // Each but the last is released, and waited for, before more is fetched.
+    expect(calls.kept).toEqual([DOWNLOAD_SETTLE_MS, DOWNLOAD_SETTLE_MS, undefined]);
+    expect(calls.waits).toEqual([DOWNLOAD_SETTLE_MS, DOWNLOAD_SETTLE_MS]);
     expect(phase()).toMatchObject({ phase: 'done', saved: 7 });
+  });
+
+  it('fetches nothing more while the browser takes a ZIP over', async () => {
+    let settled: () => void = () => {};
+    let fetched = 0;
+    const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff])]);
+    const job = createSaveJob(
+      {
+        getUrl: async (id) => id,
+        fetchBlob: async () => ((fetched += 1), jpeg),
+        canShare: () => false,
+        share: async () => {},
+        zip: async () => new Blob(['zip']),
+        download: () => {},
+        wait: () => new Promise((resolve) => (settled = resolve)),
+        errorMessage: () => '',
+      },
+      { share: { count: 1, bytes: 100 }, zip: { count: 1, bytes: 100 } },
+    );
+    void job.start(async () => photos(3));
+    await flush();
+    job.deliver();
+    await flush();
+    expect(job.getSnapshot()).toMatchObject({ phase: 'fetching' });
+    expect(fetched).toBe(2);
+
+    settled();
+    await flush();
+    expect(fetched).toBe(3);
+    expect(job.getSnapshot()).toMatchObject({ phase: 'ready', part: 2 });
+    job.close();
   });
 
   it('hands photos to the share sheet on a phone, one tap per batch', async () => {
@@ -160,6 +199,7 @@ describe('sharing on Android Chrome', () => {
       },
       zip: async (files) => (zipped.push(files.length), new Blob(['zip'])),
       download: () => {},
+      wait: async () => {},
       errorMessage: () => '실패',
     });
     const done = job.start(async () => photos(count));

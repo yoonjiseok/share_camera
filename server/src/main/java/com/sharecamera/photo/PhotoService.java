@@ -324,13 +324,7 @@ public class PhotoService {
      * under the gathering's row lock. Idempotent.
      */
     public PhotoResponse complete(UUID userId, UUID photoId) {
-        PhotoRow photo = findLivePhoto(photoId, userId);
-        if (!photo.uploaderId().equals(userId)) {
-            throw new ApiException(ErrorCode.FORBIDDEN, "내가 올린 사진만 완료할 수 있어요.");
-        }
-        // Someone who left the room meanwhile no longer adds photos to it, nor gets addresses
-        // of one already there.
-        roomService.requireMember(photo.roomId(), userId);
+        PhotoRow photo = findOwnForCompletion(photoId, userId);
         if (photo.ready()) {
             return toResponse(photo, userId);
         }
@@ -346,7 +340,34 @@ public class PhotoService {
         if (refused != null && refused.isPresent()) {
             throw capReached(refused.get());
         }
-        return toResponse(findLivePhoto(photoId, userId), userId);
+        return toResponse(findOwnForCompletion(photoId, userId), userId);
+    }
+
+    /**
+     * The uploader's photo, asked for by completion. That it was taken out is told to its
+     * uploader as a member only; to anyone else it does not exist.
+     */
+    private PhotoRow findOwnForCompletion(UUID photoId, UUID userId) {
+        PhotoRow photo = jdbc.sql(PHOTO_SELECT + " WHERE p.id = :id")
+                .param("viewerId", userId)
+                .param("id", photoId)
+                .query(PhotoRow::fromRow)
+                .optional()
+                .orElseThrow(PhotoService::photoNotFound);
+        boolean removed = photo.status().equals("removed");
+        if (!photo.uploaderId().equals(userId)) {
+            if (removed) {
+                throw photoNotFound();
+            }
+            throw new ApiException(ErrorCode.FORBIDDEN, "내가 올린 사진만 완료할 수 있어요.");
+        }
+        // Someone who left the room meanwhile no longer adds photos to it, nor gets addresses
+        // of one already there.
+        roomService.requireMember(photo.roomId(), userId);
+        if (removed) {
+            throw photoRemoved();
+        }
+        return photo;
     }
 
     /** A file that differs from what was declared takes the photo out. */
@@ -418,9 +439,9 @@ public class PhotoService {
                 .param("id", photo.id())
                 .query(String.class)
                 .optional()
-                .orElse("removed");
+                .orElseThrow(PhotoService::photoNotFound);
         if (status.equals("removed")) {
-            throw photoNotFound();
+            throw photoRemoved();
         }
         if (status.equals("ready")) {
             // A concurrent completion of the same photo won.
@@ -508,15 +529,13 @@ public class PhotoService {
 
     /** Whether the gathering takes photos now: asked for every upload, new or resumed. */
     private void requireAccepted(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
-        if (!terms.prepaid()) {
-            requireAcceptingUploads(gathering, now);
+        // A prepaid room's event gathering goes by the upload period. Its earlier gatherings,
+        // the one closed by the purchase included, keep the ordinary window after their end.
+        if (terms.prepaid() && gathering.event()) {
+            RoomPlans.requireUploadPeriod(terms, now);
             return;
         }
-        // A prepaid room takes uploads during its period, into its event gathering only.
-        RoomPlans.requireUploadPeriod(terms, now);
-        if (!gathering.event()) {
-            throw new ApiException(ErrorCode.GATHERING_CLOSED, "끝난 모임에는 사진을 올릴 수 없어요.");
-        }
+        requireAcceptingUploads(gathering, now);
     }
 
     /** Ready photos of a gathering, hiding photos of users the viewer blocked. */
@@ -783,6 +802,10 @@ public class PhotoService {
 
     private static ApiException uploadIncomplete() {
         return new ApiException(ErrorCode.UPLOAD_INCOMPLETE, "사진 파일이 아직 다 올라오지 않았어요.");
+    }
+
+    private static ApiException photoRemoved() {
+        return new ApiException(ErrorCode.PHOTO_REMOVED, "뺀 사진이에요.");
     }
 
     private static ApiException photoNotFound() {

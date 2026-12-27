@@ -24,7 +24,7 @@ import {
   SheetItem,
 } from '../ui/components';
 import { legalLinks } from '../ui/LegalLinks';
-import { dayOf } from '../plan/dates';
+import { momentOf } from '../plan/dates';
 import { useCancelSubscription } from '../plan/useCancelSubscription';
 import { ProfileFields } from '../ui/ProfileFields';
 import { GUTTER, spacing, type } from '../ui/theme';
@@ -181,7 +181,7 @@ export default function SettingsScreen() {
                     </Text>
                     <Text style={type.caption}>
                       {item.cancelRequestedAt ? '해지함 · ' : '구독 · '}
-                      {dayOf(item.currentPeriodEnd)}까지
+                      {momentOf(item.currentPeriodEnd)}까지
                     </Text>
                   </View>
                   {isMember(item.roomId) && (

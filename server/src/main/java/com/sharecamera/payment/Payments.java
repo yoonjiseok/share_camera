@@ -54,7 +54,11 @@ public class Payments {
                    CASE p.kind
                        WHEN 'prepaid' THEN EXISTS (
                            SELECT 1 FROM photos ph JOIN gatherings g ON g.id = ph.gathering_id
-                            WHERE ph.room_id = p.room_id AND g.is_event AND ph.uploaded_at IS NOT NULL)
+                            WHERE ph.room_id = p.room_id
+                              AND ((g.is_event AND ph.uploaded_at IS NOT NULL)
+                                   -- An earlier gathering takes photos for a day after the
+                                   -- purchase closed it, without the free limit.
+                                   OR ph.uploaded_at >= p.paid_at))
                        ELSE EXISTS (
                            SELECT 1 FROM photos ph
                             WHERE ph.room_id = p.room_id AND ph.uploaded_at >= p.paid_at)

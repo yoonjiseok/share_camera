@@ -110,6 +110,21 @@ class RefundTest extends IntegrationTest {
         assertThat(paymentService.refund(payment, Db.now()).status()).isEqualTo("refunded");
     }
 
+    @Test
+    void aLateUploadToTheEarlierGatheringIsUseOfThePrepayment() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        String earlier = startGathering(owner, roomId);
+        uploadPhoto(owner, earlier);
+        UUID payment = prepay(roomId, "small", seoulDay(3));
+
+        // The gathering the purchase closed still takes photos for a day, unlocked.
+        uploadPhoto(owner, earlier);
+
+        assertThat(payerView(owner, roomId).get("refundReason").asText()).isEqualTo("PHOTO_UPLOADED");
+        assertRefused(payment);
+    }
+
     // ---- subscription
 
     @Test

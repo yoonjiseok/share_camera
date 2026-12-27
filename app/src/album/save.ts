@@ -24,6 +24,7 @@ const deps: SaveDeps = {
   share: (files) => navigator.share({ files: toFiles(files) }),
   zip: (files) => downloadZip(files.map((file) => ({ name: file.name, input: file.blob }))).blob(),
   download,
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   errorMessage,
 };
 

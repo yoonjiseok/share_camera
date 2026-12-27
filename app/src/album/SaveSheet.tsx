@@ -29,9 +29,14 @@ export function SaveSheet() {
             <Text style={type.body}>
               {state.total}장 중 {state.count}장이 준비됐어요.
               {state.delivery === 'share' ? " 아래를 누른 뒤 '이미지 저장'을 골라 주세요." : ''}
+              {state.part ? ' 사진이 많아 ZIP 파일 여러 개로 나눠 저장해요.' : ''}
             </Text>
             <Button
-              title={state.delivery === 'share' ? `${state.count}장 사진첩에 저장` : `ZIP 파일 저장 (${state.count}장)`}
+              title={
+                state.delivery === 'share'
+                  ? `${state.count}장 사진첩에 저장`
+                  : `${state.part ? `${state.part}번째 ` : ''}ZIP 파일 저장 (${state.count}장)`
+              }
               icon="download"
               onPress={deliverSave}
             />
