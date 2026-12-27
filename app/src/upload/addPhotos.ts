@@ -15,13 +15,13 @@ const REASONS: Partial<Record<UploadErrorCode, string>> = {
 };
 
 // Removes the location from each file and queues it, one at a time. Says which photos were
-// not taken in, and why.
+// not taken in, and why. Resolves with how many were refused.
 export async function addPhotos(
   gatheringId: string,
   files: File[],
   source: PhotoSource,
   onProgress?: (done: number, total: number) => void,
-): Promise<void> {
+): Promise<number> {
   const refused: string[] = [];
   // Photos just taken that were not taken in: they may exist nowhere else.
   const unsaved: File[] = [];
@@ -60,4 +60,5 @@ export async function addPhotos(
       unsaved.length > 0 ? [{ text: '휴대폰에 저장', onPress: keep }, { text: '닫기', style: 'cancel' }] : undefined,
     );
   }
+  return refused.length;
 }

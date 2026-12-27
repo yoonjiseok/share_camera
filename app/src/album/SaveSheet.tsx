@@ -16,6 +16,14 @@ export function SaveSheet() {
     <Sheet visible title="원본 저장" onClose={closeSave}>
       <View accessibilityLiveRegion="polite" style={{ gap: spacing.md }}>
         <KakaoHint inset={false} />
+        {state.soFar && state.phase !== 'done' && (
+          <View>
+            <Text style={type.bodyMedium}>
+              {state.total > 0 ? `지금까지 올라온 사진 ${state.total}장을 저장해요` : '지금까지 올라온 사진을 저장해요'}
+            </Text>
+            <Text style={type.caption}>뒤에 올라오는 사진은 들어 있지 않아요</Text>
+          </View>
+        )}
         {state.phase === 'fetching' && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 46 }}>
             <ActivityIndicator size="small" color={colors.grey} />

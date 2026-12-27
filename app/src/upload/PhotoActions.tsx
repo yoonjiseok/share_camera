@@ -7,13 +7,11 @@ import { pickFiles } from '../importing/pickFiles';
 import { setSelection } from '../importing/selection';
 import { Button } from '../ui/components';
 import { spacing } from '../ui/theme';
-import { addPhotos } from './addPhotos';
+import { rapidShoot } from './rapidShoot';
 import { addVideos } from './video/addVideos';
-import { isVideoFile, VIDEO_NOT_ALLOWED_TEXT } from './video/caps';
-import { Alert } from '../ui/alert';
 
-// The two ways of adding photos to an open gathering. A photo just taken goes up at once;
-// chosen ones are confirmed first.
+// The two ways of adding photos to an open gathering. Photos just taken go up at once, one
+// after another (RapidSheet); chosen ones are confirmed first.
 export function PhotoActions({
   gatheringId,
   onDone,
@@ -40,16 +38,8 @@ export function PhotoActions({
     });
   };
 
-  const take = () =>
-    pickFiles('camera', (files) => {
-      // Some camera apps offer video whatever was asked for.
-      if (files.some(isVideoFile) && !videos) return Alert.alert(VIDEO_NOT_ALLOWED_TEXT);
-      add(async () => {
-        const photos = files.filter((file) => !isVideoFile(file));
-        if (photos.length > 0) await addPhotos(gatheringId, photos, 'camera');
-        if (videos) await addVideos(gatheringId, files.filter(isVideoFile), 'camera', videos);
-      });
-    });
+  // `onDone` waits until the user stops shooting.
+  const take = () => rapidShoot.start({ gatheringId, videos, onStop: onDone });
 
   const record = () =>
     pickFiles('video', (files) => videos && add(() => addVideos(gatheringId, files, 'camera', videos)));

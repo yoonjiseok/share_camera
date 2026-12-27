@@ -10,7 +10,8 @@ import { koreanDay } from '../plan/dates';
 export type SaveFile = { name: string; blob: Blob };
 export type Delivery = 'share' | 'download';
 
-export type SaveState =
+// soFar: the gathering still takes photos, so later ones are not in this save.
+export type SaveState = { soFar?: true } & (
   | { phase: 'idle' }
   | { phase: 'fetching'; done: number; total: number }
   // A batch is waiting for a tap: browsers only share or download from a tap.
@@ -27,7 +28,8 @@ export type SaveState =
       folder: boolean;
       error?: string;
       videos?: string[];
-    };
+    }
+);
 
 export type SaveDeps = {
   getUrl(photoId: string): Promise<string>;
@@ -64,16 +66,19 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
   // Grows with every start and cancel; work of an older run is thrown away.
   let run = 0;
   let pending: { deliver: () => Promise<boolean> } | null = null;
+  // Said with every state of the current run.
+  let note: { soFar?: true } = {};
 
   function set(next: SaveState) {
-    state = next;
+    state = next.phase === 'idle' ? next : { ...next, ...note };
     listeners.forEach((listener) => listener());
   }
 
-  async function start(load: () => Promise<Photo[]>): Promise<void> {
+  async function start(load: () => Promise<Photo[]>, { soFar = false } = {}): Promise<void> {
     const mine = (run += 1);
     const stale = () => mine !== run;
     pending = null;
+    note = soFar ? { soFar: true } : {};
     set({ phase: 'fetching', done: 0, total: 0 });
 
     let saved = 0;

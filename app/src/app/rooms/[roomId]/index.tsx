@@ -171,6 +171,15 @@ export default function RoomScreen() {
                   onPress={() => confirmEnd(openGathering)}
                 />
               </View>
+              {openGathering.photoCount > 0 && (
+                <Button
+                  title="전체 저장"
+                  icon="download"
+                  variant="outline"
+                  size="md"
+                  onPress={() => saveMany({ gatheringId: openGathering.id, stillOpen: true })}
+                />
+              )}
               <ShareRoomButton roomId={roomId} roomName={name} />
             </View>
           </Section>

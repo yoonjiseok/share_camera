@@ -69,12 +69,13 @@ async function loadAllPhotos(gatheringId: string): Promise<Photo[]> {
 }
 
 // Saves the given photos, or every photo of a gathering. Progress is shown by SaveSheet.
-// Locked photos of other people are skipped.
-export function saveMany(targets: Photo[] | { gatheringId: string }): void {
+// Locked photos of other people are skipped. `stillOpen`: photos may still be added.
+export function saveMany(targets: Photo[] | { gatheringId: string; stillOpen?: boolean }): void {
   if (Array.isArray(targets) && targets.length === 1 && targets[0].mediaType === 'video') {
     return saveVideo(targets[0].id);
   }
-  void job.start(async () =>
-    (Array.isArray(targets) ? targets : await loadAllPhotos(targets.gatheringId)).filter(isViewable),
+  void job.start(
+    async () => (Array.isArray(targets) ? targets : await loadAllPhotos(targets.gatheringId)).filter(isViewable),
+    { soFar: !Array.isArray(targets) && targets.stillOpen },
   );
 }

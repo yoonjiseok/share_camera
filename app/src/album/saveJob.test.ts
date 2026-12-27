@@ -256,3 +256,16 @@ describe('saving videos', () => {
     expect(job.getSnapshot()).toMatchObject({ phase: 'done', total: 0, videos: ['video-1'] });
   });
 });
+
+describe('saving from a gathering that still takes photos', () => {
+  it('says so while saving, and not on the next run', async () => {
+    const { job, phase } = setup({ phone: true });
+    void job.start(async () => photos(2), { soFar: true });
+    await flush();
+    expect(phase()).toMatchObject({ phase: 'ready', soFar: true });
+    job.close();
+    void job.start(async () => photos(2));
+    await flush();
+    expect(phase().soFar).toBeUndefined();
+  });
+});

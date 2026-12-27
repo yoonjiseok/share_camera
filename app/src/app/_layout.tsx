@@ -17,6 +17,8 @@ import { ConfirmHost } from '../ui/ConfirmHost';
 import { KakaoHint } from '../ui/KakaoHint';
 import { colors, PAGE_WIDTH, spacing } from '../ui/theme';
 import { onPhotoUploaded, startUploads } from '../upload';
+import { RapidSheet } from '../upload/RapidSheet';
+import { rapidShoot } from '../upload/rapidShoot';
 import { StrandedPhotos } from '../upload/StrandedPhotos';
 
 // A screen that failed to draw: say so and offer the way home (a full reload).
@@ -68,6 +70,7 @@ export default function RootLayout() {
             <RootStack />
           </View>
           <SaveSheet />
+          <RapidSheet />
           <StrandedPhotos />
           <ConfirmHost />
         </AuthProvider>
@@ -97,6 +100,7 @@ function RootStack() {
     return () => {
       stopSending();
       stopListening();
+      rapidShoot.dismiss();
     };
   }, [ready, userId, queryClient]);
 

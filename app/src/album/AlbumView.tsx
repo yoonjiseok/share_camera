@@ -202,6 +202,11 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const earlier = asRoom ? (gatherings.data?.gatherings ?? []).filter((item) => item.id !== detail.id) : [];
   // Not rounded down: the grid runs edge to edge, so the three tiles must fill the width exactly.
   const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
+  // Anything this user may save: the counts cover what is not loaded or filtered out here,
+  // the loaded photos cover the user's own locked ones.
+  const saveable = viewable.length > 0 || summary.used > summary.lockedCount;
+  // More photos may still arrive.
+  const stillOpen = prepaid ? phase !== 'after' : open;
   const selectedPhotos = selected ? viewable.filter((photo) => selected.has(photo.id)) : [];
   const allMine = selectedPhotos.length > 0 && selectedPhotos.every((photo) => photo.mine);
 
@@ -215,7 +220,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
 
   function save(targets: Photo[] | 'all') {
     setMenuOpen(false);
-    saveMany(targets === 'all' ? { gatheringId: detail.id } : targets);
+    saveMany(targets === 'all' ? { gatheringId: detail.id, stillOpen } : targets);
     setSelected(null);
   }
 
@@ -409,8 +414,6 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
         <Banner
           title={`${dayOf(deletion.at)}부터 사진이 지워져요`}
           message={`사진 ${deletion.photoCount}장을 그 전에 내려받아 주세요`}
-          action="전체 저장"
-          onAction={() => save('all')}
         />
       )}
       {filters}
@@ -444,13 +447,27 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
       />
 
       <View style={{ flex: 1 }}>
-        {/* How full the gathering is, while photos are still coming in. */}
-        {open && !prepaid && (
-          <View style={[styles.line, styles.live]}>
-            <LiveMark />
-            <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={type.caption}>
-              사진 {summary.countLabel}
-            </Text>
+        {/* How full the gathering is while photos are still coming in, and saving the album. */}
+        {((open && !prepaid) || (saveable && !selected)) && (
+          <View style={styles.tools}>
+            {open && !prepaid && (
+              <View style={styles.live}>
+                <LiveMark />
+                <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={type.caption}>
+                  사진 {summary.countLabel}
+                </Text>
+              </View>
+            )}
+            {saveable && !selected && (
+              <Button
+                title="전체 저장"
+                icon="download"
+                variant="outline"
+                size="sm"
+                style={{ marginLeft: 'auto' }}
+                onPress={() => save('all')}
+              />
+            )}
           </View>
         )}
         {!prepaid && (
@@ -570,14 +587,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
               </Text>
             </View>
           )}
-          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-            {importing === 'open' && (
-              <Button title="사진 고르기" icon="image" variant="outline" size="md" style={{ flex: 1 }} onPress={choose} />
-            )}
-            {summary.used > 0 && (
-              <Button title="전체 저장" icon="download" size="md" style={{ flex: 1 }} onPress={() => save('all')} />
-            )}
-          </View>
+          {importing === 'open' && <Button title="사진 고르기" icon="image" variant="outline" size="md" onPress={choose} />}
         </View>
       ) : null}
 
@@ -669,6 +679,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   line: { paddingHorizontal: GUTTER, paddingVertical: spacing.xs },
+  tools: {
+    paddingHorizontal: GUTTER,
+    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
   live: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   stacked: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
   working: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 36 },

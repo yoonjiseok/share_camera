@@ -390,11 +390,14 @@ export function Sheet({
   visible,
   title,
   onClose,
+  keepOnBackdrop,
   children,
 }: {
   visible: boolean;
   title?: string;
   onClose: () => void;
+  // A stray tap outside does not close it (the back button still does).
+  keepOnBackdrop?: boolean;
   children: ReactNode;
 }) {
   useBackToClose(visible, onClose);
@@ -402,7 +405,11 @@ export function Sheet({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       {/* The dimming covers the whole window; on a desktop the sheet is only as wide as the page. */}
       <View style={styles.sheetScrim}>
-        <Pressable accessibilityLabel="닫기" style={styles.sheetBackdrop} onPress={onClose} />
+        {keepOnBackdrop ? (
+          <View style={styles.sheetBackdrop} />
+        ) : (
+          <Pressable accessibilityLabel="닫기" style={styles.sheetBackdrop} onPress={onClose} />
+        )}
         <SafeAreaView edges={['bottom']} style={styles.sheet}>
           <View aria-hidden style={styles.sheetGrip} />
           {title && <Text style={[type.heading, { marginBottom: spacing.sm }]}>{title}</Text>}

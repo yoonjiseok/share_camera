@@ -16,6 +16,7 @@ export function createBackStack(win: BackWindow) {
   // Waiting for the popstate of our own `go`.
   let going = false;
   let scheduled = false;
+  const waiting: (() => void)[] = [];
 
   function sync() {
     scheduled = false;
@@ -30,6 +31,7 @@ export function createBackStack(win: BackWindow) {
       going = true;
       win.history.go(layers.length - have);
     }
+    if (!going) for (const run of waiting.splice(0)) run();
   }
 
   function schedule() {
@@ -61,6 +63,12 @@ export function createBackStack(win: BackWindow) {
   );
 
   return {
+    // Runs `run` once the history is in step with the open layers: navigating while an entry
+    // is still being taken back would be undone by it.
+    whenSettled(run: () => void): void {
+      waiting.push(run);
+      schedule();
+    },
     // Returns the function that takes the layer away again.
     add(close: () => void): () => void {
       const layer = { close };
