@@ -20,15 +20,13 @@ export const colors = {
   accentTint: '#FBF2F4',
   accentInk: '#8A3349',
   danger: '#B3372E',
-  kakao: '#FEE500',
-  kakaoText: '#191919',
-  // Camera and viewer (dark) surfaces.
+  // Viewer (dark) surfaces.
   night: '#0B0B0D',
   nightPanel: '#17171A',
   nightText: '#FFFFFF',
   nightMuted: '#B9B9C0',
   nightLine: 'rgba(255, 255, 255, 0.28)',
-  // Translucent backing for text that sits on a photo or the viewfinder.
+  // Translucent backing for text that sits on a photo.
   nightVeil: 'rgba(11, 11, 13, 0.55)',
   // Rose on dark surfaces.
   live: '#F2A0B3',
@@ -43,7 +41,7 @@ export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32
 export const GUTTER = 20;
 // Gap between photos in a grid.
 export const PHOTO_GAP = 2;
-export const radius = { photo: 4, control: 8, sheet: 18, pill: 999 };
+export const radius = { control: 8, sheet: 18, pill: 999 };
 // Widest the page column gets on a desktop screen.
 export const PAGE_WIDTH = 520;
 

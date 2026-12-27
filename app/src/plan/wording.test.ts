@@ -1,5 +1,5 @@
 import type { Plans } from '../api/types';
-import { comparisonRows, kindGains, kindPrice, kindSummary, photoCountText, tierPrice } from './wording';
+import { comparisonRows, kindGains, kindPrice, kindSummary, photoCountText } from './wording';
 
 // Deliberately unlike the real numbers: the wording must come from what the server sends.
 const plans: Plans = {
@@ -50,7 +50,6 @@ describe('plan wording', () => {
     expect(kindPrice('subscription', plans)).toBe('월 1,700원 (부가세 포함)');
     expect(comparisonRows(plans)[0].values).toEqual({ free: '없음', prepaid: '1,100원부터', subscription: '월 1,700원' });
     expect(kindGains('prepaid', plans)[0]).toBe('21명 1,100원 · 41명 2,200원 · 81명 13,300원 (부가세 포함)');
-    expect(tierPrice(plans, 'large')).toBe(13300);
   });
 
   it('gives the first gathering of a free room no exception', () => {

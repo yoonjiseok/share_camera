@@ -42,7 +42,6 @@ export type Plan = Schemas['Plan'];
 export type Plans = Schemas['Plans'];
 export type PrepaidTier = Schemas['PrepaidTier'];
 export type PrepaidState = Schemas['PrepaidState'];
-export type SubscriptionState = Schemas['SubscriptionState'];
 export type PaidSubscription = Schemas['PaidSubscription'];
 export type Payment = Schemas['Payment'];
 export type PaymentPage = Schemas['PaymentPage'];

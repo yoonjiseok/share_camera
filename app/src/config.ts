@@ -17,7 +17,7 @@ const link = (value: string | undefined) => (value && /^https?:\/\/\S+$/.test(va
 
 export const config = {
   apiBaseUrl: (extra.apiBaseUrl ?? 'http://localhost:8080').replace(/\/+$/, ''),
-  // Operator contact shown in settings (store review needs a published contact).
+  // Operator contact shown in settings.
   supportContact: real(extra.supportContact),
   // Legal documents hosted outside the app. Null: the app shows no link.
   privacyUrl: link(extra.privacyUrl),

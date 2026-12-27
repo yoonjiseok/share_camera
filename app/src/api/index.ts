@@ -83,7 +83,6 @@ export const api = {
   joinAsGuest: (code: string, body: JoinRequest) =>
     starting(client.request<JoinResponse>('POST', `/v1/invites/${id(code)}/join`, { body, auth: false })),
 
-  getMe: () => client.request<User>('GET', '/v1/me'),
   updateMe: (body: UpdateMeRequest) => client.request<User>('PATCH', '/v1/me', { body }),
   deleteMe: async () => {
     await client.request<void>('DELETE', '/v1/me');

@@ -4,7 +4,7 @@ The website, built with Expo's web export (React, react-native-web, Expo Router)
 is `../CLAUDE.md`. There is no native app.
 
 Built: joining from a link without a login, Kakao web login and linking (to create a room, or to
-come back on another device), the optional 6-digit password, rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
+come back on another device), rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
 upload queue, album (filter, sort, viewer, hearts, remove), saving originals, limit / lock /
 deletion banners, report and block, the room creator's moderation tools, and the three kinds of room (free, prepaid event,
 subscription), their prices, the payer's payment list and refunds. No payment provider is

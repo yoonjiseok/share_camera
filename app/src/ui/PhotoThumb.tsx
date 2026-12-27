@@ -15,20 +15,18 @@ type Props = {
   thumbUrl: string | null;
   // Position in the grid; picks the placeholder tint.
   index: number;
-  label?: string;
   children?: ReactNode;
   // The caller sizes the tile: an explicit width and height, or flex inside a row.
   style?: StyleProp<ViewStyle>;
 };
 
 // A photo tile. Shows a soft tint until the thumbnail has loaded.
-export function PhotoThumb({ photoId, thumbUrl, index, label, children, style }: Props) {
+export function PhotoThumb({ photoId, thumbUrl, index, children, style }: Props) {
   const key = `${photoId}:thumb`;
   return (
     <View style={[styles.tile, { backgroundColor: tints[index % tints.length] }, style]}>
       {photoId && thumbUrl && (
         <Image
-          accessibilityLabel={label}
           source={{ uri: stableUrl(key, thumbUrl), cacheKey: key }}
           contentFit="cover"
           transition={120}

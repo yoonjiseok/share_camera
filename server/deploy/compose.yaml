@@ -48,8 +48,8 @@ services:
       # address to X-Forwarded-For; rate limits use that address.
       APP_RATELIMIT_TRUSTEDPROXY: "true"
     ports:
-      # Loopback only. TLS is terminated in front of this (a reverse proxy on the machine or a
-      # Lightsail load balancer), on the same domain as the web build's static files.
+      # Loopback only, for checks from the machine itself. The outside reaches the server
+      # through the web service below.
       - "127.0.0.1:8080:8080"
     read_only: true
     tmpfs:

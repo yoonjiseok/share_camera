@@ -18,15 +18,12 @@ import { useBackToClose } from './useBackToClose';
 
 export function Screen({
   children,
-  tone = 'surface',
   style,
 }: {
   children: ReactNode;
-  tone?: 'surface' | 'night';
   style?: StyleProp<ViewStyle>;
 }) {
-  const backgroundColor = tone === 'night' ? colors.night : colors.surface;
-  return <SafeAreaView style={[styles.screen, { backgroundColor }, style]}>{children}</SafeAreaView>;
+  return <SafeAreaView style={[styles.screen, { backgroundColor: colors.surface }, style]}>{children}</SafeAreaView>;
 }
 
 type HeaderProps = {
@@ -35,29 +32,26 @@ type HeaderProps = {
   onBack?: () => void;
   backIcon?: 'back' | 'close';
   right?: ReactNode;
-  dark?: boolean;
 };
 
-export function Header({ title, subtitle, onBack, backIcon = 'back', right, dark }: HeaderProps) {
-  const ink = dark ? colors.nightText : colors.ink;
+export function Header({ title, subtitle, onBack, backIcon = 'back', right }: HeaderProps) {
   return (
     <View style={styles.header}>
       {onBack && (
         <IconButton
           name={backIcon}
           label={backIcon === 'close' ? '닫기' : '뒤로'}
-          color={ink}
           onPress={onBack}
         />
       )}
       <View style={styles.headerText}>
         {title !== undefined && (
-          <Text accessibilityRole="header" numberOfLines={1} style={[type.heading, { color: ink }]}>
+          <Text accessibilityRole="header" numberOfLines={1} style={type.heading}>
             {title}
           </Text>
         )}
         {subtitle !== undefined && (
-          <Text numberOfLines={1} style={[type.small, dark && { color: colors.nightMuted }]}>
+          <Text numberOfLines={1} style={type.small}>
             {subtitle}
           </Text>
         )}
@@ -72,9 +66,6 @@ type IconButtonProps = {
   label: string;
   onPress: () => void;
   color?: string;
-  size?: number;
-  disabled?: boolean;
-  filled?: boolean;
   strokeWidth?: number;
 };
 
@@ -84,23 +75,15 @@ export function IconButton({
   label,
   onPress,
   color = colors.ink,
-  size = TOUCH,
-  disabled,
-  filled,
   strokeWidth,
 }: IconButtonProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.iconButton,
-        { width: size, height: size },
-        (pressed || disabled) && { opacity: 0.45 },
-      ]}>
-      <Icon name={name} color={color} size={22} filled={filled} strokeWidth={strokeWidth} />
+      style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.45 }]}>
+      <Icon name={name} color={color} size={22} strokeWidth={strokeWidth} />
     </Pressable>
   );
 }
@@ -109,7 +92,7 @@ type ButtonProps = {
   title: string;
   onPress: () => void;
   // primary: ink, the one main action of a screen. outline / text: secondary.
-  // light / outlineLight: the same on dark (camera, viewer) surfaces.
+  // light / outlineLight: the same on dark (viewer) surfaces.
   variant?: 'primary' | 'outline' | 'text' | 'danger' | 'light' | 'outlineLight';
   size?: 'lg' | 'md' | 'sm';
   icon?: IconName;
@@ -194,8 +177,8 @@ export function Section({ children, style }: { children: ReactNode; style?: Styl
   return <View style={[styles.section, style]}>{children}</View>;
 }
 
-export function Divider({ inset = true }: { inset?: boolean }) {
-  return <View style={[styles.divider, inset && { marginHorizontal: GUTTER }]} />;
+export function Divider() {
+  return <View style={[styles.divider, { marginHorizontal: GUTTER }]} />;
 }
 
 export function SectionTitle({ children }: { children: string }) {
@@ -298,8 +281,8 @@ export function Row({
 }
 
 // "모임 중": the one place, besides hearts, where the rose accent appears.
-export function LiveMark({ dark }: { dark?: boolean }) {
-  const color = dark ? colors.live : colors.accent;
+export function LiveMark() {
+  const color = colors.accent;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
@@ -308,26 +291,22 @@ export function LiveMark({ dark }: { dark?: boolean }) {
   );
 }
 
-export function Chevron({ color = colors.faint }: { color?: string }) {
-  return <Icon name="chevron" size={16} color={color} />;
+export function Chevron() {
+  return <Icon name="chevron" size={16} color={colors.faint} />;
 }
 
-export function Centered({ children, dark }: { children: ReactNode; dark?: boolean }) {
+export function Centered({ children }: { children: ReactNode }) {
   return (
-    <View style={[styles.centered, { backgroundColor: dark ? colors.night : colors.surface }]}>
+    <View style={[styles.centered, { backgroundColor: colors.surface }]}>
       {children}
     </View>
   );
 }
 
-export function Loading({ dark }: { dark?: boolean }) {
+export function Loading() {
   return (
-    <Centered dark={dark}>
-      <ActivityIndicator
-        accessibilityLabel="불러오는 중"
-        size="small"
-        color={dark ? colors.nightMuted : colors.grey}
-      />
+    <Centered>
+      <ActivityIndicator accessibilityLabel="불러오는 중" size="small" color={colors.grey} />
     </Centered>
   );
 }
@@ -335,18 +314,16 @@ export function Loading({ dark }: { dark?: boolean }) {
 export function ErrorState({
   message,
   onRetry,
-  dark,
 }: {
   message: string;
   onRetry: () => void;
-  dark?: boolean;
 }) {
   return (
-    <Centered dark={dark}>
-      <Text style={[type.body, styles.centerText, { color: dark ? colors.nightMuted : colors.grey }]}>
+    <Centered>
+      <Text style={[type.body, styles.centerText, { color: colors.grey }]}>
         {message}
       </Text>
-      <Button title="다시 시도" variant={dark ? 'outlineLight' : 'outline'} size="md" onPress={onRetry} />
+      <Button title="다시 시도" variant="outline" size="md" onPress={onRetry} />
     </Centered>
   );
 }
@@ -546,7 +523,7 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerText: { flex: 1, minWidth: 0, paddingHorizontal: spacing.xs },
-  iconButton: { alignItems: 'center', justifyContent: 'center', ...noFocusRing },
+  iconButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', ...noFocusRing },
   button: {
     paddingHorizontal: spacing.xl,
     borderRadius: radius.control,

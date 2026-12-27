@@ -1,4 +1,4 @@
-import type { Plan, Plans, PrepaidTier } from '../api/types';
+import type { Plan, Plans } from '../api/types';
 
 // How each kind of room is described. Every number and price comes from the server
 // (GET /v1/plans).
@@ -22,9 +22,6 @@ export function photoCountText(count: number): string {
 
 // "4,900원".
 export const priceText = (amount: number) => `${amount.toLocaleString('ko-KR')}원`;
-
-export const tierPrice = (plans: Plans, tier: PrepaidTier) =>
-  plans.prepaid.tiers.find((option) => option.tier === tier)?.price;
 
 const tierCaps = (plans: Plans) => plans.prepaid.tiers.map((tier) => tier.maxMembers);
 const tierPrices = (plans: Plans) => plans.prepaid.tiers.map((tier) => tier.price);

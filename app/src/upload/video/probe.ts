@@ -11,8 +11,6 @@ export type VideoProbe = {
   height: number;
   thumb: Blob;
   preview: Blob;
-  // True: this device cannot draw a frame, and the poster is a plain tile with a play mark.
-  placeholder: boolean;
 };
 
 // Resolves on `event`; rejects on an error or when it does not come in time.
@@ -69,7 +67,7 @@ async function read(file: Blob): Promise<VideoProbe | null> {
       try {
         video.preload = 'auto';
         await once(video, 'seeked', () => (video.currentTime = Math.min(VIDEO_POSTER_TIME_S, video.duration / 2)));
-        return { durationMs, width, height, ...(await copiesOf(video, width, height)), placeholder: false };
+        return { durationMs, width, height, ...(await copiesOf(video, width, height)) };
       } catch {
         // Falls through to the plain poster.
       }
@@ -79,7 +77,7 @@ async function read(file: Blob): Promise<VideoProbe | null> {
       ({ width, height } = await stripVideoLocation(file));
       if (!width || !height) return null;
     }
-    return { durationMs, width, height, ...(await placeholderPoster(width, height)), placeholder: true };
+    return { durationMs, width, height, ...(await placeholderPoster(width, height)) };
   } catch {
     return null;
   } finally {
