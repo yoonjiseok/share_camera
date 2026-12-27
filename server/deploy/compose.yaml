@@ -59,5 +59,32 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # TLS, the web build's static files, and /v1 forwarded to the server: one https domain.
+  web:
+    build:
+      context: ../../app
+      dockerfile: ../server/deploy/web.Dockerfile
+      args:
+        EXPO_PUBLIC_API_BASE_URL: https://${SITE_HOST:?set SITE_HOST in the env file (the domain, without https://)}
+        EXPO_PUBLIC_KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID:?set KAKAO_CLIENT_ID in the env file}
+        EXPO_PUBLIC_SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
+        EXPO_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
+        EXPO_PUBLIC_TERMS_URL: ${TERMS_URL:-}
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      SITE_HOST: ${SITE_HOST}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and their account key. Losing this volume means asking for new ones.
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   db-data:
+  caddy-data:
+  caddy-config:

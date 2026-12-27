@@ -454,10 +454,33 @@ One machine (`CLAUDE.md`: Amazon Lightsail, Seoul) runs the server and PostgreSQ
    ```
 
    Flyway migrates the database at startup. Updating is the same command after pulling the new code.
-3. The server listens on `127.0.0.1:8080` only. Put a TLS-terminating reverse proxy (or a Lightsail load
-   balancer) in front of it. It serves the web build's static files and forwards `/v1` to the server, so both
-   share one https domain (the refresh cookie is `Secure`). The compose file sets
-   `APP_RATELIMIT_TRUSTEDPROXY=true`: the proxy must append the client address to `X-Forwarded-For`.
+3. The `web` service (Caddy) is the only thing reachable from outside. It gets the certificate for
+   `SITE_HOST` by itself, serves the web build's static files and forwards `/v1` to the server, so both share
+   one https domain (the refresh cookie is `Secure`). It needs these extra lines in the env file:
+
+   ```
+   SITE_HOST=<DOMAIN>
+   INVITE_BASE_URL=https://<DOMAIN>
+   SUPPORT_CONTACT=<SUPPORT_CONTACT>
+   ```
+
+   `SITE_HOST` is the bare domain. The web build takes its API address from it and its Kakao key from
+   `KAKAO_CLIENT_ID`; both are baked into the static files, so rebuild (`up -d --build`) after changing them.
+   Ports 80 and 443 must be open in the machine's firewall and the domain's A record must already point at the
+   machine, or the certificate request fails (and repeated failures are rate limited).
+   Caddy replaces `X-Forwarded-For` with the address it saw; the compose file sets
+   `APP_RATELIMIT_TRUSTEDPROXY=true` so rate limits use it.
+
+### First setup of a Lightsail machine (beta)
+
+1. Instance: Seoul region, Linux, OS only (Ubuntu LTS), 2 GB memory or more. Attach a static IP.
+2. Networking: allow TCP 80 and 443 from anywhere; keep 22 for SSH (restrict it to your own address if you can).
+3. Point the domain's A record at the static IP.
+4. On the machine: install Docker Engine with the compose plugin and git; add 2 GB of swap (the Java and web
+   builds do not fit in 2 GB of memory otherwise).
+5. Clone the repository, create the env file (step 1 above), then run the compose command from `server/`.
+6. Outside the machine: the R2 bucket needs a CORS rule allowing `https://<DOMAIN>` for `PUT` and `GET`; the Kakao
+   app needs the site domain and the redirect address `https://<DOMAIN>/auth/kakao`.
 
 The database password is fixed when the volume is first created; changing `DB_PASSWORD` later does not change it
 in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the database.
