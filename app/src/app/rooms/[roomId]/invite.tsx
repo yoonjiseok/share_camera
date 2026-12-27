@@ -5,7 +5,7 @@ import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { api } from '../../../api';
-import { ApiError, errorMessage, isRoomClosed, serverMessage } from '../../../api/errors';
+import { ApiError, errorMessage, isRoomClosed, isRoomDeleted, serverMessage } from '../../../api/errors';
 import { OPEN_GATHERING_POLL_MS } from '../../../constants';
 import { StartGathering } from '../../../gathering/StartGathering';
 import { dailyStartUsed } from '../../../gathering/startState';
@@ -69,7 +69,8 @@ export default function RoomInviteScreen() {
     },
   });
 
-  if ([room.error, invite.error, list.error].some(isRoomClosed)) return <RoomClosed roomId={roomId} />;
+  const errors = [room.error, invite.error, list.error];
+  if (errors.some(isRoomClosed)) return <RoomClosed roomId={roomId} deleted={errors.some(isRoomDeleted)} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;

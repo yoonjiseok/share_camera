@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -441,19 +442,47 @@ public class RoomService {
                 .update();
     }
 
-    /** NOT_FOUND when the room does not exist, FORBIDDEN when the user is not a current member. */
+    /**
+     * NOT_FOUND when the room does not exist, FORBIDDEN when the user is not a current member,
+     * ROOM_DELETED for a member of a deleted room. Deleting keeps the memberships, so "member"
+     * means a member when it was deleted, and nobody else learns that it was.
+     */
     public void requireMember(UUID roomId, UUID userId) {
-        boolean roomExists = jdbc.sql("SELECT count(*) FROM rooms WHERE id = :id AND deleted_at IS NULL")
-                        .param("id", roomId)
-                        .query(Integer.class)
-                        .single()
-                > 0;
-        if (!roomExists) {
-            throw roomNotFound();
-        }
+        boolean deleted = isDeleted(roomId).orElseThrow(RoomService::roomNotFound);
         if (!isMember(roomId, userId)) {
             throw new ApiException(ErrorCode.FORBIDDEN, "이 방의 멤버만 볼 수 있어요.");
         }
+        if (deleted) {
+            throw roomDeleted();
+        }
+    }
+
+    /**
+     * For lookups that answer "not found" for a removed photo before they ask about the room:
+     * a member of a deleted room is told the room is gone; nobody else is told anything.
+     */
+    public void requireNotDeleted(UUID roomId, UUID userId) {
+        if (isDeleted(roomId).orElse(false) && isMember(roomId, userId)) {
+            throw roomDeleted();
+        }
+    }
+
+    /**
+     * Holds off a deletion of the room until the caller's transaction ends, without standing in
+     * the way of anything else; then ask {@link #requireMember}. Taken after the user row.
+     */
+    public void holdRoom(UUID roomId) {
+        jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR KEY SHARE")
+                .param("id", roomId)
+                .query()
+                .listOfRows();
+    }
+
+    private Optional<Boolean> isDeleted(UUID roomId) {
+        return jdbc.sql("SELECT deleted_at IS NOT NULL FROM rooms WHERE id = :id")
+                .param("id", roomId)
+                .query(Boolean.class)
+                .optional();
     }
 
     /** Only the room's creator, and only while a member, moderates the room. */
@@ -529,6 +558,10 @@ public class RoomService {
 
     private static String requireRoomName(String name) {
         return Texts.requireName(name, NAME_MAX_LENGTH, "방 이름은 1~" + NAME_MAX_LENGTH + "자로 입력해 주세요.");
+    }
+
+    static ApiException roomDeleted() {
+        return new ApiException(ErrorCode.ROOM_DELETED, "방 만든 사람이 지운 방이에요.");
     }
 
     private static ApiException roomNotFound() {

@@ -6,6 +6,7 @@ import java.util.UUID;
 /**
  * A payment as its payer sees it. Never sent to anyone else.
  *
+ * @param roomDeleted the room's creator has deleted it; the payment stays as it was
  * @param kind prepaid / subscription
  * @param tier the prepaid tier bought; null for a subscription
  * @param amount KRW, VAT included
@@ -17,6 +18,7 @@ public record Payment(
         UUID paymentId,
         UUID roomId,
         String roomName,
+        boolean roomDeleted,
         String kind,
         String tier,
         int amount,

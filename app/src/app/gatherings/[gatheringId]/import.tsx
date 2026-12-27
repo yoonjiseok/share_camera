@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '../../../api';
-import { errorMessage, isRoomClosed } from '../../../api/errors';
+import { errorMessage, isRoomClosed, isRoomDeleted } from '../../../api/errors';
 import type { VideoState } from '../../../api/types';
 import { importAvailability } from '../../../importing/deadline';
 import { pickFiles } from '../../../importing/pickFiles';
@@ -46,7 +46,8 @@ export default function ChoosePhotosScreen() {
   });
 
   if (isRoomClosed(gathering.error) || isRoomClosed(room.error)) {
-    return <RoomClosed roomId={roomId} gatheringId={gatheringId} />;
+    const deleted = isRoomDeleted(gathering.error) || isRoomDeleted(room.error);
+    return <RoomClosed roomId={roomId} gatheringId={gatheringId} deleted={deleted} />;
   }
   if (gathering.isPending) return <Loading />;
   if (gathering.isError) {

@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { api, devPlans } from '../api';
 import { errorMessage, serverMessage } from '../api/errors';
 import type { Payment } from '../api/types';
-import { paymentLine, paymentStatus, paymentTitle, refundNote, refundSummary, refundWarning } from '../plan/payments';
+import { isDeletedRoom, paymentLine, paymentStatus, paymentTitle, refundNote, refundSummary, refundWarning } from '../plan/payments';
 import { reloadAfterPlanChange } from '../plan/reload';
 import { usePlans } from '../plan/usePlans';
 import { Alert } from '../ui/alert';
@@ -71,6 +71,7 @@ export default function PaymentsScreen() {
                     <Text numberOfLines={1} style={[type.bodyMedium, { flex: 1 }]}>
                       {payment.roomName}
                     </Text>
+                    {isDeletedRoom(payment) && <Text style={type.caption}>지운 방</Text>}
                     <Text style={type.caption}>{paymentStatus(payment)}</Text>
                   </View>
                   <Text style={type.body}>

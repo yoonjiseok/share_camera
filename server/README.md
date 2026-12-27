@@ -160,6 +160,20 @@ The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; cod
 - Locks: user rows, then the room row (`FOR NO KEY UPDATE`), then gathering rows. Upload completion checks
   membership again under the room lock; upload start holds the membership row.
 
+## Deleting a room
+
+`DELETE /v1/rooms/{roomId}`, by the creator while a member (`room.RoomDeletionService`). Refused with 409
+`SUBSCRIPTION_ACTIVE` while a subscription is in force. It cannot be undone.
+
+1. One transaction under the room lock (`FOR UPDATE`, which also waits for uploads being started): sets
+   `rooms.deleted_at` and revokes the invites. From here nobody reaches anything in the room.
+2. A batch per transaction (`app.moderation.removal-batch-size`): `PhotoRemover.removeOfDeletedRoom` takes out
+   every photo and video, pending ones included, and queues the files; then the gatherings are closed.
+
+What a crash leaves of step 2 is finished by calling again or by `RoomDeletionJob`. Members of then get 410
+`ROOM_DELETED`; others are answered as non-members. Memberships, hearts, reports and payments stay. Deleting
+refunds nothing; `PaymentService.refund` still judges such a payment by `RefundPolicy` as for any room.
+
 ## Uploads
 
 - An upload address is made only for a staging key (`uploads/...`) and is signed for the declared
@@ -308,6 +322,7 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 | When | Job | Class |
 | --- | --- | --- |
 | every 5 min | close gatherings 3 hours after their last photo (not event gatherings); close the event gatherings of prepaid rooms whose upload period is over | `GatheringAutoCloseJob` |
+| every 5 min | finish room deletions that were cut off midway | `RoomDeletionJob` |
 | every hour | delete the files queued in `storage_deletions` from the storage (first aborting the unfinished multipart upload of a row with an `upload_id`) | `StorageDeletionJob` |
 | every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; the room becomes free and gets `coverage_ended_at` | `SubscriptionExpiryJob` |
 | every hour | retry Kakao unlinks that failed at withdrawal | `ProviderUnlinkJob` |

@@ -214,6 +214,8 @@ public class GatheringService {
                            SET status = 'closed', ended_at = :now
                          WHERE status = 'open' AND NOT is_event
                            AND COALESCE(last_photo_at, started_at) < :cutoff
+                           AND NOT EXISTS (SELECT 1 FROM rooms r
+                                            WHERE r.id = gatherings.room_id AND r.deleted_at IS NOT NULL)
                         """)
                 .param("now", Db.ts(now))
                 .param("cutoff", Db.ts(now.minus(autoCloseAfter)))
@@ -232,7 +234,7 @@ public class GatheringService {
                            SET status = 'closed', ended_at = :now
                           FROM rooms r
                          WHERE r.id = g.room_id AND g.is_event AND g.status = 'open'
-                           AND r.upload_until <= :now
+                           AND r.upload_until <= :now AND r.deleted_at IS NULL
                         """)
                 .param("now", Db.ts(now))
                 .update();

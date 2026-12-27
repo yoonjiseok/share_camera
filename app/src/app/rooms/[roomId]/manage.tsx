@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { api } from '../../../api';
-import { errorMessage, isRoomClosed } from '../../../api/errors';
+import { errorMessage, isRoomClosed, isRoomDeleted } from '../../../api/errors';
 import { ROOM_NAME_MAX_LENGTH } from '../../../constants';
 import { PLAN_NAMES } from '../../../plan/wording';
 import { RoomClosed } from '../../../room/RoomClosed';
@@ -12,6 +12,7 @@ import { Alert } from '../../../ui/alert';
 import {
   Button,
   Chevron,
+  Divider,
   ErrorState,
   Header,
   Loading,
@@ -53,7 +54,7 @@ export default function RoomManageScreen() {
     onError: (error) => Alert.alert('방에서 나가지 못했어요', errorMessage(error)),
   });
 
-  if (isRoomClosed(room.error)) return <RoomClosed roomId={roomId} />;
+  if (isRoomClosed(room.error)) return <RoomClosed roomId={roomId} deleted={isRoomDeleted(room.error)} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;
@@ -102,6 +103,15 @@ export default function RoomManageScreen() {
         <View style={{ alignItems: 'flex-start', paddingHorizontal: GUTTER - spacing.md, marginTop: spacing.xxxl }}>
           <Button title="방 나가기" variant="danger" size="md" loading={leave.isPending} onPress={confirmLeave} />
         </View>
+
+        {createdByMe && (
+          <View style={{ marginTop: spacing.huge }}>
+            <Divider />
+            <View style={{ alignItems: 'flex-start', paddingHorizontal: GUTTER - spacing.md, paddingTop: spacing.md }}>
+              <Button title="방 지우기" variant="danger" size="md" onPress={() => router.push(`/rooms/${roomId}/delete`)} />
+            </View>
+          </View>
+        )}
       </ScrollView>
 
       <TextPrompt

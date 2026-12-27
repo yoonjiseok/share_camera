@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 
 import { api } from '../../../api';
-import { errorMessage, isRoomClosed } from '../../../api/errors';
+import { errorMessage, isRoomClosed, isRoomDeleted } from '../../../api/errors';
 import type { Member, MemberSort } from '../../../api/types';
 import { useAuth } from '../../../auth/AuthContext';
 import { MEMBER_SEARCH_MAX_LENGTH } from '../../../constants';
@@ -84,7 +84,8 @@ export default function RoomMembersScreen() {
   });
   const busy = removeAll.isPending || kick.isPending || undo.isPending;
 
-  if ([room.error, list.error, kicked.error].some(isRoomClosed)) return <RoomClosed roomId={roomId} />;
+  const errors = [room.error, list.error, kicked.error];
+  if (errors.some(isRoomClosed)) return <RoomClosed roomId={roomId} deleted={errors.some(isRoomDeleted)} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;

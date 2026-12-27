@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.12.0
+  version: 0.13.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -35,6 +35,12 @@ info:
 
     Location data: the server cannot read or remove it. The browser must remove it from the
     video file (and the posters) before computing `byteSize` and uploading.
+
+    Deleted rooms: after `DELETE /v1/rooms/{roomId}` the room is in nobody's lists. Every
+    endpoint under it, its gatherings and its photos (reports included) answers 410
+    `ROOM_DELETED` to those who were members when it was deleted. Anyone else is answered as a
+    non-member is (`FORBIDDEN`, or `NOT_FOUND` for a photo that was taken out), so the deletion
+    is not revealed. Its invite links are revoked.
 servers:
   - url: /
 security:
@@ -392,6 +398,44 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+
+    delete:
+      operationId: deleteRoom
+      summary: Delete the room for good (its creator, while a member)
+      description: >
+        Every photo and video is removed like a removal by the creator, open gatherings are
+        closed and invite links revoked. It cannot be undone. A prepaid room can be deleted;
+        nothing is refunded by it and the payment stays listed with `roomDeleted`. Safe to
+        repeat: the creator gets 204 again. What an interrupted call leaves is finished by a
+        repeat or by a job within minutes; nobody can see or download anything meanwhile.
+        Addresses handed out before expire on their own.
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not the room's creator, or not a current member (`FORBIDDEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: >
+            The room has a subscription in force, a cancelled one included until its period is
+            over (`SUBSCRIPTION_ACTIVE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: A member other than the creator, after the deletion (`ROOM_DELETED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /v1/rooms/{roomId}/members:
     parameters:
@@ -781,7 +825,8 @@ paths:
       responses:
         '200':
           description: >
-            Preview. `valid` is false when the invite has expired or was replaced by a newer one;
+            Preview. `valid` is false when the invite has expired, was replaced by a newer one or
+            its room was deleted;
             `roomName` and `memberCount` are then null.
           content:
             application/json:
@@ -1853,6 +1898,7 @@ components:
             - ROOM_FULL
             - NICKNAME_TAKEN
             - INVITE_INVALID
+            - ROOM_DELETED
             - GATHERING_ALREADY_OPEN
             - AGE_NOT_CONFIRMED
             - PHOTO_LOCKED
@@ -2261,6 +2307,7 @@ components:
         - paymentId
         - roomId
         - roomName
+        - roomDeleted
         - kind
         - tier
         - amount
@@ -2279,6 +2326,9 @@ components:
           format: uuid
         roomName:
           type: string
+        roomDeleted:
+          type: boolean
+          description: The room's creator has deleted it.
         kind:
           type: string
           enum: [prepaid, subscription]

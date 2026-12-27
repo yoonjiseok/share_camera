@@ -202,9 +202,11 @@ public class PhotoRemover {
     /** Daily job: ids of locked photos whose lock_expires_at has passed. */
     public List<UUID> findExpiredLocked(Instant now) {
         return jdbc.sql("""
-                        SELECT id FROM photos
-                         WHERE locked AND status = 'ready' AND lock_expires_at <= :now
-                         ORDER BY lock_expires_at, id
+                        SELECT p.id FROM photos p
+                          JOIN rooms r ON r.id = p.room_id
+                         WHERE p.locked AND p.status = 'ready' AND p.lock_expires_at <= :now
+                           AND r.deleted_at IS NULL
+                         ORDER BY p.lock_expires_at, p.id
                         """)
                 .param("now", Db.ts(now))
                 .query((rs, n) -> Db.uuid(rs, "id"))
@@ -238,6 +240,7 @@ public class PhotoRemover {
     private static final String PAST_FREE_RETENTION_SQL = """
             g.status = 'closed' AND g.ended_at <= :cutoff
             AND r.plan = 'free'
+            AND r.deleted_at IS NULL
             AND (r.coverage_ended_at IS NULL OR r.coverage_ended_at <= :graceCutoff)
             AND (r.refund_grace_until IS NULL OR r.refund_grace_until <= :now)
             AND NOT EXISTS (SELECT 1 FROM photos l
@@ -320,7 +323,7 @@ public class PhotoRemover {
     }
 
     /** "This prepaid room is past its retention": only a prepaid room, and only from keep_until. */
-    private static final String PAST_KEEP_UNTIL_SQL = "plan = 'prepaid' AND keep_until <= :now";
+    private static final String PAST_KEEP_UNTIL_SQL = "plan = 'prepaid' AND keep_until <= :now AND deleted_at IS NULL";
 
     /** Daily job: prepaid rooms past keep_until that still have photos. */
     public List<UUID> findRoomsPastKeepUntil(Instant now) {
@@ -373,6 +376,39 @@ public class PhotoRemover {
         jdbc.sql("UPDATE gatherings SET photo_count = 0 WHERE room_id = :roomId")
                 .param("roomId", roomId)
                 .update();
+        return removed.size();
+    }
+
+    /**
+     * The next photos of a deleted room, pending ones and videos included, taken out as removals
+     * by the room's creator. Only ever touches a room that is marked deleted. Set-based, as a
+     * room can hold thousands. The caller holds the room and gathering locks.
+     *
+     * @return number of photos removed; 0 when none is left
+     */
+    @Transactional
+    public int removeOfDeletedRoom(UUID roomId, int limit, Instant now) {
+        List<Keys> removed = jdbc.sql("""
+                        UPDATE photos p
+                           SET status = 'removed', removed_at = :now, removed_by = r.created_by,
+                               locked = false, lock_expires_at = NULL
+                          FROM rooms r
+                         WHERE r.id = :roomId AND r.deleted_at IS NOT NULL AND p.room_id = r.id
+                           AND p.status <> 'removed'
+                           AND p.id IN (SELECT id FROM photos
+                                         WHERE room_id = :roomId AND status <> 'removed'
+                                         ORDER BY id
+                                         LIMIT :limit)
+                        RETURNING p.original_key, p.thumb_key, p.preview_key, p.upload_id
+                        """)
+                .param("now", Db.ts(now))
+                .param("roomId", roomId)
+                .param("limit", limit)
+                .query(PhotoRemover::mapKeys)
+                .list();
+        for (Keys keys : removed) {
+            queueFiles(keys, REASON_CREATOR_REMOVED, now);
+        }
         return removed.size();
     }
 

@@ -364,6 +364,10 @@ export function createVideoUploader(deps: VideoDeps) {
         } else if (code === 'FILE') {
           // The phone no longer gives the file: the record stays, so it can be chosen again.
           update(entry, { status: 'failed', message: '동영상 파일을 읽지 못했어요. 다시 골라 주세요.' });
+        } else if (code === 'ROOM_DELETED') {
+          // Nothing to free or resume: the server dropped the room's uploads with it.
+          update(entry, { status: 'failed', message: '방이 지워져서 올리지 못했어요' });
+          await dropRecord(entry.view.photoId);
         } else if (code !== 'OTHER_PARTICIPANT' && (isPermanentFailure(error) || code === 'UPLOAD_RESTART_REQUIRED')) {
           update(entry, { status: 'failed', message: deps.message(error) });
           // It will never be sent: free its place under the caps.
@@ -477,6 +481,16 @@ export function createVideoUploader(deps: VideoDeps) {
         if (!isPermanentFailure(error)) return publish();
       }
       await dropRecord(photoId);
+    },
+
+    // The user deleted the room of these gatherings: stop and forget, with nothing to tell
+    // the server.
+    async dropGatherings(gatheringIds: ReadonlySet<string>): Promise<void> {
+      const here = entries.filter((entry) => gatheringIds.has(entry.gatheringId));
+      here.forEach((entry) => entry.abort.abort());
+      entries = entries.filter((entry) => !here.includes(entry));
+      publish();
+      for (const record of [...records]) if (gatheringIds.has(record.gatheringId)) await dropRecord(record.id);
     },
 
     // Forgets one left by an earlier visit and frees its place in the room. Rejects when the

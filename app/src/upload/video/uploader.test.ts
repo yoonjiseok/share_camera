@@ -341,3 +341,35 @@ describe('video uploader', () => {
     expect(t.calls.starts).toHaveLength(1);
   });
 });
+
+describe('a room its creator deleted', () => {
+  it('stops a refused video with the reason and keeps no record', async () => {
+    const { uploader, state, calls, records } = setup();
+    await uploader.setOwner('u1');
+    state.completeErrors.push(fail(410, 'ROOM_DELETED'));
+    uploader.enqueue(video());
+    await flush();
+
+    expect(uploader.getSnapshot().items).toMatchObject([{ status: 'failed', message: '방이 지워져서 올리지 못했어요' }]);
+    expect(records.size).toBe(0);
+    expect(calls.removed).toEqual([]);
+  });
+
+  it('forgets the videos of a room the user deleted without telling the server', async () => {
+    const { uploader, state, calls, records, released } = setup();
+    await uploader.setOwner('u1');
+    state.hold = true;
+    uploader.enqueue(video());
+    await flush();
+    expect(records.size).toBe(1);
+
+    await uploader.dropGatherings(new Set(['g1']));
+    released.forEach((release) => release());
+    await flush();
+
+    expect(uploader.getSnapshot()).toEqual({ items: [], unfinished: [] });
+    expect(records.size).toBe(0);
+    expect(calls.removed).toEqual([]);
+    expect(calls.completed).toBe(0);
+  });
+});

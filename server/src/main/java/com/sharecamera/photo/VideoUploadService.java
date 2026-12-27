@@ -322,6 +322,8 @@ public class VideoUploadService {
                 .query()
                 .listOfRows();
         roomService.lockMembership(roomId, userId);
+        // Refuses a room deleted while this waited for its lock.
+        roomService.requireMember(roomId, userId);
     }
 
     /** Counts what is under way too, so that nobody starts what cannot finish. */

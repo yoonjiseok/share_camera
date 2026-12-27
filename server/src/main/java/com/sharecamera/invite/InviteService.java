@@ -133,15 +133,17 @@ public class InviteService {
     @Transactional(readOnly = true)
     public InvitePreviewResponse preview(String code) {
         InviteRow invite = findInvite(code);
+        // Asked first: a deleted room's links are all revoked, and answer like any revoked one.
+        if (!invite.usableAt(Db.now())) {
+            return new InvitePreviewResponse(null, null, false);
+        }
         RoomResponse room;
         try {
             room = roomService.getRoom(invite.roomId());
         } catch (ApiException e) {
             throw inviteNotFound();
         }
-        return invite.usableAt(Db.now())
-                ? new InvitePreviewResponse(room.name(), room.memberCount(), true)
-                : new InvitePreviewResponse(null, null, false);
+        return new InvitePreviewResponse(room.name(), room.memberCount(), true);
     }
 
     /**

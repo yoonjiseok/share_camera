@@ -11,7 +11,7 @@ import { PhotoViewer } from './PhotoViewer';
 import { gatheringSignature, shouldReloadPhotos } from './polling';
 import { saveMany } from './save';
 import { api } from '../api';
-import { errorMessage, isRoomClosed } from '../api/errors';
+import { errorMessage, isRoomClosed, isRoomDeleted } from '../api/errors';
 import type { GatheringDetail, Member, Photo, PhotoPage, PhotoSort } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { OPEN_GATHERING_POLL_MS } from '../constants';
@@ -165,8 +165,9 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   // Nothing left to view: the viewer must not come back when a photo arrives.
   if (viewerIndex !== null && viewable.length === 0 && !photos.isFetching) setViewerIndex(null);
 
-  if ([gathering.error, room.error, photos.error].some(isRoomClosed)) {
-    return <RoomClosed roomId={roomId} gatheringId={gatheringId} />;
+  const errors = [gathering.error, room.error, photos.error];
+  if (errors.some(isRoomClosed)) {
+    return <RoomClosed roomId={roomId} gatheringId={gatheringId} deleted={errors.some(isRoomDeleted)} />;
   }
   if (gathering.isPending || (roomId !== undefined && room.isPending)) return <Loading />;
   if (gathering.isError) {

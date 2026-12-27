@@ -1001,3 +1001,49 @@ describe('a participant who is no longer in the room', () => {
     expect(items()).toMatchObject([{ status: 'failed', errorCode: 'NOT_FOUND' }]);
   });
 });
+
+describe('a room its creator deleted', () => {
+  const deleted = () => fail(410, 'ROOM_DELETED');
+
+  it('refuses a chosen photo for good, drops it and says why', async () => {
+    const { queue, state, calls, input, items, store } = await ready();
+    state.startError = deleted();
+    await queue.enqueue(input('a', { source: 'picker' }));
+    await queue.drain();
+
+    expect(isPermanentFailure(deleted())).toBe(true);
+    expect(calls.start).toHaveLength(1);
+    expect(items()).toEqual([]);
+    expect(store.files.size).toBe(0);
+    expect(droppedText(queue.getSnapshot().dropped)).toEqual(['a.heic: 방이 지워져서 올리지 못했어요']);
+  });
+
+  // It may exist nowhere else: kept for saving, never sent again.
+  it('keeps a photo just taken, not to be tried again', async () => {
+    const { queue, state, calls, input, items } = await ready();
+    state.startError = deleted();
+    await queue.enqueue(input('a'));
+    await queue.drain();
+    await queue.retry();
+    await queue.drain();
+
+    expect(calls.start).toHaveLength(1);
+    expect(items()).toMatchObject([{ status: 'failed', errorCode: 'ROOM_DELETED' }]);
+    expect(canRetry(items()[0])).toBe(false);
+    expect(uploadStatus(queue.getSnapshot())).toMatchObject({ message: '방이 지워져서 올리지 못했어요.' });
+  });
+
+  it('is forgotten with its files when the user deleted it, other rooms untouched', async () => {
+    const { queue, state, input, items, store } = await ready();
+    state.online = false;
+    await queue.enqueue(input('a'));
+    await queue.enqueue(input('b', { gatheringId: 'g2' }));
+    store.dropped.set('x', { id: 'x', userId: 'u1', gatheringId: 'g1', name: 'x.heic', reason: 'window' });
+
+    await queue.dropGatherings(new Set(['g1']));
+
+    expect(items().map((item) => item.gatheringId)).toEqual(['g2']);
+    expect([...store.files.values()]).toEqual(['b']);
+    expect(store.dropped.size).toBe(0);
+  });
+});

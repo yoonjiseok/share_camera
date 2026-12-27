@@ -62,8 +62,8 @@ export type DroppedPhoto = {
   name: string;
   // 'window': the gathering no longer takes uploads. 'decode': the browser cannot open it.
   // 'refused': an event room's upload period or photo cap; `message` says which.
-  // 'left': no longer a member of the room (kicked, or left).
-  reason: 'window' | 'decode' | 'refused' | 'left';
+  // 'left': no longer a member of the room (kicked, or left). 'deleted': the room was deleted.
+  reason: 'window' | 'decode' | 'refused' | 'left' | 'deleted';
   message?: string;
 };
 
@@ -163,6 +163,7 @@ const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
   ROOM_PHOTO_CAP: 'refused',
   UPLOADER_PHOTO_CAP: 'refused',
   FORBIDDEN: 'left',
+  ROOM_DELETED: 'deleted',
 };
 
 // A refusal (window over, caps, period) stays refused; everything else may be tried again.
@@ -375,7 +376,7 @@ export function createUploadQueue(deps: QueueDeps) {
     } else if (reason) {
       const { userId, gatheringId, name } = current;
       // The server's own sentence names the date or the cap that was reached.
-      const message = reason === 'decode' || reason === 'left' ? undefined : sentence;
+      const message = reason === 'decode' || reason === 'left' || reason === 'deleted' ? undefined : sentence;
       if (current.source === 'camera') {
         await change(id, { status: 'failed', errorCode: code, errorMessage: message });
       } else {
@@ -542,6 +543,14 @@ export function createUploadQueue(deps: QueueDeps) {
     async discard(id: string): Promise<void> {
       const item = (await deps.storage.load()).items.find((other) => other.id === id);
       if (item) await remove(item);
+    },
+
+    // The user deleted the room of these gatherings: nothing of theirs is sent or kept.
+    async dropGatherings(gatheringIds: ReadonlySet<string>): Promise<void> {
+      const { items, dropped } = await deps.storage.load();
+      for (const item of items) if (gatheringIds.has(item.gatheringId)) await remove(item);
+      for (const photo of dropped) if (gatheringIds.has(photo.gatheringId)) await deps.storage.removeDropped(photo.id);
+      await refresh();
     },
 
     // What was queued by someone who is not the current participant (`userId`, or nobody).

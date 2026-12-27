@@ -9,9 +9,17 @@ import { spacing } from '../ui/theme';
 import { uploadQueue } from '../upload';
 import { UploadNotice } from '../upload/UploadNotice';
 
-// Shown by every screen of a room the server answers 403 for: the participant was kicked
-// (or left). The room leaves the list and the caches.
-export function RoomClosed({ roomId, gatheringId }: { roomId?: string; gatheringId?: string }) {
+// Shown by every screen of a room the server refuses: the participant was kicked (or left),
+// or the room's creator deleted it. The room leaves the list and the caches.
+export function RoomClosed({
+  roomId,
+  gatheringId,
+  deleted,
+}: {
+  roomId?: string;
+  gatheringId?: string;
+  deleted?: boolean;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -37,7 +45,9 @@ export function RoomClosed({ roomId, gatheringId }: { roomId?: string; gathering
         {/* Photos just taken that were refused are offered for saving here. */}
         <UploadNotice />
       </View>
-      <EmptyState title="이 방에서 나오게 됐어요" message="이 방의 사진은 더 이상 볼 수 없어요.">
+      <EmptyState
+        title={deleted ? '방 만든 사람이 지운 방이에요' : '이 방에서 나오게 됐어요'}
+        message={deleted ? undefined : '이 방의 사진은 더 이상 볼 수 없어요.'}>
         <Button title="처음으로" variant="outline" size="md" style={{ marginTop: spacing.xl }} onPress={() => router.dismissTo('/')} />
       </EmptyState>
     </Screen>

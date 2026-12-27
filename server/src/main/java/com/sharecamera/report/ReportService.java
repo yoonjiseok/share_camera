@@ -42,6 +42,11 @@ public class ReportService {
         if (photoId == null) {
             throw new ApiException(ErrorCode.VALIDATION, "신고할 사진을 골라 주세요.");
         }
+        jdbc.sql("SELECT room_id FROM photos WHERE id = :id")
+                .param("id", photoId)
+                .query((rs, n) -> Db.uuid(rs, "room_id"))
+                .optional()
+                .ifPresent(roomId -> roomService.requireNotDeleted(roomId, reporterId));
         Target target = jdbc.sql("SELECT room_id, uploader_id FROM photos WHERE id = :id AND status = 'ready'")
                 .param("id", photoId)
                 .query((rs, n) -> new Target(Db.uuid(rs, "room_id"), Db.uuid(rs, "uploader_id")))

@@ -35,7 +35,7 @@ public class Payments {
 
     // "inForce", "used", "gathering_started" and "member_joined" are the facts of RefundPolicy.
     private static final String SELECT = """
-            SELECT p.id, p.room_id, p.payer_id, r.name, p.kind, p.prepaid_tier, p.amount, p.paid_at,
+            SELECT p.id, p.room_id, p.payer_id, r.name, r.deleted_at IS NOT NULL AS room_deleted, p.kind, p.prepaid_tier, p.amount, p.paid_at,
                    p.status, p.refunded_at, p.unlocked_photo_count,
                    CASE p.kind
                        WHEN 'prepaid' THEN r.plan = 'prepaid' AND p.id = (
@@ -143,6 +143,7 @@ public class Payments {
                         Db.uuid(rs, "id"),
                         Db.uuid(rs, "room_id"),
                         rs.getString("name"),
+                        rs.getBoolean("room_deleted"),
                         kind,
                         rs.getString("prepaid_tier"),
                         rs.getInt("amount"),

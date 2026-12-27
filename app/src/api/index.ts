@@ -95,6 +95,8 @@ export const api = {
   renameRoom: (roomId: string, name: string) =>
     client.request<Room>('PATCH', `/v1/rooms/${id(roomId)}`, { body: { name } }),
   leaveRoom: (roomId: string) => client.request<void>('POST', `/v1/rooms/${id(roomId)}/leave`),
+  // The room's creator only. Every photo and video goes with it; cannot be undone.
+  deleteRoom: (roomId: string) => client.request<void>('DELETE', `/v1/rooms/${id(roomId)}`),
 
   listMembers: (roomId: string, query: { q?: string; sort?: MemberSort; cursor?: string; limit?: number } = {}) =>
     client.request<MemberPage>('GET', `/v1/rooms/${id(roomId)}/members${queryString(query)}`),

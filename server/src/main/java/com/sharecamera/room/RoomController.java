@@ -4,6 +4,7 @@ import com.sharecamera.auth.AuthInterceptor;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,8 +23,10 @@ public class RoomController {
     public record RoomListResponse(List<RoomResponse> rooms) {}
 
     private final RoomService roomService;
+    private final RoomDeletionService deletionService;
 
-    public RoomController(RoomService roomService) {
+    public RoomController(RoomService roomService, RoomDeletionService deletionService) {
+        this.deletionService = deletionService;
         this.roomService = roomService;
     }
 
@@ -61,6 +64,12 @@ public class RoomController {
             @PathVariable("roomId") UUID roomId,
             @RequestBody RoomNameRequest request) {
         return roomService.rename(userId, roomId, request.name());
+    }
+
+    @DeleteMapping("/v1/rooms/{roomId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("roomId") UUID roomId) {
+        deletionService.delete(userId, roomId);
     }
 
     @PostMapping("/v1/rooms/{roomId}/leave")

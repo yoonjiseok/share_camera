@@ -18,6 +18,7 @@ const FAILURE_MESSAGES: Record<string, string> = {
   REJECTED_FILE: '올라간 파일이 사진 정보와 달라 올리지 못했어요.',
   QUOTA: '휴대폰 저장 공간이 부족해요. 공간을 비우고 다시 시도해 주세요.',
   FORBIDDEN: '이 방의 멤버가 아니어서 올리지 못했어요.',
+  ROOM_DELETED: '방이 지워져서 올리지 못했어요.',
 };
 
 export function failureMessage(item: Pick<UploadItem, 'errorCode' | 'errorMessage'>): string {
@@ -67,6 +68,7 @@ const DROP_MESSAGES: Record<DroppedPhoto['reason'], string> = {
   decode: '이 브라우저에서 열 수 없는 사진이라 올리지 않았어요',
   refused: '방에서 받지 않아 올리지 못했어요',
   left: '이 방의 멤버가 아니어서 올리지 못했어요',
+  deleted: '방이 지워져서 올리지 못했어요',
 };
 
 // One line per reason, naming the photos: "IMG_1.HEIC 외 2장: …".

@@ -11,6 +11,8 @@ public enum ErrorCode {
     ROOM_FULL(HttpStatus.CONFLICT),
     NICKNAME_TAKEN(HttpStatus.CONFLICT),
     INVITE_INVALID(HttpStatus.GONE),
+    /** The creator deleted the room; only its members of then are told. */
+    ROOM_DELETED(HttpStatus.GONE),
     GATHERING_ALREADY_OPEN(HttpStatus.CONFLICT),
     AGE_NOT_CONFIRMED(HttpStatus.FORBIDDEN),
     PHOTO_LOCKED(HttpStatus.FORBIDDEN),

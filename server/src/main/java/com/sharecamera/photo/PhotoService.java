@@ -222,7 +222,9 @@ public class PhotoService {
                 requireAccepted(gathering, terms, now);
                 tx.executeWithoutResult(status -> {
                     userService.lockActive(userId);
+                    roomService.holdRoom(gathering.roomId());
                     roomService.lockMembership(gathering.roomId(), userId);
+                    roomService.requireMember(gathering.roomId(), userId);
                     declare(row.id(), request);
                 });
             }
@@ -245,8 +247,12 @@ public class PhotoService {
 
     private void insertPending(UUID userId, GatheringRow gathering, StartUploadRequest request, Instant now) {
         userService.lockActive(userId);
+        // A deletion of the room waits for this insert and then removes the row, or has happened
+        // and refuses it.
+        roomService.holdRoom(gathering.roomId());
         // A kick waits for this insert and then removes the row, or has happened and refuses it.
         roomService.lockMembership(gathering.roomId(), userId);
+        roomService.requireMember(gathering.roomId(), userId);
         requirePendingPlace(userId, gathering.roomId());
         UUID photoId = UuidV7.generate();
         // Staging keys: the only ones upload addresses are made for. Completion copies away.
@@ -382,6 +388,7 @@ public class PhotoService {
                 .query(PhotoRow::fromRow)
                 .optional()
                 .orElseThrow(PhotoService::photoNotFound);
+        roomService.requireNotDeleted(photo.roomId(), userId);
         boolean removed = photo.status().equals("removed");
         if (!photo.uploaderId().equals(userId)) {
             if (removed) {
@@ -787,6 +794,7 @@ public class PhotoService {
                         Db.uuid(rs, "room_id"), Db.uuid(rs, "uploader_id"), rs.getBoolean("removed")))
                 .optional()
                 .orElseThrow(PhotoService::photoNotFound);
+        roomService.requireNotDeleted(photo.roomId(), userId);
         if (photo.uploaderId().equals(userId)) {
             // To its uploader a photo that was taken out does not exist any more.
             if (photo.removed()) {
@@ -804,6 +812,11 @@ public class PhotoService {
 
     /** A ready photo in a room the viewer is in, and not locked for the viewer. */
     private PhotoRow requireReadyForMember(UUID photoId, UUID userId) {
+        jdbc.sql("SELECT room_id FROM photos WHERE id = :id")
+                .param("id", photoId)
+                .query((rs, n) -> Db.uuid(rs, "room_id"))
+                .optional()
+                .ifPresent(roomId -> roomService.requireNotDeleted(roomId, userId));
         PhotoRow photo = findLivePhoto(photoId, userId);
         if (!photo.ready()) {
             throw photoNotFound();

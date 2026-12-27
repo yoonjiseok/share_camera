@@ -30,6 +30,9 @@ export function paymentStatus(payment: Pick<Payment, 'status' | 'refundedAt'>, n
 export const paymentLine = (payment: Pick<Payment, 'amount' | 'paidAt'>, now?: number) =>
   `${priceText(payment.amount)} · ${dayOf(payment.paidAt, now)}`;
 
+// The room was deleted by its creator. Read this way until the generated type has the field.
+export const isDeletedRoom = (payment: object) => (payment as { roomDeleted?: boolean }).roomDeleted === true;
+
 // The server's reason codes. Looked up by string: it may send one the app does not know.
 const REFUND_REASONS: Record<string, string> = {
   ALREADY_REFUNDED: '지난 결제라 환불할 수 없어요',

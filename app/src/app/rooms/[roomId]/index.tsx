@@ -7,7 +7,7 @@ import { deletionNotice, pastLockedNotice } from '../../../album/banners';
 import { limitSummary } from '../../../album/limit';
 import { saveMany } from '../../../album/save';
 import { api } from '../../../api';
-import { ApiError, errorMessage, isRoomClosed } from '../../../api/errors';
+import { ApiError, errorMessage, isRoomClosed, isRoomDeleted } from '../../../api/errors';
 import type { Gathering } from '../../../api/types';
 import { gatheringCaption } from '../../../gathering/label';
 import { StartGathering } from '../../../gathering/StartGathering';
@@ -103,7 +103,8 @@ export default function RoomScreen() {
     },
   });
 
-  if ([room.error, gatherings.error, openDetail.error].some(isRoomClosed)) return <RoomClosed roomId={roomId} />;
+  const errors = [room.error, gatherings.error, openDetail.error];
+  if (errors.some(isRoomClosed)) return <RoomClosed roomId={roomId} deleted={errors.some(isRoomDeleted)} />;
   if (room.isPending) return <Loading />;
   if (room.isError) {
     return <ErrorState message={errorMessage(room.error)} onRetry={() => void room.refetch()} />;

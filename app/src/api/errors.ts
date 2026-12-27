@@ -47,6 +47,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   PAYMENT_AMOUNT_MISMATCH: '결제 금액이 요금과 달라요.',
   REFUND_NOT_ALLOWED: '지금은 환불할 수 없는 결제예요.',
   EVENT_DATE_LOCKED: '사진이 올라온 뒤에는 행사 날짜를 바꿀 수 없어요.',
+  ROOM_DELETED: '방 만든 사람이 지운 방이에요.',
   SUBSCRIPTION_ACTIVE: '결제 중인 방이 있어요. 구독을 먼저 해지해 주세요.',
   REFRESH_RETRY: '연결이 잠시 불안정해요. 조금 뒤에 다시 시도해 주세요.',
   FREE_ROOM_DAILY_LIMIT: '무료 방은 하루에 모임을 한 번만 시작할 수 있어요.',
@@ -57,9 +58,15 @@ const MESSAGES: Record<ApiError['code'], string> = {
   OTHER_PARTICIPANT: '다른 참여자로 바뀌었어요. 화면을 새로고침해 주세요.',
 };
 
-// The server no longer counts this participant as a member of the room (kicked, or left).
+// The room's creator deleted it. Only those who were its members are told.
+export function isRoomDeleted(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'ROOM_DELETED';
+}
+
+// The room will not answer this participant again: they are no longer a member (kicked, or
+// left), or it was deleted. It is not polled or asked again.
 export function isRoomClosed(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 403 && error.code === 'FORBIDDEN';
+  return (error instanceof ApiError && error.status === 403 && error.code === 'FORBIDDEN') || isRoomDeleted(error);
 }
 
 // For answers where the server's own sentence says more than the code: which rule was

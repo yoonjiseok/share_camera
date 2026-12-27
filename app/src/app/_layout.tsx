@@ -121,6 +121,7 @@ function RootStack() {
         <Stack.Screen name="rooms/[roomId]/invite" />
         <Stack.Screen name="rooms/[roomId]/members" />
         <Stack.Screen name="rooms/[roomId]/manage" />
+        <Stack.Screen name="rooms/[roomId]/delete" />
         <Stack.Screen name="rooms/[roomId]/plan" options={{ presentation: 'modal' }} />
         <Stack.Screen name="new-room" options={{ presentation: 'modal' }} />
         <Stack.Screen name="gatherings/[gatheringId]/index" />

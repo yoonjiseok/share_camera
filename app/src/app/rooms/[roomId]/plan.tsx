@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { api, devPlans } from '../../../api';
-import { errorMessage, isRoomClosed, serverMessage } from '../../../api/errors';
+import { errorMessage, isRoomClosed, isRoomDeleted, serverMessage } from '../../../api/errors';
 import type { Plan, PrepaidTier } from '../../../api/types';
 import { refundSummary } from '../../../plan/payments';
 import { PrepaidFields, validEventDate } from '../../../plan/PrepaidFields';
@@ -54,7 +54,7 @@ export default function PlanScreen() {
     onError: (error) => Alert.alert('방 종류를 바꾸지 못했어요', serverMessage(error)),
   });
 
-  if (isRoomClosed(room.error)) return <RoomClosed roomId={roomId} />;
+  if (isRoomClosed(room.error)) return <RoomClosed roomId={roomId} deleted={isRoomDeleted(room.error)} />;
   if (room.isPending || plans.isPending) return <Loading />;
   if (room.isError || plans.isError) {
     const retry = () => {

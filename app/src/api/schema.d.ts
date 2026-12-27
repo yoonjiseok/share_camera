@@ -186,7 +186,11 @@ export interface paths {
         get: operations["getRoom"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete the room for good (its creator, while a member)
+         * @description Every photo and video is removed like a removal by the creator, open gatherings are closed and invite links revoked. It cannot be undone. A prepaid room can be deleted; nothing is refunded by it and the payment stays listed with `roomDeleted`. Safe to repeat: the creator gets 204 again. What an interrupted call leaves is finished by a repeat or by a job within minutes; nobody can see or download anything meanwhile. Addresses handed out before expire on their own.
+         */
+        delete: operations["deleteRoom"];
         options?: never;
         head?: never;
         /** Rename the room (any member; a prepaid room only its creator) */
@@ -881,7 +885,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "PHOTO_REMOVED" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "VIDEO_NOT_ALLOWED" | "VIDEO_TOO_LONG" | "VIDEO_TOO_LARGE" | "VIDEO_TYPE_NOT_SUPPORTED" | "VIDEO_UPLOADER_CAP" | "VIDEO_ROOM_CAP" | "UPLOAD_RESTART_REQUIRED" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "ROOM_DELETED" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "PHOTO_REMOVED" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "VIDEO_NOT_ALLOWED" | "VIDEO_TOO_LONG" | "VIDEO_TOO_LARGE" | "VIDEO_TYPE_NOT_SUPPORTED" | "VIDEO_UPLOADER_CAP" | "VIDEO_ROOM_CAP" | "UPLOAD_RESTART_REQUIRED" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -1059,6 +1063,8 @@ export interface components {
             /** Format: uuid */
             roomId: string;
             roomName: string;
+            /** @description The room's creator has deleted it. */
+            roomDeleted: boolean;
             /** @enum {string} */
             kind: "prepaid" | "subscription";
             /** @description The prepaid tier bought; null for a subscription. */
@@ -1979,6 +1985,55 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    deleteRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: components["parameters"]["RoomId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the room's creator, or not a current member (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The room has a subscription in force, a cancelled one included until its period is over (`SUBSCRIPTION_ACTIVE`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A member other than the creator, after the deletion (`ROOM_DELETED`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     renameRoom: {
         parameters: {
             query?: never;
@@ -2465,7 +2520,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Preview. `valid` is false when the invite has expired or was replaced by a newer one; `roomName` and `memberCount` are then null. */
+            /** @description Preview. `valid` is false when the invite has expired, was replaced by a newer one or its room was deleted; `roomName` and `memberCount` are then null. */
             200: {
                 headers: {
                     [name: string]: unknown;
