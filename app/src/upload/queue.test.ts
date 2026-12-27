@@ -31,6 +31,8 @@ const photo = (id: string): Photo => ({
   mine: true,
   thumbUrl: null,
   previewUrl: null,
+  mediaType: 'photo',
+  durationMs: null,
 });
 
 const fail = (status: number, code: string) => Object.assign(new Error(code), { status, code });

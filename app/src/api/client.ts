@@ -20,6 +20,8 @@ type RequestOptions = {
   auth?: boolean;
   // The participant this request is for: it is not sent under anybody else's session.
   as?: string;
+  // For the few calls the server takes long over.
+  timeoutMs?: number;
 };
 
 // An answer with its body already read, inside the time limit.
@@ -63,12 +65,18 @@ export function createApiClient({
   let generation = 0;
   let refreshing: Promise<Session | null> | null = null;
 
-  async function send(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Reply> {
+  async function send(
+    method: string,
+    path: string,
+    body?: unknown,
+    extra?: Record<string, string>,
+    timeoutMs: number = API_TIMEOUT_MS,
+  ): Promise<Reply> {
     const headers: Record<string, string> = { Accept: 'application/json', ...extra };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     // A request can hang for good after a network switch.
     const abort = new AbortController();
-    const cancel = deadline(() => abort.abort(), API_TIMEOUT_MS);
+    const cancel = deadline(() => abort.abort(), timeoutMs);
     try {
       const response = await fetchFn(`${baseUrl}${path}`, {
         method,
@@ -154,10 +162,11 @@ export function createApiClient({
   }
 
   async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-    const { body, auth = true, as } = options;
+    const { body, auth = true, as, timeoutMs } = options;
     if (!auth) return parse<T>(await send(method, path, body));
 
-    const authorized = (token: string) => send(method, path, body, { Authorization: `Bearer ${token}` });
+    const authorized = (token: string) =>
+      send(method, path, body, { Authorization: `Bearer ${token}` }, timeoutMs);
     if (accessToken === null) await restore();
     const used = accessToken;
     if (used === null) throw new ApiError(401, 'UNAUTHORIZED');

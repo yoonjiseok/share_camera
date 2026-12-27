@@ -24,6 +24,15 @@ public enum ErrorCode {
     UPLOAD_PERIOD_OVER(HttpStatus.CONFLICT),
     ROOM_PHOTO_CAP(HttpStatus.CONFLICT),
     UPLOADER_PHOTO_CAP(HttpStatus.CONFLICT),
+    /** Videos are taken in prepaid rooms only. */
+    VIDEO_NOT_ALLOWED(HttpStatus.CONFLICT),
+    VIDEO_TOO_LONG(HttpStatus.BAD_REQUEST),
+    VIDEO_TOO_LARGE(HttpStatus.BAD_REQUEST),
+    VIDEO_TYPE_NOT_SUPPORTED(HttpStatus.BAD_REQUEST),
+    VIDEO_UPLOADER_CAP(HttpStatus.CONFLICT),
+    VIDEO_ROOM_CAP(HttpStatus.CONFLICT),
+    /** The parts uploaded so far are gone: starting the same video again makes a new upload. */
+    UPLOAD_RESTART_REQUIRED(HttpStatus.CONFLICT),
     PREPAID_GATHERING_FIXED(HttpStatus.CONFLICT),
     PLAN_CHANGE_NOT_ALLOWED(HttpStatus.CONFLICT),
     ALREADY_SUBSCRIBED(HttpStatus.CONFLICT),

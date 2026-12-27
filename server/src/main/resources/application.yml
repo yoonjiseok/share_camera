@@ -123,6 +123,22 @@ app:
     deletion-notice: 14d
     # Hypothesis value: an event date can be at most this many days after today (Korean date).
     max-event-days-ahead: 365
+  video:
+    # Hypothesis values (CLAUDE.md "동영상"): prepaid rooms only. One video: 5 minutes and 1 GiB.
+    max-duration: 5m
+    max-bytes: 1073741824
+    # Hypothesis values: videos per participant and room, and video bytes per room by tier
+    # (20 / 50 / 100 GiB). Over a cap the video is refused, never locked.
+    per-uploader: 10
+    small-room-bytes: 21474836480
+    medium-room-bytes: 53687091200
+    large-room-bytes: 107374182400
+    # Stored and played as uploaded: the server converts nothing.
+    mime-types: video/mp4,video/quicktime
+    # Hypothesis value: 16 MiB parts (the storage needs at least 5 MiB).
+    part-size: 16777216
+    playback-url-ttl: 1h
+    max-part-addresses: 50
   subscription:
     # Hypothesis value ("구독이 끝난 뒤 유예"): how long a room whose subscription ended keeps
     # its existing photos before the free retention applies.
@@ -152,6 +168,8 @@ app:
     # Per participant. One album selection can be hundreds of photos.
     upload-start: { max: 600, window: 10m }
     report: { max: 10, window: 10m }
+    # Per participant: asking for part addresses and listing the parts of video uploads.
+    upload-parts: { max: 1200, window: 10m }
   cors:
     # Comma-separated origins, other than the API's own, that may call with the cookie.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

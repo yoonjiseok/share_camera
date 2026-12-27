@@ -4,7 +4,7 @@ Spring Boot API for the photo-gathering website (temporary name `sharecamera`).
 The binding spec is `../CLAUDE.md`. The API contract is `openapi.yaml`; the web page generates its types from it.
 
 Scope: participants without login (guests), Kakao web login and
-linking (with merging), rooms, invite links, gatherings, photo upload flow and album, hearts, taking out photos, the room creator's moderation, reports and
+linking (with merging), rooms, invite links, gatherings, photo and video upload flow and album, hearts, taking out photos, the room creator's moderation, reports and
 blocks, room plans (free, prepaid, subscription) with their limits and member caps, rate
 limits, disconnecting Kakao on withdrawal, payment records and refunds, and the scheduled jobs. No
 payment provider is connected yet (see "Room plans" and "Payments and refunds").
@@ -171,6 +171,47 @@ The room's creator, while a member, in every plan (`CLAUDE.md` "방 관리"; cod
   queued before they are made and unqueued when a photo takes them, so none is left behind.
 - Cost: three copy operations and, for about two hours, double storage per photo.
 
+## Video upload
+
+Prepaid rooms only. A video is a row of `photos` (`media_type = 'video'`, `V17`); album, hearts, removal,
+reports and downloading are the photo's own. Nothing is converted: the original is stored and played as is.
+Exact requests and error codes are in `openapi.yaml`.
+
+Client call sequence:
+
+1. Prepare: remove location data from the video file (the server cannot; CLAUDE.md "개인정보와 보안 규칙"),
+   make the two poster images, read duration and size, compute `contentHash` (size + head and tail).
+2. `POST /v1/gatherings/{gatheringId}/videos` with the declared values. The answer has `photo.id` and
+   `upload` (`partSize`, `partCount`, `assembled`, `thumbUrl`, `previewUrl`); `upload: null` = already done.
+3. PUT both posters to `thumbUrl` / `previewUrl` (exact `Content-Type` and length).
+4. `POST /v1/photos/{photoId}/parts` `{"partNumbers": [1, 2, 3]}` (at most 50), then PUT bytes
+   `(n-1)*partSize .. min(n*partSize, byteSize)` of the file to each address. Ask for a few at a time: an
+   address lives one hour. The page does not need to read the `ETag` headers.
+5. `POST /v1/photos/{photoId}/complete`. `UPLOAD_INCOMPLETE` = something is missing; resume and call again.
+6. Playback: `GET /v1/photos/{photoId}/playback-url` (1 hour, range requests). Download:
+   `GET /v1/photos/{photoId}/original-url` (5 minutes to start the download).
+
+Resuming (page closed, connection lost):
+
+1. Call step 2 again with the same `contentHash`, `byteSize` and `mimeType`: same video, new poster addresses.
+2. `GET /v1/photos/{photoId}/parts`. With `assembled: true` go to step 3 and 5 above. Otherwise send every
+   number from 1 to `partCount` that is not listed (step 4). `UPLOAD_RESTART_REQUIRED` = call step 2 again.
+
+Server side:
+
+- The multipart upload is made on the staging key. Completion lists the parts, checks every number and
+  length, joins them, checks size and type, copies to `photos/...` and decides the caps under the room lock.
+- An unfinished upload that is given up (7-day pending purge, removal, kick, withdrawal, refusal) is queued
+  in `storage_deletions` with its `upload_id`; the hourly job aborts it and retries until it succeeds. A new
+  upload is queued the moment it is made and unqueued when a row holds it.
+- Caps count unfinished uploads at start, only ready videos at completion. They are apart from the photo caps;
+  album and gathering counts include videos.
+
+To check on the real Cloudflare R2 (tests use MinIO): the bucket CORS rule for part `PUT`s; that a signed
+`UploadPart` address refuses another length; `CopyObject` of a 1 GiB file within the server's storage client
+timeout and the reverse proxy's request timeout; R2's own lifecycle rule that aborts incomplete multipart
+uploads (7 days by default, do not set it lower); range requests on presigned `GET`.
+
 ## Sessions
 
 - The access token (30 minutes) is in the response body; send it as `Authorization: Bearer ...`.
@@ -211,6 +252,7 @@ Fixed windows in memory (one server). Over the limit: 429 `RATE_LIMITED`.
 | `kakao-login.max` / `window` | 300 / 10m | client address |
 | `upload-start.max` / `window` | 600 / 10m | participant |
 | `report.max` / `window` | 10 / 10m | participant |
+| `upload-parts.max` / `window` | 1200 / 10m | participant (part addresses and part list of videos) |
 | `trusted-proxy` | `false` | `true`: the client address is the last `X-Forwarded-For` entry. Only behind our own reverse proxy, which must append it |
 
 ## Tunable values
@@ -230,6 +272,10 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.prepaid.max-photos` / `max-photos-per-uploader` (safety caps) | `10000` / `300` | `APP_PREPAID_MAXPHOTOS` / `APP_PREPAID_MAXPHOTOSPERUPLOADER` |
 | `app.prepaid.upload-days-before` / `upload-days-after` (Korean dates) | `1` / `15` | `APP_PREPAID_UPLOADDAYSBEFORE` / `APP_PREPAID_UPLOADDAYSAFTER` |
 | `app.prepaid.retention` (after the upload period) / `deletion-notice` | `90d` / `14d` | `APP_PREPAID_RETENTION` / `APP_PREPAID_DELETIONNOTICE` |
+| `app.video.max-duration` / `max-bytes` / `per-uploader` | `5m` / `1073741824` / `10` | `APP_VIDEO_MAXDURATION` / `APP_VIDEO_MAXBYTES` / `APP_VIDEO_PERUPLOADER` |
+| `app.video.small-room-bytes` / `medium-room-bytes` / `large-room-bytes` | `21474836480` / `53687091200` / `107374182400` | `APP_VIDEO_SMALLROOMBYTES` / `APP_VIDEO_MEDIUMROOMBYTES` / `APP_VIDEO_LARGEROOMBYTES` |
+| `app.video.mime-types` / `part-size` (at least 5 MiB) | `video/mp4,video/quicktime` / `16777216` | `APP_VIDEO_MIMETYPES` / `APP_VIDEO_PARTSIZE` |
+| `app.video.playback-url-ttl` / `max-part-addresses` | `1h` / `50` | `APP_VIDEO_PLAYBACKURLTTL` / `APP_VIDEO_MAXPARTADDRESSES` |
 | `app.room.member-preview-size` | `8` | `APP_ROOM_MEMBERPREVIEWSIZE` |
 | `app.moderation.max-photos-per-request` / `removal-batch-size` (not in `CLAUDE.md`) | `200` / `100` | `APP_MODERATION_MAXPHOTOSPERREQUEST` / `APP_MODERATION_REMOVALBATCHSIZE` |
 | `app.price.prepaid-small` / `prepaid-medium` / `prepaid-large` / `subscription-monthly` (KRW, VAT included) | `4900` / `9900` / `19900` / `2900` | `APP_PRICE_PREPAIDSMALL` / `APP_PRICE_PREPAIDMEDIUM` / `APP_PRICE_PREPAIDLARGE` / `APP_PRICE_SUBSCRIPTIONMONTHLY` |
@@ -262,7 +308,7 @@ All run inside this server (`app.scheduling.enabled=false` switches them off).
 | When | Job | Class |
 | --- | --- | --- |
 | every 5 min | close gatherings 3 hours after their last photo (not event gatherings); close the event gatherings of prepaid rooms whose upload period is over | `GatheringAutoCloseJob` |
-| every hour | delete the files queued in `storage_deletions` from the storage | `StorageDeletionJob` |
+| every hour | delete the files queued in `storage_deletions` from the storage (first aborting the unfinished multipart upload of a row with an `upload_id`) | `StorageDeletionJob` |
 | every hour | subscriptions: active → expired once the paid period is over by more than the 1 hour slack; the room becomes free and gets `coverage_ended_at` | `SubscriptionExpiryJob` |
 | every hour | retry Kakao unlinks that failed at withdrawal | `ProviderUnlinkJob` |
 | daily 04:00 KST | remove locked photos whose `lock_expires_at` has passed | `DailyPhotoJobs` |

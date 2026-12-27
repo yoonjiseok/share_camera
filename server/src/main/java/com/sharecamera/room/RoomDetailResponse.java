@@ -32,6 +32,7 @@ import java.util.UUID;
  * @param nextGatheringStartAt with FREE_ROOM_DAILY_LIMIT, when the next one can be started
  * @param payment the payment the room's plan rests on, with whether it can be refunded; null
  *     for everyone but its payer
+ * @param video what the room takes in videos, with what counts against the caps now
  */
 public record RoomDetailResponse(
         UUID id,
@@ -57,7 +58,25 @@ public record RoomDetailResponse(
         boolean canStartGathering,
         String gatheringStartBlock,
         Instant nextGatheringStartAt,
-        Payment payment) {
+        Payment payment,
+        Video video) {
+
+    /**
+     * @param allowed the room takes videos (prepaid only); the upload period still applies
+     * @param uploaderCount the caller's videos, out of perUploader, unfinished uploads included
+     * @param roomBytesUsed video bytes of the room, unfinished uploads included; 0 limit and
+     *     usage when not allowed
+     * @param partSize size of every uploaded part but the last one
+     */
+    public record Video(
+            boolean allowed,
+            long maxDurationSeconds,
+            long maxBytes,
+            int perUploader,
+            int uploaderCount,
+            long roomBytesLimit,
+            long roomBytesUsed,
+            int partSize) {}
 
     /** @param photoCount the member's photos in this room */
     public record Member(

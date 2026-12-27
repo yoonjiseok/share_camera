@@ -565,7 +565,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tell the server the three files are uploaded. The server checks they exist and are what was declared, and decides visible or locked. Uploader only. Idempotent. After it the upload addresses have no effect on the photo. */
+        /** Tell the server the three files are uploaded. The server checks they exist and are what was declared, and decides visible or locked. Uploader only. Idempotent. After it the upload addresses have no effect on the photo. For a video: call it after every part and both posters are uploaded; the server lists the parts itself and joins them (this can take a while for a large file). `UPLOAD_INCOMPLETE` (a part or poster is missing) keeps what was sent: send the rest and call again. A video is never locked; over a cap it is refused and taken out. */
         post: operations["completePhotoUpload"];
         delete?: never;
         options?: never;
@@ -604,8 +604,78 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Short-lived address of the original file, for downloading */
+        /** Short-lived address of the original file (photo or video), for downloading */
         get: operations["getPhotoOriginalUrl"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gatherings/{gatheringId}/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start or resume uploading a video (prepaid rooms only)
+         * @description Returns the caller's existing video for the same `contentHash` in this gathering if there is one, otherwise creates a pending one. A repeated call for a pending video is how an upload is resumed: same photo, fresh poster addresses, the parts already stored are kept (`byteSize` and `mimeType` must be the same as the first time). If the storage lost the unfinished upload, this call makes a new one and every part has to be sent again. Requires age confirmation. Upload window: the same as for photos. Caps (CLAUDE.md "동영상"): 5 minutes and 1 GiB (1073741824 bytes) per video; 10 videos per uploader and room; all videos of a room 20 / 50 / 100 GiB (small / medium / large tier). Unfinished uploads count towards the two room caps here; completion decides again. Videos do not count towards the photo caps. 429 as for photo starts (shared counter), also with too many unfinished uploads. To give up an unfinished video and free its place, `DELETE /v1/photos/{photoId}`; otherwise it is dropped 7 days after its first start.
+         */
+        post: operations["startVideoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Which parts of a pending video the storage already holds (to resume)
+         * @description Uploader only, while pending. Only parts of the full expected length are listed; send every other number from 1 to `partCount`. With `assembled: true` the file is already put together: call complete, nothing else to send.
+         */
+        get: operations["listVideoParts"];
+        put?: never;
+        /**
+         * Addresses to upload parts of a pending video to
+         * @description Uploader only, while pending. Part `n` (from 1) is bytes `(n-1) * partSize` up to `min(n * partSize, byteSize)` of the file. HTTP PUT exactly those bytes to its address: the length is signed, another length gets 403 from the storage. No `Content-Type` is needed and the response's `ETag` need not be read. An address works for one hour; ask again for a part when it expired or its PUT failed. At most 50 numbers per call. Rate limited per participant together with the GET (1200 per 10 minutes).
+         */
+        post: operations["getVideoPartUrls"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}/playback-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Address to play a video from
+         * @description The original file as uploaded, for one hour, with range requests; fetch a new address when it expired. A device that cannot play the format (e.g. QuickTime or HEVC on some browsers) should offer the download (`original-url`) instead. Members only; same visibility rules as `original-url`.
+         */
+        get: operations["getVideoPlaybackUrl"];
         put?: never;
         post?: never;
         delete?: never;
@@ -811,7 +881,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "PHOTO_REMOVED" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
+            code: "UNAUTHORIZED" | "FORBIDDEN" | "KICKED_FROM_ROOM" | "NOT_FOUND" | "VALIDATION" | "ROOM_FULL" | "NICKNAME_TAKEN" | "INVITE_INVALID" | "GATHERING_ALREADY_OPEN" | "AGE_NOT_CONFIRMED" | "PHOTO_LOCKED" | "GATHERING_CLOSED" | "UPLOAD_INCOMPLETE" | "PHOTO_REMOVED" | "KAKAO_REQUIRED" | "KAKAO_ALREADY_LINKED" | "UPLOAD_NOT_OPEN_YET" | "UPLOAD_PERIOD_OVER" | "ROOM_PHOTO_CAP" | "UPLOADER_PHOTO_CAP" | "VIDEO_NOT_ALLOWED" | "VIDEO_TOO_LONG" | "VIDEO_TOO_LARGE" | "VIDEO_TYPE_NOT_SUPPORTED" | "VIDEO_UPLOADER_CAP" | "VIDEO_ROOM_CAP" | "UPLOAD_RESTART_REQUIRED" | "PREPAID_GATHERING_FIXED" | "PLAN_CHANGE_NOT_ALLOWED" | "ALREADY_SUBSCRIBED" | "EVENT_DATE_LOCKED" | "SUBSCRIPTION_ACTIVE" | "PAYMENT_AMOUNT_MISMATCH" | "REFUND_NOT_ALLOWED" | "REFRESH_RETRY" | "FREE_ROOM_DAILY_LIMIT" | "RATE_LIMITED" | "INTERNAL";
             /** @description Korean message that can be shown to the user. */
             message: string;
         };
@@ -981,6 +1051,7 @@ export interface components {
             nextGatheringStartAt: string | null;
             /** @description The payment the room's plan rests on, with whether it can be refunded. Null for everyone but its payer, and in a room nobody paid for. */
             payment: components["schemas"]["Payment"] | null;
+            video: components["schemas"]["VideoState"];
         };
         Payment: {
             /** Format: uuid */
@@ -1049,7 +1120,7 @@ export interface components {
             eventGatheringId: string;
             /** @description The caller is the creator and no photo of the event was uploaded yet. */
             canChangeEventDate: boolean;
-            /** @description Photos of the room, earlier gatherings included. */
+            /** @description Photos of the room, earlier gatherings included. Videos are not counted. */
             photoCount: number;
             maxPhotos: number;
             myPhotoCount: number;
@@ -1307,11 +1378,121 @@ export interface components {
              * @description Short-lived address of the large-view image. Null in the same cases as `thumbUrl`.
              */
             previewUrl: string | null;
+            /**
+             * @description For a video, `thumbUrl` and `previewUrl` are its poster images.
+             * @enum {string}
+             */
+            mediaType: "photo" | "video";
+            /** @description Length of a video as its uploader's browser declared it; null for a photo. */
+            durationMs: number | null;
         };
         PhotoList: {
             photos: components["schemas"]["Photo"][];
             /** @description Pass as `cursor` to get the next page; null on the last page. */
             nextCursor: string | null;
+        };
+        StartVideoRequest: {
+            /** @description Identifies the file (hash of its size, head and tail). The server only compares it; the same value in the same gathering means the same video. */
+            contentHash: string;
+            /**
+             * Format: int64
+             * @description Exact size of the file that will be uploaded.
+             */
+            byteSize: number;
+            /** @enum {string} */
+            mimeType: "video/mp4" | "video/quicktime";
+            durationMs: number;
+            width: number;
+            height: number;
+            /** Format: date-time */
+            takenAt: string;
+            /** @enum {string} */
+            source: "camera" | "picker";
+            /**
+             * Format: int64
+             * @description Poster for the grid.
+             */
+            thumbByteSize: number;
+            /**
+             * Format: int64
+             * @description Poster for the large view.
+             */
+            previewByteSize: number;
+            /**
+             * @default image/jpeg
+             * @enum {string}
+             */
+            thumbMimeType: "image/jpeg" | "image/webp";
+            /**
+             * @default image/jpeg
+             * @enum {string}
+             */
+            previewMimeType: "image/jpeg" | "image/webp";
+        };
+        VideoStart: {
+            photo: components["schemas"]["Photo"];
+            upload: components["schemas"]["VideoUpload"] | null;
+        };
+        VideoUpload: {
+            /** @description Bytes of every part but the last (16777216). Use this value, do not assume it. */
+            partSize: number;
+            partCount: number;
+            /** @description The parts are joined already; only the posters and complete are left. */
+            assembled: boolean;
+            /**
+             * Format: uri
+             * @description PUT the grid poster here, with `Content-Type` `thumbMimeType` and exactly `thumbByteSize` bytes.
+             */
+            thumbUrl: string;
+            /**
+             * Format: uri
+             * @description Likewise for the large poster.
+             */
+            previewUrl: string;
+        };
+        VideoPartUrls: {
+            parts: {
+                partNumber: number;
+                /** Format: int64 */
+                byteSize: number;
+                /** Format: uri */
+                url: string;
+            }[];
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        VideoUploadedParts: {
+            partSize: number;
+            partCount: number;
+            assembled: boolean;
+            /** @description Empty when `assembled`. */
+            parts: {
+                partNumber: number;
+                /** Format: int64 */
+                byteSize: number;
+            }[];
+        };
+        /** @description What the room takes in videos. When `allowed` is false (not a prepaid room), `uploaderCount`, `roomBytesLimit` and `roomBytesUsed` are 0. */
+        VideoState: {
+            /** @description The room is prepaid. The upload period applies as it does to photos. */
+            allowed: boolean;
+            maxDurationSeconds: number;
+            /**
+             * Format: int64
+             * @description Largest single video.
+             */
+            maxBytes: number;
+            perUploader: number;
+            /** @description The caller's videos, unfinished uploads included (what the cap counts). */
+            uploaderCount: number;
+            /** Format: int64 */
+            roomBytesLimit: number;
+            /**
+             * Format: int64
+             * @description Video bytes of everyone in the room, unfinished uploads included.
+             */
+            roomBytesUsed: number;
+            partSize: number;
         };
         OriginalUrl: {
             /** Format: uri */
@@ -2645,7 +2826,7 @@ export interface operations {
                     "application/json": components["schemas"]["Photo"];
                 };
             };
-            /** @description A file differs from the declared size or type (`VALIDATION`); the photo is taken out, start it again. */
+            /** @description A file (or a part of a video) differs from the declared size or type (`VALIDATION`); the photo is taken out, start it again. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2665,7 +2846,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also: the event gathering outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. */
+            /** @description The files are not all there (`UPLOAD_INCOMPLETE`). The gathering no longer accepts uploads (`GATHERING_CLOSED`, by the same rule as at start). In a prepaid room also: the event gathering outside the upload period (`UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`), or over a safety cap (`UPLOADER_PHOTO_CAP`, `ROOM_PHOTO_CAP`); over a cap the photo is taken out and its files are deleted. Video only: `VIDEO_UPLOADER_CAP`, `VIDEO_ROOM_CAP` and `VIDEO_NOT_ALLOWED` (the room is no longer prepaid), all taking the video out, and `UPLOAD_RESTART_REQUIRED` (the storage lost the parts: call the video start again). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2738,6 +2919,232 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             /** @description Not a member (`FORBIDDEN`), or the photo is locked for the caller (`PHOTO_LOCKED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startVideoUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gatheringId: components["parameters"]["GatheringId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartVideoRequest"];
+            };
+        };
+        responses: {
+            /** @description The video and what is left to upload. `upload` is null when it is already `ready`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoStart"];
+                };
+            };
+            /** @description `VIDEO_TOO_LONG`, `VIDEO_TOO_LARGE`, `VIDEO_TYPE_NOT_SUPPORTED`, or `VALIDATION` (missing or malformed field, poster too large, the hash belongs to a photo, a resumed upload declaring another size or type). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`) or age not confirmed (`AGE_NOT_CONFIRMED`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `VIDEO_NOT_ALLOWED` (free or subscribed room), `UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`, `GATHERING_CLOSED` (an earlier gathering of the room), `VIDEO_UPLOADER_CAP`, `VIDEO_ROOM_CAP`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listVideoParts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored parts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoUploadedParts"];
+                };
+            };
+            /** @description Not a pending video (`VALIDATION`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the uploader or not a member any more (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `UPLOAD_RESTART_REQUIRED`: the storage no longer has the unfinished upload. Call the video start again and send every part. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The video was taken out (`PHOTO_REMOVED`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getVideoPartUrls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    partNumbers: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description One address per requested number, in the order asked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoPartUrls"];
+                };
+            };
+            /** @description `VALIDATION`: no numbers, too many, a repeated or out-of-range number, or not a pending video (it may be `ready` already). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the uploader or not a member any more (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `VIDEO_NOT_ALLOWED`, `UPLOAD_NOT_OPEN_YET`, `UPLOAD_PERIOD_OVER`, `GATHERING_CLOSED`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The video was taken out (`PHOTO_REMOVED`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getVideoPlaybackUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and when it stops working. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalUrl"];
+                };
+            };
+            /** @description Not a video (`VALIDATION`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not a member (`FORBIDDEN`), or locked for the caller (`PHOTO_LOCKED`). */
             403: {
                 headers: {
                     [name: string]: unknown;

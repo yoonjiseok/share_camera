@@ -26,7 +26,8 @@ public record AppProperties(
         Cors cors,
         Http http,
         Price price,
-        Refund refund) {
+        Refund refund,
+        Video video) {
 
     public record Auth(
             String jwtSecret,
@@ -88,6 +89,30 @@ public record AppProperties(
             Duration deletionNotice,
             int maxEventDaysAhead) {}
 
+    /**
+     * Videos, taken in prepaid rooms only.
+     *
+     * @param maxDuration longest video, as the browser declares it
+     * @param maxBytes largest video file
+     * @param perUploader videos one participant may have in one room
+     * @param smallRoomBytes video bytes a small-tier room takes in all; likewise medium, large
+     * @param mimeTypes accepted types of the video file
+     * @param partSize size of every uploaded part but the last one (at least 5 MiB)
+     * @param playbackUrlTtl lifetime of a playback address
+     * @param maxPartAddresses part addresses one call may ask for
+     */
+    public record Video(
+            Duration maxDuration,
+            long maxBytes,
+            int perUploader,
+            long smallRoomBytes,
+            long mediumRoomBytes,
+            long largeRoomBytes,
+            List<String> mimeTypes,
+            int partSize,
+            Duration playbackUrlTtl,
+            int maxPartAddresses) {}
+
     /** KRW, VAT included: the prepaid tiers, and a month of a room's subscription. */
     public record Price(int prepaidSmall, int prepaidMedium, int prepaidLarge, int subscriptionMonthly) {}
 
@@ -148,7 +173,7 @@ public record AppProperties(
      *     client's address to X-Forwarded-For
      */
     public record RateLimit(
-            boolean trustedProxy, Rule guestJoin, Rule kakaoLogin, Rule uploadStart, Rule report) {}
+            boolean trustedProxy, Rule guestJoin, Rule kakaoLogin, Rule uploadStart, Rule report, Rule uploadParts) {}
 
     /** At most {@code max} calls per key in each window. */
     public record Rule(int max, Duration window) {}

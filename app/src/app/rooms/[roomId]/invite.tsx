@@ -195,7 +195,11 @@ export default function RoomInviteScreen() {
       <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: spacing.lg }}>
         {prepaid ? (
           uploading && openGathering ? (
-            <PhotoActions gatheringId={openGathering.id} onDone={() => router.dismissTo(`/rooms/${roomId}`)} />
+            <PhotoActions
+              gatheringId={openGathering.id}
+              video={openGathering.id === prepaid.eventGatheringId ? room.data.video : undefined}
+              onDone={() => router.dismissTo(`/rooms/${roomId}`)}
+            />
           ) : (
             <Button title="행사 앨범 보기" onPress={() => router.dismissTo(`/rooms/${roomId}`)} />
           )

@@ -2,7 +2,12 @@ import { ACCEPTED_TYPES } from './imageFormat';
 
 // Opens the phone's own camera ('camera') or its photo library ('library') through a file
 // input. Must be called directly from a tap: browsers refuse to open it otherwise.
-export function pickFiles(source: 'camera' | 'library', onPicked: (files: File[]) => void): void {
+// 'video': the camera for a video. `videos`: the library offers videos too.
+export function pickFiles(
+  source: 'camera' | 'library' | 'video',
+  onPicked: (files: File[]) => void,
+  { videos = false }: { videos?: boolean } = {},
+): void {
   // One input at a time; a cancelled one may not report it in every browser.
   document.querySelectorAll('input[data-photo-input]').forEach((node) => node.remove());
 
@@ -13,8 +18,12 @@ export function pickFiles(source: 'camera' | 'library', onPicked: (files: File[]
     // "image/*" with capture is what reliably opens the camera itself.
     input.accept = 'image/*';
     input.setAttribute('capture', 'environment');
+  } else if (source === 'video') {
+    input.accept = 'video/*';
+    input.setAttribute('capture', 'environment');
   } else {
-    input.accept = ACCEPTED_TYPES;
+    // The explicit image list is what makes iPhones hand over HEIC originals; keep it.
+    input.accept = videos ? `${ACCEPTED_TYPES},video/*` : ACCEPTED_TYPES;
     input.multiple = true;
   }
   // iOS Safari only reports the choice of an input that is in the page.

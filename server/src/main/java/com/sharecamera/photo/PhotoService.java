@@ -8,6 +8,7 @@ import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
 import com.sharecamera.moderation.ModerationService;
 import com.sharecamera.plan.RoomPlans;
+import com.sharecamera.plan.VideoCaps;
 import com.sharecamera.room.RoomService;
 import com.sharecamera.storage.PhotoStorage;
 import com.sharecamera.user.UserService;
@@ -66,7 +67,7 @@ public class PhotoService {
 
     public record HeartResponse(int heartCount, boolean hearted) {}
 
-    private record PhotoRow(
+    record PhotoRow(
             UUID id,
             UUID gatheringId,
             UUID roomId,
@@ -83,7 +84,9 @@ public class PhotoService {
             boolean hearted,
             String originalKey,
             String thumbKey,
-            String previewKey) {
+            String previewKey,
+            String mediaType,
+            Integer durationMs) {
 
         static PhotoRow fromRow(ResultSet rs, int rowNum) throws SQLException {
             return new PhotoRow(
@@ -103,7 +106,13 @@ public class PhotoService {
                     rs.getBoolean("hearted"),
                     rs.getString("original_key"),
                     rs.getString("thumb_key"),
-                    rs.getString("preview_key"));
+                    rs.getString("preview_key"),
+                    rs.getString("media_type"),
+                    rs.getObject("duration_ms", Integer.class));
+        }
+
+        boolean video() {
+            return mediaType.equals(VIDEO);
         }
 
         boolean ready() {
@@ -115,27 +124,28 @@ public class PhotoService {
         }
     }
 
-    private record GatheringRow(
+    record GatheringRow(
             UUID id, UUID roomId, String status, boolean limitExempt, boolean event, Instant endedAt) {}
 
     /** What was declared for one of a photo's three files; size is null in rows from before. */
-    private record Declared(Long size, String mimeType) {}
+    record Declared(Long size, String mimeType) {}
 
     private static final Set<String> ORIGINAL_TYPES =
             Set.of("image/jpeg", "image/heic", "image/heif", "image/png", "image/webp");
     private static final Set<String> COPY_TYPES = Set.of("image/jpeg", "image/webp");
     private static final String DEFAULT_COPY_TYPE = "image/jpeg";
+    static final String VIDEO = "video";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private static final String PHOTO_SELECT = """
             SELECT p.id, p.gathering_id, p.room_id, p.uploader_id, p.status, p.source, p.width, p.height,
                    p.taken_at, p.uploaded_at, p.locked, p.lock_expires_at, p.heart_count,
-                   p.original_key, p.thumb_key, p.preview_key,
+                   p.original_key, p.thumb_key, p.preview_key, p.media_type, p.duration_ms,
                    EXISTS (SELECT 1 FROM hearts h WHERE h.photo_id = p.id AND h.user_id = :viewerId) AS hearted
               FROM photos p
             """;
 
-    private static final Pattern CONTENT_HASH = Pattern.compile("^[A-Za-z0-9+/=_-]{16,128}$");
+    static final Pattern CONTENT_HASH = Pattern.compile("^[A-Za-z0-9+/=_-]{16,128}$");
     private static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGE_SIZE = 100;
     private static final String SORT_RECENT = "recent";
@@ -154,6 +164,8 @@ public class PhotoService {
     private final AppProperties.Storage storageConfig;
     private final AppProperties.Gathering gatheringConfig;
     private final AppProperties.Prepaid prepaidConfig;
+    private final AppProperties.Video videoConfig;
+    private final VideoCaps videoCaps;
 
     public PhotoService(
             JdbcClient jdbc,
@@ -165,6 +177,7 @@ public class PhotoService {
             PhotoRemover remover,
             ModerationService moderation,
             RateLimiter rateLimiter,
+            VideoCaps videoCaps,
             AppProperties properties) {
         this.jdbc = jdbc;
         this.tx = tx;
@@ -179,6 +192,8 @@ public class PhotoService {
         this.storageConfig = properties.storage();
         this.gatheringConfig = properties.gathering();
         this.prepaidConfig = properties.prepaid();
+        this.videoConfig = properties.video();
+        this.videoCaps = videoCaps;
     }
 
     /**
@@ -198,6 +213,10 @@ public class PhotoService {
         RoomPlans.Terms terms = plans.terms(gathering.roomId());
         if (existing.isPresent()) {
             PhotoRow row = existing.get();
+            if (row.video()) {
+                // Never a single upload address for a video's file.
+                throw new ApiException(ErrorCode.VALIDATION, "사진 정보가 올바르지 않아요.");
+            }
             if (!row.ready()) {
                 // A resumed upload is accepted under the same rule as a new one.
                 requireAccepted(gathering, terms, now);
@@ -267,7 +286,7 @@ public class PhotoService {
     }
 
     /** Unfinished uploads hold files nobody sees, so there are only so many at once. */
-    private void requirePendingPlace(UUID uploaderId, UUID roomId) {
+    void requirePendingPlace(UUID uploaderId, UUID roomId) {
         record Pending(int mine, int room) {}
         Pending pending = jdbc.sql("""
                         SELECT (SELECT count(*) FROM photos
@@ -304,7 +323,7 @@ public class PhotoService {
     }
 
     /** Original, thumbnail and preview, in that order. */
-    private List<Declared> declared(UUID photoId) {
+    List<Declared> declared(UUID photoId) {
         return jdbc.sql("""
                         SELECT byte_size, mime_type, thumb_byte_size, thumb_mime_type,
                                preview_byte_size, preview_mime_type
@@ -328,7 +347,16 @@ public class PhotoService {
         if (photo.ready()) {
             return toResponse(photo, userId);
         }
-        requireAccepted(findGathering(photo.gatheringId()), plans.terms(photo.roomId()), Db.now());
+        RoomPlans.Terms terms = plans.terms(photo.roomId());
+        if (photo.video() && !terms.prepaid()) {
+            // The payment was refunded meanwhile.
+            remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_PLAN_ENDED, Db.now());
+            throw videoNotAllowed();
+        }
+        requireAccepted(findGathering(photo.gatheringId()), terms, Db.now());
+        if (photo.video()) {
+            assemble(photo);
+        }
 
         // Network calls to the storage happen before the database transaction starts.
         List<String> staged = List.of(photo.originalKey(), photo.thumbKey(), photo.previewKey());
@@ -338,7 +366,7 @@ public class PhotoService {
         // A refusal is thrown after the transaction: the clean-up of the refused photo stays.
         Optional<ErrorCode> refused = tx.execute(status -> finish(photo, staged, finals));
         if (refused != null && refused.isPresent()) {
-            throw capReached(refused.get());
+            throw refusal(refused.get(), photo.roomId());
         }
         return toResponse(findOwnForCompletion(photoId, userId), userId);
     }
@@ -347,7 +375,7 @@ public class PhotoService {
      * The uploader's photo, asked for by completion. That it was taken out is told to its
      * uploader as a member only; to anyone else it does not exist.
      */
-    private PhotoRow findOwnForCompletion(UUID photoId, UUID userId) {
+    PhotoRow findOwnForCompletion(UUID photoId, UUID userId) {
         PhotoRow photo = jdbc.sql(PHOTO_SELECT + " WHERE p.id = :id")
                 .param("viewerId", userId)
                 .param("id", photoId)
@@ -370,9 +398,73 @@ public class PhotoService {
         return photo;
     }
 
+    /**
+     * Joins the uploaded parts of a video into its staging file, unless an earlier attempt did.
+     * The part numbers and ETags come from the storage, not from the browser.
+     */
+    private void assemble(PhotoRow video) {
+        String key = video.originalKey();
+        if (storage.find(key).isPresent()) {
+            return;
+        }
+        Multipart upload = multipart(video.id());
+        Optional<List<PhotoStorage.Part>> held = storage.listParts(key, upload.uploadId());
+        if (held.isEmpty()) {
+            requireAssembled(key);
+            return;
+        }
+        Map<Integer, PhotoStorage.Part> byNumber = new HashMap<>();
+        held.get().forEach(part -> byNumber.put(part.number(), part));
+        List<PhotoStorage.Part> ordered = new ArrayList<>();
+        boolean differs = false;
+        for (int number = 1; number <= upload.partCount(); number++) {
+            PhotoStorage.Part part = byNumber.get(number);
+            if (part == null) {
+                throw uploadIncomplete();
+            }
+            differs |= part.size() != upload.partLength(number);
+            ordered.add(part);
+        }
+        if (differs) {
+            remover.removeRefused(video.id(), video.uploaderId(), PhotoRemover.REASON_INVALID_FILE, Db.now());
+            throw invalidFile();
+        }
+        if (!storage.completeMultipart(key, upload.uploadId(), ordered)) {
+            requireAssembled(key);
+        }
+    }
+
+    /** The upload is gone: fine when a concurrent completion joined it, lost otherwise. */
+    void requireAssembled(String key) {
+        if (storage.find(key).isEmpty()) {
+            throw restartRequired();
+        }
+    }
+
+    /** The multipart upload of a pending video, as it was planned. */
+    record Multipart(String uploadId, long byteSize, int partSize) {
+
+        int partCount() {
+            return Math.toIntExact((byteSize + partSize - 1) / partSize);
+        }
+
+        long partLength(int number) {
+            return Math.min(partSize, byteSize - (long) (number - 1) * partSize);
+        }
+    }
+
+    Multipart multipart(UUID photoId) {
+        return jdbc.sql("SELECT upload_id, byte_size, upload_part_size FROM photos WHERE id = :id")
+                .param("id", photoId)
+                .query((rs, n) -> new Multipart(
+                        rs.getString("upload_id"), rs.getLong("byte_size"), rs.getInt("upload_part_size")))
+                .single();
+    }
+
     /** A file that differs from what was declared takes the photo out. */
     private void requireDeclaredFiles(PhotoRow photo, List<String> keys) {
         List<Declared> declared = declared(photo.id());
+        Set<String> originalTypes = photo.video() ? Set.copyOf(videoConfig.mimeTypes()) : ORIGINAL_TYPES;
         boolean differs = false;
         for (int i = 0; i < keys.size(); i++) {
             PhotoStorage.StoredFile file = storage.find(keys.get(i)).orElseThrow(PhotoService::uploadIncomplete);
@@ -381,14 +473,14 @@ public class PhotoService {
             if (expected.size() == null) {
                 throw uploadIncomplete();
             }
-            Set<String> allowed = i == 0 ? ORIGINAL_TYPES : COPY_TYPES;
+            Set<String> allowed = i == 0 ? originalTypes : COPY_TYPES;
             differs |= file.size() != expected.size()
                     || !expected.mimeType().equals(file.contentType())
                     || !allowed.contains(expected.mimeType());
         }
         if (differs) {
             remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_INVALID_FILE, Db.now());
-            throw new ApiException(ErrorCode.VALIDATION, "올라온 파일이 사진 정보와 달라요. 다시 올려 주세요.");
+            throw invalidFile();
         }
     }
 
@@ -451,11 +543,20 @@ public class PhotoService {
         // Taken under the locks: uploaded_at says which side of a payment or a refund the photo
         // is on, so it must not predate one that this waited for.
         Instant now = Db.now();
+        if (photo.video() && !terms.prepaid()) {
+            remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_PLAN_ENDED, now);
+            return Optional.of(ErrorCode.VIDEO_NOT_ALLOWED);
+        }
         // Checked again under the locks: the gathering or the period may have ended meanwhile.
         requireAccepted(gathering, terms, now);
 
         if (terms.prepaid()) {
-            ErrorCode full = reachedCap(photo.roomId(), photo.uploaderId());
+            ErrorCode full = photo.video()
+                    ? videoCaps.reached(
+                            terms.prepaidTier(),
+                            videoCaps.usage(photo.roomId(), photo.uploaderId(), photo.id(), false),
+                            multipart(photo.id()).byteSize())
+                    : reachedCap(photo.roomId(), photo.uploaderId());
             if (full != null) {
                 remover.removeRefused(photo.id(), photo.uploaderId(), PhotoRemover.REASON_OVER_CAP, now);
                 return Optional.of(full);
@@ -473,7 +574,8 @@ public class PhotoService {
         jdbc.sql("""
                         UPDATE photos
                            SET status = 'ready', uploaded_at = :now, locked = :locked, lock_expires_at = :lockExpiresAt,
-                               original_key = :originalKey, thumb_key = :thumbKey, preview_key = :previewKey
+                               original_key = :originalKey, thumb_key = :thumbKey, preview_key = :previewKey,
+                               upload_id = NULL
                          WHERE id = :id
                         """)
                 .param("originalKey", finals.get(0))
@@ -507,7 +609,7 @@ public class PhotoService {
         record Counts(int room, int mine) {}
         Counts counts = jdbc.sql("""
                         SELECT count(*) AS room, count(*) FILTER (WHERE uploader_id = :uploaderId) AS mine
-                          FROM photos WHERE room_id = :roomId AND status = 'ready'
+                          FROM photos WHERE room_id = :roomId AND status = 'ready' AND media_type = 'photo'
                         """)
                 .param("uploaderId", uploaderId)
                 .param("roomId", roomId)
@@ -519,6 +621,28 @@ public class PhotoService {
         return counts.room() >= prepaidConfig.maxPhotos() ? ErrorCode.ROOM_PHOTO_CAP : null;
     }
 
+    /** Why completion took the upload out. */
+    private ApiException refusal(ErrorCode code, UUID roomId) {
+        return switch (code) {
+            case VIDEO_NOT_ALLOWED -> videoNotAllowed();
+            case VIDEO_UPLOADER_CAP, VIDEO_ROOM_CAP -> videoCaps.refusal(code, plans.terms(roomId).prepaidTier());
+            default -> capReached(code);
+        };
+    }
+
+    static ApiException videoNotAllowed() {
+        return new ApiException(ErrorCode.VIDEO_NOT_ALLOWED, "동영상은 선결제 방에서만 올릴 수 있어요.");
+    }
+
+    static ApiException restartRequired() {
+        return new ApiException(
+                ErrorCode.UPLOAD_RESTART_REQUIRED, "올리던 동영상이 사라졌어요. 처음부터 다시 올려 주세요.");
+    }
+
+    private static ApiException invalidFile() {
+        return new ApiException(ErrorCode.VALIDATION, "올라온 파일이 사진 정보와 달라요. 다시 올려 주세요.");
+    }
+
     private ApiException capReached(ErrorCode code) {
         return new ApiException(
                 code,
@@ -528,7 +652,7 @@ public class PhotoService {
     }
 
     /** Whether the gathering takes photos now: asked for every upload, new or resumed. */
-    private void requireAccepted(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
+    void requireAccepted(GatheringRow gathering, RoomPlans.Terms terms, Instant now) {
         // A prepaid room's event gathering goes by the upload period. Its earlier gatherings,
         // the one closed by the purchase included, keep the ordinary window after their end.
         if (terms.prepaid() && gathering.event()) {
@@ -601,7 +725,18 @@ public class PhotoService {
         PhotoRow photo = requireReadyForMember(photoId, userId);
         Instant expiresAt = Instant.now().plus(storageConfig.originalUrlTtl());
         return new OriginalUrlResponse(
-                storage.presignDownload(photo.originalKey(), storageConfig.originalUrlTtl()), expiresAt);
+                storage.presignAttachment(photo.originalKey(), storageConfig.originalUrlTtl()), expiresAt);
+    }
+
+    /** Address a video is played from: the original as uploaded, fetched in ranges by the player. */
+    public OriginalUrlResponse playbackUrl(UUID userId, UUID photoId) {
+        PhotoRow video = requireReadyForMember(photoId, userId);
+        if (!video.video()) {
+            throw new ApiException(ErrorCode.VALIDATION, "동영상만 재생할 수 있어요.");
+        }
+        Instant expiresAt = Instant.now().plus(videoConfig.playbackUrlTtl());
+        return new OriginalUrlResponse(
+                storage.presignDownload(video.originalKey(), videoConfig.playbackUrlTtl()), expiresAt);
     }
 
     /** One heart per person per photo; setting or clearing it twice changes nothing. */
@@ -715,11 +850,23 @@ public class PhotoService {
         }
     }
 
-    private static boolean fits(Long size, long max) {
+    static boolean validPosters(
+            AppProperties.Storage storage,
+            Long thumbByteSize,
+            String thumbMimeType,
+            Long previewByteSize,
+            String previewMimeType) {
+        return fits(thumbByteSize, storage.maxThumbBytes())
+                && fits(previewByteSize, storage.maxPreviewBytes())
+                && COPY_TYPES.contains(copyType(thumbMimeType))
+                && COPY_TYPES.contains(copyType(previewMimeType));
+    }
+
+    static boolean fits(Long size, long max) {
         return size != null && size > 0 && size <= max;
     }
 
-    private static String copyType(String declared) {
+    static String copyType(String declared) {
         return declared == null ? DEFAULT_COPY_TYPE : declared;
     }
 
@@ -735,11 +882,11 @@ public class PhotoService {
         return new UploadStartResponse(toResponse(row, userId), uploads);
     }
 
-    private String presignUpload(String key, Declared declared) {
+    String presignUpload(String key, Declared declared) {
         return storage.presignUpload(key, declared.mimeType(), declared.size());
     }
 
-    private PhotoResponse toResponse(PhotoRow row, UUID viewerId) {
+    PhotoResponse toResponse(PhotoRow row, UUID viewerId) {
         boolean viewable = row.ready() && !row.lockedFor(viewerId);
         return new PhotoResponse(
                 row.id(),
@@ -757,10 +904,12 @@ public class PhotoService {
                 row.hearted(),
                 row.uploaderId().equals(viewerId),
                 viewable ? storage.presignDownload(row.thumbKey(), storageConfig.viewUrlTtl()) : null,
-                viewable ? storage.presignDownload(row.previewKey(), storageConfig.viewUrlTtl()) : null);
+                viewable ? storage.presignDownload(row.previewKey(), storageConfig.viewUrlTtl()) : null,
+                row.mediaType(),
+                row.durationMs());
     }
 
-    private Optional<PhotoRow> findLive(UUID gatheringId, UUID uploaderId, String contentHash) {
+    Optional<PhotoRow> findLive(UUID gatheringId, UUID uploaderId, String contentHash) {
         return jdbc.sql(PHOTO_SELECT + """
                          WHERE p.gathering_id = :gatheringId AND p.uploader_id = :viewerId
                            AND p.content_hash = :contentHash AND p.status <> 'removed'
@@ -782,7 +931,7 @@ public class PhotoService {
                 .orElseThrow(PhotoService::photoNotFound);
     }
 
-    private GatheringRow findGathering(UUID gatheringId) {
+    GatheringRow findGathering(UUID gatheringId) {
         return jdbc.sql("SELECT id, room_id, status, limit_exempt, is_event, ended_at FROM gatherings WHERE id = :id")
                 .param("id", gatheringId)
                 .query(PhotoService::mapGathering)

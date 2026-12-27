@@ -17,7 +17,17 @@ export type SaveState =
   // `part`: which ZIP file this is, when the photos do not fit into one.
   | { phase: 'ready'; delivery: Delivery; count: number; done: number; total: number; part?: number }
   // shared: photos went to the share sheet. folder: photos were downloaded as files.
-  | { phase: 'done'; saved: number; failed: number; total: number; shared: boolean; folder: boolean; error?: string };
+  // `videos`: left out of the batches, to be downloaded one at a time (ids).
+  | {
+      phase: 'done';
+      saved: number;
+      failed: number;
+      total: number;
+      shared: boolean;
+      folder: boolean;
+      error?: string;
+      videos?: string[];
+    };
 
 export type SaveDeps = {
   getUrl(photoId: string): Promise<string>;
@@ -75,8 +85,15 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
     // The share sheet failed: the rest goes into files, each saved with a tap.
     let shareFailed = false;
     let parts = 0;
+    // Only set when there are any.
+    let videos: { videos?: string[] } = {};
     try {
-      const photos = await load();
+      const all = await load();
+      // A video is never fetched into memory: the browser downloads it itself.
+      const photos = all.filter((photo) => photo.mediaType !== 'video');
+      if (photos.length < all.length) {
+        videos = { videos: all.filter((photo) => photo.mediaType === 'video').map((video) => video.id) };
+      }
       total = photos.length;
       let batch: SaveFile[] = [];
       let bytes = 0;
@@ -185,10 +202,10 @@ export function createSaveJob(deps: SaveDeps, limits: BatchLimits = BATCH_LIMITS
       }
       set({ phase: 'fetching', done, total });
       if (!(await flush(true)) || stale()) return;
-      set({ phase: 'done', saved, failed, total, shared, folder });
+      set({ phase: 'done', saved, failed, total, shared, folder, ...videos });
     } catch (error) {
       if (stale()) return;
-      set({ phase: 'done', saved, failed: total - saved, total, shared, folder, error: deps.errorMessage(error) });
+      set({ phase: 'done', saved, failed: total - saved, total, shared, folder, error: deps.errorMessage(error), ...videos });
     }
   }
 

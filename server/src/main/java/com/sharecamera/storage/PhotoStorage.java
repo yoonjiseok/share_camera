@@ -17,7 +17,9 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CompletedPart;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
@@ -87,11 +89,103 @@ public class PhotoStorage {
                 .toString();
     }
 
+    /** An uploaded part of a multipart upload. */
+    public record Part(int number, long size, String eTag) {}
+
+    /** @return the id of a new multipart upload of the key */
+    public String startMultipart(String key, String contentType) {
+        return client.createMultipartUpload(r -> r.bucket(bucket).key(key).contentType(contentType))
+                .uploadId();
+    }
+
+    /** URL the client PUTs one part to; like {@link #presignUpload} only for exactly this length. */
+    public String presignPart(String key, String uploadId, int partNumber, long length) {
+        return presigner
+                .presignUploadPart(b -> b.signatureDuration(uploadUrlTtl)
+                        .uploadPartRequest(r -> r.bucket(bucket)
+                                .key(key)
+                                .uploadId(uploadId)
+                                .partNumber(partNumber)
+                                .contentLength(length)))
+                .url()
+                .toString();
+    }
+
+    /** The parts the storage holds, by number. Empty when there is no such upload any more. */
+    public Optional<List<Part>> listParts(String key, String uploadId) {
+        try {
+            List<Part> parts = new ArrayList<>();
+            client.listPartsPaginator(r -> r.bucket(bucket).key(key).uploadId(uploadId))
+                    .parts()
+                    .forEach(part -> parts.add(new Part(part.partNumber(), part.size(), part.eTag())));
+            return Optional.of(parts);
+        } catch (S3Exception e) {
+            if (isNoSuchUpload(e)) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Joins the parts into the file.
+     *
+     * @return false when there is no such upload any more
+     */
+    public boolean completeMultipart(String key, String uploadId, List<Part> parts) {
+        List<CompletedPart> completed = parts.stream()
+                .map(part -> CompletedPart.builder()
+                        .partNumber(part.number())
+                        .eTag(part.eTag())
+                        .build())
+                .toList();
+        try {
+            client.completeMultipartUpload(r -> r.bucket(bucket)
+                    .key(key)
+                    .uploadId(uploadId)
+                    .multipartUpload(m -> m.parts(completed)));
+            return true;
+        } catch (S3Exception e) {
+            if (isNoSuchUpload(e)) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    /** Throws away the parts. Aborting an upload that is gone succeeds, so a retry is harmless. */
+    public void abortMultipart(String key, String uploadId) {
+        try {
+            client.abortMultipartUpload(r -> r.bucket(bucket).key(key).uploadId(uploadId));
+        } catch (S3Exception e) {
+            if (!isNoSuchUpload(e)) {
+                throw e;
+            }
+        }
+    }
+
+    private static boolean isNoSuchUpload(S3Exception e) {
+        return e instanceof NoSuchUploadException
+                || (e.awsErrorDetails() != null && "NoSuchUpload".equals(e.awsErrorDetails().errorCode()));
+    }
+
     /** URL the client GETs the file from. */
     public String presignDownload(String key, Duration ttl) {
         return presigner
                 .presignGetObject(b -> b.signatureDuration(ttl)
                         .getObjectRequest(r -> r.bucket(bucket).key(key)))
+                .url()
+                .toString();
+    }
+
+    /**
+     * A download address the browser saves instead of showing: a video opened from another
+     * origin would otherwise just play, the {@code download} attribute being ignored there.
+     */
+    public String presignAttachment(String key, Duration ttl) {
+        return presigner
+                .presignGetObject(b -> b.signatureDuration(ttl)
+                        .getObjectRequest(r -> r.bucket(bucket).key(key).responseContentDisposition("attachment")))
                 .url()
                 .toString();
     }

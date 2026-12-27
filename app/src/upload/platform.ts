@@ -1,7 +1,9 @@
+import { VIDEO_STALL_TIMEOUT_MS } from '../constants';
 import { UploadError } from './errors';
 import type { PreparedFiles, QueueDeps } from './queue';
 import { addBlob, getBlob, removeBlobs } from './store';
 import { makeCopies } from './thumbnails';
+import type { VideoDeps } from './video/uploader';
 
 // Browser side of the upload queue: hashing, downscaled copies, transfer, network, locking.
 
@@ -92,7 +94,69 @@ export const network: QueueDeps['network'] = { online: () => navigator.onLine };
 
 // Web Locks keeps two tabs from sending the same photo. Without it the server still
 // refuses to store the same photo twice.
-export const lock: QueueDeps['lock'] = async (task) => {
-  if (!navigator.locks) return task();
-  await navigator.locks.request('sharecamera-upload', task);
-};
+const namedLock =
+  (name: string): QueueDeps['lock'] =>
+  async (task) => {
+    if (!navigator.locks) return task();
+    await navigator.locks.request(name, task);
+  };
+
+export const lock = namedLock('sharecamera-upload');
+// Its own lock: a long video must not hold the photos back.
+export const videoLock = namedLock('sharecamera-video');
+
+// XMLHttpRequest, for the progress of what is being sent. Given up when nothing moves.
+export const videoPut: VideoDeps['put'] = (url, body, contentType, onProgress, signal) =>
+  new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    let timer: ReturnType<typeof setTimeout>;
+    const stalled = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => request.abort(), VIDEO_STALL_TIMEOUT_MS);
+    };
+    const abort = () => request.abort();
+    const settle = (ok: boolean) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      if (ok) resolve();
+      else reject(new UploadError('UPLOAD_PUT'));
+    };
+    if (signal.aborted) return settle(false);
+    request.open('PUT', url);
+    if (contentType) request.setRequestHeader('Content-Type', contentType);
+    request.upload.onprogress = (event) => {
+      stalled();
+      onProgress(event.loaded);
+    };
+    request.onload = () => settle(request.status >= 200 && request.status < 300);
+    request.onerror = request.onabort = () => settle(false);
+    signal.addEventListener('abort', abort);
+    stalled();
+    request.send(body);
+  });
+
+let wakeLock: Promise<WakeLockSentinel | null> | null = null;
+let awake = false;
+
+// Keeps the screen from turning off during a video upload, where the browser can.
+export function keepAwake(on: boolean): void {
+  awake = on;
+  if (on) {
+    wakeLock ??= navigator.wakeLock?.request('screen').then(
+      (sentinel) => {
+        // The browser takes it back when the page is hidden: asked again on the next call.
+        sentinel.addEventListener('release', () => (wakeLock = null));
+        if (!awake) void sentinel.release();
+        return sentinel;
+      },
+      () => null,
+    ) ?? null;
+  } else {
+    void wakeLock?.then((sentinel) => sentinel?.release());
+    wakeLock = null;
+  }
+}
+
+// True only where the browser says so (not on iPhone).
+export const onCellular = () =>
+  (navigator as Navigator & { connection?: { type?: string } }).connection?.type === 'cellular';

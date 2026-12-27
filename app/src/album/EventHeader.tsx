@@ -16,6 +16,7 @@ import { Alert } from '../ui/alert';
 import { Avatar, Banner, Button, Chevron, Row, Sheet, SheetItem } from '../ui/components';
 import { ShareRoomButton } from '../ui/ShareRoomButton';
 import { colors, GUTTER, spacing, type } from '../ui/theme';
+import { formatBytes } from '../ui/format';
 
 const STATES = {
   before: '올리기 전',
@@ -74,6 +75,12 @@ export function EventHeader({
         <Text style={type.caption}>
           참여 {room.memberCount} / {room.maxMembers}명 · 사진 {prepaid.photoCount.toLocaleString('ko-KR')}장
         </Text>
+        {room.video.allowed && phase !== 'after' && (
+          <Text style={type.caption}>
+            동영상 {room.video.uploaderCount}/{room.video.perUploader}개 · 방 {formatBytes(room.video.roomBytesUsed)} /{' '}
+            {formatBytes(room.video.roomBytesLimit)}
+          </Text>
+        )}
         {dateControl === 'fixed' && <Text style={type.caption}>{EVENT_DATE_FIXED}</Text>}
         {dateControl === 'change' && (
           <View style={{ alignItems: 'flex-start', marginLeft: -spacing.md }}>

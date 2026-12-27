@@ -10,12 +10,14 @@ import type { HeartState, Photo, UploaderCount } from '../api/types';
 import { uploaderOf } from '../room/members';
 import { Alert } from '../ui/alert';
 import { Avatar, IconButton, Sheet, SheetItem } from '../ui/components';
+import { VideoBadge } from '../ui/PhotoThumb';
 import { formatDateTime } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { colors, font, spacing, type } from '../ui/theme';
 import { useBackToClose } from '../ui/useBackToClose';
 import { saveMany } from './save';
 import { forgetUrl, stableUrl } from './stableUrl';
+import { VideoPlayer } from './VideoPlayer';
 import { stayOn } from './viewerPosition';
 
 // The chosen sentence is sent to the server as the report's reason, for the operator to read.
@@ -73,6 +75,7 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
 
   const uploader = uploaderOf(uploaders, photo.uploaderId, myId);
   const uploaderName = uploader.name;
+  const noun = photo.mediaType === 'video' ? '동영상' : '사진';
   const heart = hearts[photo.id] ?? { hearted: photo.hearted, heartCount: photo.heartCount };
 
   // Taken out meanwhile (by its uploader or the room's creator), or the room closed to us:
@@ -98,7 +101,9 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
   function confirmRemove() {
     setMenu(null);
     Alert.alert(
-      photo.mine ? '이 사진을 앨범에서 뺄까요?' : `${uploaderName}님의 사진 1장을 뺄까요?`,
+      photo.mine
+        ? `이 ${noun}을 앨범에서 뺄까요?`
+        : `${uploaderName}님의 ${noun === '사진' ? '사진 1장을' : '동영상 1개를'} 뺄까요?`,
       photo.mine
         ? '모두의 앨범에서 사라지고 되돌릴 수 없어요. 내 휴대폰에 저장한 사진은 그대로예요.'
         : '모두의 앨범에서 사라지고 서버에서 지워져요. 되돌릴 수 없어요.',
@@ -124,7 +129,8 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
   async function report(reason: string) {
     setMenu(null);
     try {
-      await api.reportPhoto(photo.id, reason);
+      // Said in the operator's words for what was reported.
+      await api.reportPhoto(photo.id, reason.replace('사진', noun));
       Alert.alert('신고했어요', '운영자가 확인할게요.');
     } catch (error) {
       failed('신고하지 못했어요', error);
@@ -202,7 +208,15 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
                 const key = `${item.id}:preview`;
                 return (
                   <View style={{ width, height }}>
-                    {item.previewUrl && (
+                    {item.mediaType === 'video' && item.id === photo.id ? (
+                      <VideoPlayer
+                        photo={item}
+                        // The player says what went wrong; here only a video that is gone.
+                        onGone={(error) => {
+                          if (isRoomClosed(error) || (error instanceof ApiError && error.code === 'NOT_FOUND')) onChanged();
+                        }}
+                      />
+                    ) : item.previewUrl && (
                       <Image
                         accessibilityLabel="사진"
                         source={{ uri: stableUrl(key, item.previewUrl), cacheKey: key }}
@@ -211,6 +225,7 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
                         style={StyleSheet.absoluteFill}
                       />
                     )}
+                    {item.mediaType === 'video' && item.id !== photo.id && <VideoBadge durationMs={item.durationMs} />}
                   </View>
                 );
               }}
@@ -255,9 +270,9 @@ export function PhotoViewer({ photos, initialIndex, uploaders, myId, moderator, 
       </SafeAreaView>
 
       <Sheet visible={menu === 'more'} onClose={() => setMenu(null)}>
-        <SheetItem title="이 사진 신고하기" icon="flag" onPress={() => setMenu({ kind: 'report', photoId: photo.id })} />
+        <SheetItem title={`이 ${noun} 신고하기`} icon="flag" onPress={() => setMenu({ kind: 'report', photoId: photo.id })} />
         <SheetItem title={`${uploaderName}님 차단하기`} icon="block" danger onPress={confirmBlock} />
-        {moderator && <SheetItem title="이 사진 빼기" icon="trash" danger onPress={confirmRemove} />}
+        {moderator && <SheetItem title={`이 ${noun} 빼기`} icon="trash" danger onPress={confirmRemove} />}
       </Sheet>
       <Sheet visible={menu === 'report'} title="어떤 문제가 있나요?" onClose={() => setMenu(null)}>
         {REPORT_REASONS.map((reason) => (

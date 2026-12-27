@@ -6,6 +6,11 @@ import com.sharecamera.photo.PhotoService.OriginalUrlResponse;
 import com.sharecamera.photo.PhotoService.PhotoListResponse;
 import com.sharecamera.photo.PhotoService.StartUploadRequest;
 import com.sharecamera.photo.PhotoService.UploadStartResponse;
+import com.sharecamera.photo.VideoUploadService.PartUrlsRequest;
+import com.sharecamera.photo.VideoUploadService.PartUrlsResponse;
+import com.sharecamera.photo.VideoUploadService.StartVideoRequest;
+import com.sharecamera.photo.VideoUploadService.UploadedPartsResponse;
+import com.sharecamera.photo.VideoUploadService.VideoStartResponse;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,9 +28,39 @@ import org.springframework.web.bind.annotation.RestController;
 public class PhotoController {
 
     private final PhotoService photoService;
+    private final VideoUploadService videoUploads;
 
-    public PhotoController(PhotoService photoService) {
+    public PhotoController(PhotoService photoService, VideoUploadService videoUploads) {
         this.photoService = photoService;
+        this.videoUploads = videoUploads;
+    }
+
+    @PostMapping("/v1/gatherings/{gatheringId}/videos")
+    public VideoStartResponse startVideo(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
+            @PathVariable("gatheringId") UUID gatheringId,
+            @RequestBody StartVideoRequest request) {
+        return videoUploads.start(userId, gatheringId, request);
+    }
+
+    @PostMapping("/v1/photos/{photoId}/parts")
+    public PartUrlsResponse partUrls(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
+            @PathVariable("photoId") UUID photoId,
+            @RequestBody PartUrlsRequest request) {
+        return videoUploads.partUrls(userId, photoId, request);
+    }
+
+    @GetMapping("/v1/photos/{photoId}/parts")
+    public UploadedPartsResponse uploadedParts(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("photoId") UUID photoId) {
+        return videoUploads.uploadedParts(userId, photoId);
+    }
+
+    @GetMapping("/v1/photos/{photoId}/playback-url")
+    public OriginalUrlResponse playbackUrl(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId, @PathVariable("photoId") UUID photoId) {
+        return photoService.playbackUrl(userId, photoId);
     }
 
     @PostMapping("/v1/gatherings/{gatheringId}/photos")

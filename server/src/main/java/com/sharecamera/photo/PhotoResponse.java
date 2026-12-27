@@ -4,8 +4,10 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * A photo as one viewer sees it.
+ * A photo or a video as one viewer sees it.
  *
+ * @param mediaType "photo" or "video"; a video's thumbUrl and previewUrl are its poster images
+ * @param durationMs length of a video as its uploader's browser declared it; null for a photo
  * @param locked true when the photo is over the free limit
  * @param thumbUrl short-lived address of the grid image; null while pending, and null for a
  *     locked photo unless the viewer uploaded it
@@ -27,4 +29,6 @@ public record PhotoResponse(
         boolean hearted,
         boolean mine,
         String thumbUrl,
-        String previewUrl) {}
+        String previewUrl,
+        String mediaType,
+        Integer durationMs) {}

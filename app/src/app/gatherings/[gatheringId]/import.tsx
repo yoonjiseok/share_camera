@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View }
 
 import { api } from '../../../api';
 import { errorMessage, isRoomClosed } from '../../../api/errors';
+import type { VideoState } from '../../../api/types';
 import { importAvailability } from '../../../importing/deadline';
 import { pickFiles } from '../../../importing/pickFiles';
 import { dayOf, windowState } from '../../../plan/dates';
@@ -14,6 +15,10 @@ import { Button, EmptyState, ErrorState, Header, Loading, Screen } from '../../.
 import { formatDateTime } from '../../../ui/format';
 import { Icon } from '../../../ui/Icon';
 import { colors, GUTTER, HAIRLINE, PHOTO_GAP, spacing, tints, type } from '../../../ui/theme';
+import { VideoBadge } from '../../../ui/PhotoThumb';
+import { addVideos, waitingVideos } from '../../../upload/video/addVideos';
+import { checkVideos, isVideoFile } from '../../../upload/video/caps';
+import { probeVideo } from '../../../upload/video/probe';
 import { addPhotos } from '../../../upload/addPhotos';
 import { makeTile } from '../../../upload/thumbnails';
 
@@ -58,7 +63,10 @@ export default function ChoosePhotosScreen() {
     router.dismissTo(event ? `/rooms/${detail.roomId}` : `/gatherings/${detail.id}`);
   }
 
-  const choose = () => pickFiles('library', (picked) => setSelection(detail.id, picked));
+  // Videos go to the event gathering of a prepaid room. Undefined while the room is loading.
+  const video = room.data && { ...room.data.video, allowed: room.data.video.allowed && event };
+  const choose = () =>
+    pickFiles('library', (picked) => setSelection(detail.id, picked), { videos: video?.allowed === true });
   const header = <Header title="사진 고르기" subtitle={detail.name} onBack={toAlbum} backIcon="close" />;
 
   // Outside an event room's upload period.
@@ -93,7 +101,13 @@ export default function ChoosePhotosScreen() {
 
   async function send(chosen: File[]) {
     setSending({ done: 0, total: chosen.length });
-    await addPhotos(detail.id, chosen, 'picker', (done, total) => setSending({ done, total }));
+    const photos = chosen.filter((file) => !isVideoFile(file));
+    const videos = chosen.filter(isVideoFile);
+    const total = chosen.length;
+    if (photos.length > 0) await addPhotos(detail.id, photos, 'picker', (done) => setSending({ done, total }));
+    if (videos.length > 0 && video) {
+      await addVideos(detail.id, videos, 'picker', video, (done) => setSending({ done: photos.length + done, total }));
+    }
     toAlbum();
   }
 
@@ -116,7 +130,7 @@ export default function ChoosePhotosScreen() {
       {header}
       {files ? (
         // Keyed by the selection: choosing again starts over.
-        <Confirm key={files.map((file) => `${file.name}:${file.size}`).join()} files={files} onSend={send} onChoose={choose} />
+        <Confirm key={files.map((file) => `${file.name}:${file.size}`).join()} files={files} gatheringId={detail.id} video={video} onSend={send} onChoose={choose} />
       ) : (
         <>
           <View style={styles.intro}>
@@ -152,18 +166,36 @@ export default function ChoosePhotosScreen() {
   );
 }
 
-function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: File[]) => void; onChoose: () => void }) {
+function Confirm({
+  files,
+  gatheringId,
+  video,
+  onSend,
+  onChoose,
+}: {
+  files: File[];
+  gatheringId: string;
+  video: VideoState | undefined;
+  onSend: (files: File[]) => void;
+  onChoose: () => void;
+}) {
   const [removed, setRemoved] = useState<Set<number>>(new Set());
   // Small pictures, made one photo at a time. Null: this browser cannot open the file.
   const [tiles, setTiles] = useState<(string | null)[]>([]);
   const [gridWidth, setGridWidth] = useState(0);
+  const [lengths, setLengths] = useState<Record<number, number>>({});
 
   useEffect(() => {
     let stopped = false;
     const made: string[] = [];
     void (async () => {
       for (const [index, file] of files.entries()) {
-        const tile = await makeTile(file);
+        let tile: string | null;
+        if (isVideoFile(file)) {
+          const probe = await probeVideo(file);
+          tile = probe && !stopped ? URL.createObjectURL(probe.thumb) : null;
+          if (probe && !stopped) setLengths((current) => ({ ...current, [index]: probe.durationMs }));
+        } else tile = await makeTile(file);
         if (stopped) return tile ? URL.revokeObjectURL(tile) : undefined;
         if (tile) made.push(tile);
         setTiles((current) => {
@@ -180,7 +212,20 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
   }, [files]);
 
   const unreadable = (index: number) => tiles[index] === null;
-  const chosen = files.filter((_, index) => !removed.has(index) && !unreadable(index));
+  // Why a video cannot go; those above it in the list have their places first.
+  const checked = files.flatMap((file, index) =>
+    lengths[index] !== undefined && !removed.has(index) ? [{ index, size: file.size, durationMs: lengths[index] }] : [],
+  );
+  const reasons = video ? checkVideos(checked, video, waitingVideos(gatheringId)) : [];
+  const blocked = new Map(checked.flatMap(({ index }, i) => (reasons[i] ? [[index, reasons[i]] as const] : [])));
+  const chosen = files.filter((_, index) => !removed.has(index) && !unreadable(index) && !blocked.has(index));
+  const videoCount = chosen.filter(isVideoFile).length;
+  const photoCount = chosen.length - videoCount;
+  const hasVideos = files.some(isVideoFile);
+  const counted = [
+    ...(photoCount > 0 || videoCount === 0 ? [`사진 ${photoCount}장`] : []),
+    ...(videoCount > 0 ? [`동영상 ${videoCount}개`] : []),
+  ].join(', ');
   const skipped = files.filter((_, index) => unreadable(index));
   // Nothing is sent before the user could see it.
   const previews = previewProgress(files.length, removed, tiles);
@@ -197,32 +242,38 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
     <>
       <View style={{ paddingHorizontal: GUTTER, paddingTop: spacing.sm, paddingBottom: spacing.lg, gap: 2 }}>
         <Text accessibilityRole="header" style={type.title}>
-          {chosen.length}장을 올릴까요?
+          {!hasVideos ? `${chosen.length}장을` : `${counted}${videoCount > 0 ? '를' : '을'}`} 올릴까요?
         </Text>
-        <Text style={type.caption}>올리지 않을 사진은 눌러서 빼 주세요.</Text>
+        <Text style={type.caption}>올리지 않을 {hasVideos ? '것은' : '사진은'} 눌러서 빼 주세요.</Text>
         {skipped.length > 0 && (
           <Text accessibilityLiveRegion="polite" style={[type.caption, { color: colors.ink }]}>
-            이 브라우저에서 열 수 없어 올리지 않는 사진: {skipped.map((file) => file.name).join(', ')}
+            이 브라우저에서 열 수 없어 올리지 않는 {hasVideos ? '파일' : '사진'}: {skipped.map((file) => file.name).join(', ')}
           </Text>
         )}
+        {[...blocked].map(([index, reason]) => (
+          <Text key={index} accessibilityLiveRegion="polite" style={[type.caption, { color: colors.ink }]}>
+            {files[index].name}: {reason}
+          </Text>
+        ))}
       </View>
       <View style={{ flex: 1 }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
         {tileSize > 0 && (
           <FlatList
             data={files}
-            extraData={[tiles, removed]}
+            extraData={[tiles, removed, blocked]}
             numColumns={COLUMNS}
             keyExtractor={(file, index) => `${index}-${file.name}`}
             columnWrapperStyle={{ gap: GAP }}
             contentContainerStyle={{ gap: GAP, paddingBottom: spacing.lg }}
             renderItem={({ item, index }) => {
               const broken = unreadable(index);
-              const on = !removed.has(index) && !broken;
+              const on = !removed.has(index) && !broken && !blocked.has(index);
+              const kind = isVideoFile(item) ? '동영상' : '사진';
               return (
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: on, disabled: broken }}
-                  accessibilityLabel={`사진, ${item.name}${broken ? ', 올릴 수 없음' : ''}`}
+                  accessibilityLabel={`${kind}, ${item.name}${broken || blocked.has(index) ? ', 올릴 수 없음' : ''}`}
                   disabled={broken}
                   onPress={() => toggle(index)}
                   style={{ width: tileSize, height: tileSize, overflow: 'hidden', backgroundColor: tints[index % tints.length] }}>
@@ -242,6 +293,7 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
                       </View>
                     )
                   )}
+                  {lengths[index] !== undefined && <VideoBadge durationMs={lengths[index]} />}
                   {!broken && (
                     <View style={[styles.check, on && { backgroundColor: colors.ink, borderColor: colors.ink }]}>
                       {on && <Icon name="check" size={13} color={colors.surface} strokeWidth={2} />}
@@ -255,8 +307,15 @@ function Confirm({ files, onSend, onChoose }: { files: File[]; onSend: (files: F
       </View>
       <View style={styles.footer}>
         <Button
-          title={previews.ready ? `${chosen.length}장 올리기` : `사진을 불러오는 중… ${previews.done}/${previews.total}`}
-          disabled={!previews.ready || chosen.length === 0}
+          title={
+            !previews.ready
+              ? `${hasVideos ? '' : '사진을 '}불러오는 중… ${previews.done}/${previews.total}`
+              : hasVideos
+                ? `${counted} 올리기`
+                : `${chosen.length}장 올리기`
+          }
+          // The videos' checks need the room's figures.
+          disabled={!previews.ready || chosen.length === 0 || (hasVideos && !video)}
           onPress={() => onSend(chosen)}
         />
         <Button title="다시 고르기" variant="text" size="sm" onPress={onChoose} />

@@ -1,11 +1,11 @@
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 
 import { Button, Sheet } from '../ui/components';
 import { KakaoHint } from '../ui/KakaoHint';
 import { colors, spacing, type } from '../ui/theme';
 import { inKakaoTalk } from '../ui/kakao';
 import { KAKAO_SAVE_HINT, KAKAO_SAVE_TITLE } from './handOver';
-import { closeSave, deliverSave, useSaveState } from './save';
+import { closeSave, deliverSave, saveVideo, useSaveState } from './save';
 
 // Progress and result of saving several photos.
 export function SaveSheet() {
@@ -44,6 +44,7 @@ export function SaveSheet() {
         )}
         {state.phase === 'done' && (
           <View style={{ gap: spacing.xs }}>
+            {(state.total > 0 || !state.videos) && (
             <Text style={type.bodyMedium}>
               {state.total === 0
                 ? '저장할 사진이 없어요'
@@ -57,10 +58,28 @@ export function SaveSheet() {
                     ? `${state.saved}장을 저장했어요. 일부는 '내려받기' 폴더에 있어요`
                     : `${state.saved}장을 '내려받기' 폴더에 저장했어요`}
             </Text>
+            )}
             {state.failed > 0 && (
               <Text style={type.caption}>
                 {state.failed}장은 저장하지 못했어요. {state.error ?? '다시 시도해 주세요.'}
               </Text>
+            )}
+            {state.videos && (
+              <>
+                <Text style={type.bodyMedium}>동영상 {state.videos.length}개는 하나씩 저장해요</Text>
+                <ScrollView style={{ maxHeight: 240 }} contentContainerStyle={{ gap: spacing.sm }}>
+                  {state.videos.map((id, index) => (
+                    <Button
+                      key={id}
+                      title={`동영상 ${index + 1} 저장`}
+                      icon="download"
+                      variant="outline"
+                      size="md"
+                      onPress={() => saveVideo(id)}
+                    />
+                  ))}
+                </ScrollView>
+              </>
             )}
           </View>
         )}

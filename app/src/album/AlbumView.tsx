@@ -38,9 +38,9 @@ import {
   Sheet,
   SheetItem,
 } from '../ui/components';
-import { formatDate, formatDateTime } from '../ui/format';
+import { formatDate, formatDateTime, formatDuration } from '../ui/format';
 import { Icon } from '../ui/Icon';
-import { LockTile, MoreTile, PhotoThumb } from '../ui/PhotoThumb';
+import { LockTile, MoreTile, PhotoThumb, VideoBadge } from '../ui/PhotoThumb';
 import { colors, font, GUTTER, HAIRLINE, PHOTO_GAP, spacing, type } from '../ui/theme';
 import { ShareRoomButton } from '../ui/ShareRoomButton';
 import { useBack } from '../ui/useBack';
@@ -187,6 +187,8 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   // The event album is the room screen: one address for it.
   if (prepaid && !asRoom) return <Redirect href={`/rooms/${detail.roomId}`} />;
   const phase = prepaid ? windowState(prepaid) : null;
+  // Videos go to the event gathering of a prepaid room only.
+  const video = prepaid && data?.video.allowed ? data.video : undefined;
   // Whether photos can be added right now.
   const adding = prepaid ? phase === 'during' : open;
   const importing = prepaid ? (phase === 'during' ? 'open' : phase === 'after' ? 'ended' : 'notYet') : importAvailability(detail);
@@ -218,10 +220,14 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   }
 
   function choose() {
-    pickFiles('library', (files) => {
-      setSelection(detail.id, files);
-      router.push(`/gatherings/${detail.id}/import`);
-    });
+    pickFiles(
+      'library',
+      (files) => {
+        setSelection(detail.id, files);
+        router.push(`/gatherings/${detail.id}/import`);
+      },
+      { videos: video !== undefined },
+    );
   }
 
   // Own photos go one by one as before; with other people's among them, the creator's call
@@ -285,11 +291,14 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`사진, 하트 ${photo.heartCount}개${photo.mine ? ', 내 사진' : ''}`}
+        accessibilityLabel={`${
+          photo.mediaType === 'video' ? `동영상 ${formatDuration(photo.durationMs ?? 0)}` : '사진'
+        }, 하트 ${photo.heartCount}개${photo.mine ? ', 내 사진' : ''}`}
         accessibilityState={{ selected: isSelected }}
         onPress={() => (selected ? toggle(photo) : setViewerIndex(viewable.indexOf(photo)))}
         onLongPress={() => toggle(photo)}>
         <PhotoThumb index={index} photoId={photo.id} thumbUrl={photo.thumbUrl} style={size}>
+          {photo.mediaType === 'video' && <VideoBadge durationMs={photo.durationMs} />}
           {photo.heartCount > 0 && (
             <View style={styles.hearts}>
               <Icon name="heart" size={11} color={colors.live} filled />
@@ -541,12 +550,12 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
         <View style={[styles.bar, styles.stacked]}>
           <Text style={type.caption}>{dayOf(prepaid.uploadFrom)}부터 올릴 수 있어요</Text>
           <View style={{ flexDirection: 'row' }}>
-            <PhotoActions gatheringId={detail.id} disabled />
+            <PhotoActions gatheringId={detail.id} disabled video={video} />
           </View>
         </View>
       ) : adding ? (
         <View style={styles.bar}>
-          <PhotoActions gatheringId={detail.id} />
+          <PhotoActions gatheringId={detail.id} video={video} />
         </View>
       ) : summary.used > 0 || importing === 'open' ? (
         // A finished gathering: receiving its photos, and adding the ones still missing.

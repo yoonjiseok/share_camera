@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
  * Hourly: deletes the files queued in storage_deletions from the storage.
  * This is the only place that deletes files, and it deletes only keys that are in the
  * queue, due, and not yet done. A failed deletion stays queued and is retried next run.
+ * A row with an upload id also aborts that unfinished multipart upload of the key.
  */
 @Component
 public class StorageDeletionJob {
@@ -22,7 +23,7 @@ public class StorageDeletionJob {
     private static final int BATCH_SIZE = 500;
     private static final int MAX_BATCHES_PER_RUN = 20;
 
-    private record Queued(UUID id, String objectKey) {}
+    private record Queued(UUID id, String objectKey, String uploadId) {}
 
     private final JdbcClient jdbc;
     private final PhotoStorage storage;
@@ -47,18 +48,22 @@ public class StorageDeletionJob {
         int deleted = 0;
         for (int batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
             List<Queued> due = jdbc.sql("""
-                            SELECT id, object_key FROM storage_deletions
+                            SELECT id, object_key, upload_id FROM storage_deletions
                              WHERE done_at IS NULL AND due_at <= :now
                              ORDER BY due_at, id
                              LIMIT :limit
                             """)
                     .param("now", Db.ts(now))
                     .param("limit", BATCH_SIZE)
-                    .query((rs, n) -> new Queued(Db.uuid(rs, "id"), rs.getString("object_key")))
+                    .query((rs, n) -> new Queued(
+                                    Db.uuid(rs, "id"), rs.getString("object_key"), rs.getString("upload_id")))
                     .list();
             int deletedInBatch = 0;
             for (Queued queued : due) {
                 try {
+                    if (queued.uploadId() != null) {
+                        storage.abortMultipart(queued.objectKey(), queued.uploadId());
+                    }
                     storage.delete(queued.objectKey());
                 } catch (RuntimeException e) {
                     log.warn("Storage deletion {} failed: {}", queued.id(), e.getClass().getSimpleName());

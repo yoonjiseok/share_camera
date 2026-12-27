@@ -233,3 +233,26 @@ describe('sharing on Android Chrome', () => {
     expect(state).toMatchObject({ phase: 'done', saved: 25, failed: 0, folder: true });
   });
 });
+
+describe('saving videos', () => {
+  const mixed = (): Photo[] => [...photos(2), { id: 'video-1', takenAt: '2026-12-25T10:00:00Z', mediaType: 'video' } as Photo];
+
+  it.each([false, true])('leaves them out of the batches and never fetches one (phone: %s)', async (phone) => {
+    const { job, calls } = setup({ phone });
+    void job.start(async () => mixed());
+    await flush();
+    if (phone) {
+      job.deliver();
+      await flush();
+    }
+    expect(calls.fetched).toBe(2);
+    expect(job.getSnapshot()).toMatchObject({ phase: 'done', total: 2, saved: 2, videos: ['video-1'] });
+  });
+
+  it('only lists them when there is nothing else', async () => {
+    const { job, calls } = setup();
+    await job.start(async () => mixed().slice(2));
+    expect(calls.fetched).toBe(0);
+    expect(job.getSnapshot()).toMatchObject({ phase: 'done', total: 0, videos: ['video-1'] });
+  });
+});

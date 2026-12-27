@@ -3,6 +3,8 @@ package com.sharecamera.photo;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -20,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  * deletion job is the only code that deletes them.
  *
  * Removing a photo (CLAUDE.md "사진 빼기"): status becomes removed, the three file keys are
- * queued, and the oldest locked photo of the same gathering is unlocked when the removal
+ * queued (with the unfinished multipart upload of a pending video), and the oldest locked photo of the same gathering is unlocked when the removal
  * freed a place under the free limit.
  */
 @Component
@@ -39,6 +41,8 @@ public class PhotoRemover {
     public static final String REASON_INVALID_FILE = "invalid_file";
     public static final String REASON_STAGED = "upload_staging";
     public static final String REASON_UNFINISHED_COPY = "unfinished_copy";
+    public static final String REASON_UNUSED_UPLOAD = "unused_upload";
+    public static final String REASON_PLAN_ENDED = "plan_ended";
 
     /** Keys under this prefix are the only ones an upload address is ever made for. */
     static final String STAGING_PREFIX = "uploads/";
@@ -52,9 +56,11 @@ public class PhotoRemover {
             Instant lockExpiresAt,
             String originalKey,
             String thumbKey,
-            String previewKey) {}
+            String previewKey,
+            String uploadId) {}
 
-    private record Keys(String originalKey, String thumbKey, String previewKey) {}
+    /** @param uploadId the multipart upload of a video that was never completed; else null */
+    private record Keys(String originalKey, String thumbKey, String previewKey, String uploadId) {}
 
     private record GatheringRef(UUID id, UUID roomId) {}
 
@@ -181,7 +187,7 @@ public class PhotoRemover {
      * winner's out again.
      */
     public void queueCopies(List<String> keys, Instant now) {
-        keys.forEach(key -> queue(key, REASON_UNFINISHED_COPY, now.plus(uploadUrlTtl), now));
+        keys.forEach(key -> queue(key, null, REASON_UNFINISHED_COPY, now.plus(uploadUrlTtl), now));
     }
 
     /** A photo now lives at these keys (and the files it was copied from can go). */
@@ -190,7 +196,7 @@ public class PhotoRemover {
         jdbc.sql("DELETE FROM storage_deletions WHERE object_key IN (:keys) AND done_at IS NULL")
                 .param("keys", keys)
                 .update();
-        queueFiles(stagedKeys.get(0), stagedKeys.get(1), stagedKeys.get(2), REASON_STAGED, now);
+        queueFiles(new Keys(stagedKeys.get(0), stagedKeys.get(1), stagedKeys.get(2), null), REASON_STAGED, now);
     }
 
     /** Daily job: ids of locked photos whose lock_expires_at has passed. */
@@ -298,15 +304,14 @@ public class PhotoRemover {
                         UPDATE photos
                            SET status = 'removed', removed_at = :now, locked = false, lock_expires_at = NULL
                          WHERE gathering_id = :gatheringId AND status <> 'removed'
-                        RETURNING original_key, thumb_key, preview_key
+                        RETURNING original_key, thumb_key, preview_key, upload_id
                         """)
                 .param("now", Db.ts(now))
                 .param("gatheringId", gatheringId)
-                .query((rs, n) -> new Keys(
-                        rs.getString("original_key"), rs.getString("thumb_key"), rs.getString("preview_key")))
+                .query(PhotoRemover::mapKeys)
                 .list();
         for (Keys keys : removed) {
-            queueFiles(keys.originalKey(), keys.thumbKey(), keys.previewKey(), REASON_FREE_RETENTION, now);
+            queueFiles(keys, REASON_FREE_RETENTION, now);
         }
         jdbc.sql("UPDATE gatherings SET photo_count = 0 WHERE id = :id")
                 .param("id", gatheringId)
@@ -356,15 +361,14 @@ public class PhotoRemover {
                         UPDATE photos
                            SET status = 'removed', removed_at = :now, locked = false, lock_expires_at = NULL
                          WHERE room_id = :roomId AND status <> 'removed'
-                        RETURNING original_key, thumb_key, preview_key
+                        RETURNING original_key, thumb_key, preview_key, upload_id
                         """)
                 .param("now", Db.ts(now))
                 .param("roomId", roomId)
-                .query((rs, n) -> new Keys(
-                        rs.getString("original_key"), rs.getString("thumb_key"), rs.getString("preview_key")))
+                .query(PhotoRemover::mapKeys)
                 .list();
         for (Keys keys : removed) {
-            queueFiles(keys.originalKey(), keys.thumbKey(), keys.previewKey(), REASON_PREPAID_RETENTION, now);
+            queueFiles(keys, REASON_PREPAID_RETENTION, now);
         }
         jdbc.sql("UPDATE gatherings SET photo_count = 0 WHERE room_id = :roomId")
                 .param("roomId", roomId)
@@ -384,14 +388,13 @@ public class PhotoRemover {
         List<Keys> deleted = jdbc.sql("""
                         DELETE FROM photos
                          WHERE status = 'pending' AND created_at <= :cutoff
-                        RETURNING original_key, thumb_key, preview_key
+                        RETURNING original_key, thumb_key, preview_key, upload_id
                         """)
                 .param("cutoff", Db.ts(now.minus(limits.pendingRetention())))
-                .query((rs, n) -> new Keys(
-                        rs.getString("original_key"), rs.getString("thumb_key"), rs.getString("preview_key")))
+                .query(PhotoRemover::mapKeys)
                 .list();
         for (Keys keys : deleted) {
-            queueFiles(keys.originalKey(), keys.thumbKey(), keys.previewKey(), REASON_PENDING_EXPIRED, now);
+            queueFiles(keys, REASON_PENDING_EXPIRED, now);
         }
         return deleted.size();
     }
@@ -417,7 +420,8 @@ public class PhotoRemover {
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
         Optional<Target> target = jdbc.sql("""
-                        SELECT id, room_id, uploader_id, status, locked, lock_expires_at, original_key, thumb_key, preview_key
+                        SELECT id, room_id, uploader_id, status, locked, lock_expires_at, original_key, thumb_key, preview_key,
+                               upload_id
                           FROM photos
                          WHERE id = :id AND status <> 'removed'
                            FOR UPDATE
@@ -432,7 +436,8 @@ public class PhotoRemover {
                         Db.instant(rs, "lock_expires_at"),
                         rs.getString("original_key"),
                         rs.getString("thumb_key"),
-                        rs.getString("preview_key")))
+                        rs.getString("preview_key"),
+                        rs.getString("upload_id")))
                 .optional();
         if (target.isEmpty() || !condition.holds(target.get())) {
             return false;
@@ -448,7 +453,8 @@ public class PhotoRemover {
                 .param("removedBy", removedBy, java.sql.Types.OTHER)
                 .param("id", photoId)
                 .update();
-        queueFiles(target.get().originalKey(), target.get().thumbKey(), target.get().previewKey(), reason, now);
+        Target gone = target.get();
+        queueFiles(new Keys(gone.originalKey(), gone.thumbKey(), gone.previewKey(), gone.uploadId()), reason, now);
 
         if (target.get().status().equals("ready")) {
             jdbc.sql("UPDATE gatherings SET photo_count = photo_count - 1 WHERE id = :id")
@@ -479,22 +485,51 @@ public class PhotoRemover {
     }
 
     /**
+     * A multipart upload was just made for this key. Queued to be aborted right away, so that it
+     * is never lost; {@link #keepUpload} takes the row out once a photo holds the upload.
+     */
+    void queueUpload(String key, String uploadId, Instant now) {
+        queue(key, uploadId, REASON_UNUSED_UPLOAD, now.plus(uploadUrlTtl), now);
+    }
+
+    /** A pending photo now holds this upload: in the same transaction as the row's change. */
+    void keepUpload(String key, String uploadId) {
+        jdbc.sql("""
+                        DELETE FROM storage_deletions
+                         WHERE object_key = :key AND upload_id = :uploadId AND done_at IS NULL
+                        """)
+                .param("key", key)
+                .param("uploadId", uploadId)
+                .update();
+    }
+
+    private static Keys mapKeys(ResultSet rs, int rowNum) throws SQLException {
+        return new Keys(
+                rs.getString("original_key"),
+                rs.getString("thumb_key"),
+                rs.getString("preview_key"),
+                rs.getString("upload_id"));
+    }
+
+    /**
      * A staging file may still be uploaded to while its address lives, so it is not deleted
      * before then: a late upload cannot be left behind.
      */
-    private void queueFiles(String originalKey, String thumbKey, String previewKey, String reason, Instant now) {
-        for (String key : List.of(originalKey, thumbKey, previewKey)) {
-            queue(key, reason, key.startsWith(STAGING_PREFIX) ? now.plus(uploadUrlTtl) : now, now);
+    private void queueFiles(Keys keys, String reason, Instant now) {
+        for (String key : List.of(keys.originalKey(), keys.thumbKey(), keys.previewKey())) {
+            String uploadId = key.equals(keys.originalKey()) ? keys.uploadId() : null;
+            queue(key, uploadId, reason, key.startsWith(STAGING_PREFIX) ? now.plus(uploadUrlTtl) : now, now);
         }
     }
 
-    private void queue(String key, String reason, Instant dueAt, Instant now) {
+    private void queue(String key, String uploadId, String reason, Instant dueAt, Instant now) {
         jdbc.sql("""
-                        INSERT INTO storage_deletions (id, object_key, reason, due_at, created_at)
-                        VALUES (:id, :key, :reason, :dueAt, :now)
+                        INSERT INTO storage_deletions (id, object_key, upload_id, reason, due_at, created_at)
+                        VALUES (:id, :key, :uploadId, :reason, :dueAt, :now)
                         """)
                 .param("id", UuidV7.generate())
                 .param("key", key)
+                .param("uploadId", uploadId, java.sql.Types.VARCHAR)
                 .param("reason", reason)
                 .param("dueAt", Db.ts(dueAt))
                 .param("now", Db.ts(now))

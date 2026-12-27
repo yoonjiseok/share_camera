@@ -4,7 +4,9 @@ import { useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { errorMessage } from '../api/errors';
 import type { Photo } from '../api/types';
-import { canShare, download, toFiles } from './handOver';
+import { Alert } from '../ui/alert';
+import { inKakaoTalk } from '../ui/kakao';
+import { canShare, download, KAKAO_SAVE_HINT, KAKAO_SAVE_TITLE, toFiles } from './handOver';
 import { isViewable } from './limit';
 import { createSaveJob, type SaveDeps, type SaveState } from './saveJob';
 
@@ -36,6 +38,25 @@ export function useSaveState(): SaveState {
   return useSyncExternalStore(job.subscribe, job.getSnapshot, job.getSnapshot);
 }
 
+// One video: the browser goes to its address and downloads it, nothing is held in memory.
+// The window is opened inside the tap, before the address is asked for, so that it is not
+// blocked and the page (with any upload under way) stays.
+export function saveVideo(photoId: string): void {
+  const tab = window.open('', '_blank');
+  if (tab) tab.opener = null;
+  api.getOriginalUrl(photoId).then(
+    ({ url }) => {
+      if (tab && !tab.closed) tab.location.replace(url);
+      else window.location.assign(url);
+      if (inKakaoTalk()) Alert.alert(KAKAO_SAVE_TITLE, KAKAO_SAVE_HINT);
+    },
+    (error) => {
+      tab?.close();
+      Alert.alert('저장하지 못했어요', errorMessage(error));
+    },
+  );
+}
+
 async function loadAllPhotos(gatheringId: string): Promise<Photo[]> {
   const all: Photo[] = [];
   let cursor: string | undefined;
@@ -50,6 +71,9 @@ async function loadAllPhotos(gatheringId: string): Promise<Photo[]> {
 // Saves the given photos, or every photo of a gathering. Progress is shown by SaveSheet.
 // Locked photos of other people are skipped.
 export function saveMany(targets: Photo[] | { gatheringId: string }): void {
+  if (Array.isArray(targets) && targets.length === 1 && targets[0].mediaType === 'video') {
+    return saveVideo(targets[0].id);
+  }
   void job.start(async () =>
     (Array.isArray(targets) ? targets : await loadAllPhotos(targets.gatheringId)).filter(isViewable),
   );

@@ -4,7 +4,7 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 import { api, setSessionHandlers } from '../api';
 import type { JoinRequest, KakaoRequest, Room, UpdateMeRequest, User } from '../api/types';
 import { enterWithoutSession } from '../invite/enter';
-import { uploadQueue } from '../upload';
+import { uploadQueue, videoUploader } from '../upload';
 
 type AuthState =
   | { status: 'loading' }
@@ -79,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const reset = async () => {
       // Photos still waiting must not go up under the next login.
       await uploadQueue.clear();
+      await videoUploader.clear();
       forget();
     };
     return {
@@ -99,7 +100,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return { merged: false };
         }
         const result = await api.linkKakao(body);
-        if (result.merged) await uploadQueue.reassign(state.user.id, result.user.id);
+        if (result.merged) {
+          await uploadQueue.reassign(state.user.id, result.user.id);
+          await videoUploader.reassign(state.user.id, result.user.id);
+        }
         adopt(result.user);
         return { merged: result.merged };
       },

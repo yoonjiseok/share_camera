@@ -1,11 +1,12 @@
 import { UploadError } from './errors';
 import type { DroppedPhoto, QueueDeps, UploadItem } from './queue';
+import type { VideoDeps, VideoRecord } from './video/uploader';
 
 // The queue and its files in IndexedDB, so they survive a reload or a closed tab.
 // Where IndexedDB cannot be opened (some private modes) everything is kept in memory and
 // `persistent()` turns false, so the user can be told.
 
-type StoreName = 'items' | 'dropped' | 'blobs';
+type StoreName = 'items' | 'dropped' | 'blobs' | 'videos';
 type StoredBlob = { key: string; blob: Blob; createdAt: number };
 
 const DB_NAME = 'sharecamera-upload';
@@ -13,16 +14,21 @@ const ORPHAN_AGE_MS = 60 * 60_000;
 
 let opening: Promise<IDBDatabase | null> | null = null;
 let opened = false;
-const memory: Record<StoreName, Map<string, unknown>> = { items: new Map(), dropped: new Map(), blobs: new Map() };
+const memory: Record<StoreName, Map<string, unknown>> = { items: new Map(), dropped: new Map(), blobs: new Map(), videos: new Map() };
 
 function open(): Promise<IDBDatabase | null> {
   opening ??= new Promise((resolve, reject) => {
     try {
-      const request = indexedDB.open(DB_NAME, 1);
+      const request = indexedDB.open(DB_NAME, 2);
       request.onupgradeneeded = () => {
-        request.result.createObjectStore('items', { keyPath: 'id' });
-        request.result.createObjectStore('dropped', { keyPath: 'id' });
-        request.result.createObjectStore('blobs', { keyPath: 'key' });
+        const create = (name: StoreName, keyPath: string) => {
+          if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath });
+        };
+        create('items', 'id');
+        create('dropped', 'id');
+        create('blobs', 'key');
+        // Only what an unfinished video was: never the video itself.
+        create('videos', 'id');
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -140,6 +146,12 @@ export const storage: QueueDeps['storage'] = {
   removeItem: (id) => del('items', [id]),
   addDropped: (photo) => put('dropped', photo.id, photo),
   removeDropped: (id) => del('dropped', [id]),
+};
+
+export const videoRecords: VideoDeps['records'] = {
+  list: () => all<VideoRecord>('videos'),
+  put: (record) => put('videos', record.id, record),
+  remove: (id) => del('videos', [id]),
 };
 
 export async function addBlob(blob: Blob): Promise<string> {

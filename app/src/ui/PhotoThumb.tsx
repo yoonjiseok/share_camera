@@ -5,6 +5,7 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 import { isViewable } from '../album/limit';
 import { forgetUrl, stableUrl } from '../album/stableUrl';
 import type { Photo } from '../api/types';
+import { formatDuration } from './format';
 import { Icon } from './Icon';
 import { colors, font, PHOTO_GAP, tints } from './theme';
 
@@ -40,6 +41,16 @@ export function PhotoThumb({ photoId, thumbUrl, index, label, children, style }:
   );
 }
 
+// The play mark and length over a video's poster.
+export function VideoBadge({ durationMs }: { durationMs: number | null }) {
+  return (
+    <View style={styles.badge}>
+      <Icon name="play" size={9} color={colors.nightText} filled />
+      {durationMs !== null && <Text style={styles.duration}>{formatDuration(durationMs)}</Text>}
+    </View>
+  );
+}
+
 // Someone else's locked photo.
 export function LockTile({ style }: { style?: StyleProp<ViewStyle> }) {
   return (
@@ -62,6 +73,7 @@ function coverTile(photo: Photo | undefined, index: number, style: StyleProp<Vie
   if (photo && !isViewable(photo)) return <LockTile key={index} style={style} />;
   return (
     <PhotoThumb key={index} index={index} photoId={photo?.id ?? null} thumbUrl={photo?.thumbUrl ?? null} style={style}>
+      {photo?.mediaType === 'video' && <VideoBadge durationMs={photo.durationMs} />}
       {children}
     </PhotoThumb>
   );
@@ -126,5 +138,18 @@ const styles = StyleSheet.create({
   wide: { aspectRatio: 1.5 },
   locked: { backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center' },
   veil: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.nightVeil, alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    height: 20,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    backgroundColor: colors.nightVeil,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  duration: { fontFamily: font.medium, fontSize: 11, lineHeight: 16, color: colors.nightText },
   moreText: { fontFamily: font.medium, fontSize: 14, letterSpacing: -0.2, color: colors.grey },
 });

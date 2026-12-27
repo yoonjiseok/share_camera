@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { VIDEO_COMPLETE_TIMEOUT_MS } from '../constants';
 import { createApiClient } from './client';
 import type {
   BlockedUser,
@@ -32,6 +33,10 @@ import type {
   UploadStart,
   UploadStartRequest,
   User,
+  VideoPartUrls,
+  VideoStart,
+  VideoStartRequest,
+  VideoUploadedParts,
 } from './types';
 
 type SessionHandlers = { onSession: (session: Session) => void; onSessionEnded: () => void };
@@ -134,6 +139,23 @@ export const api = {
   completeUpload: (photoId: string, userId?: string) =>
     client.request<Photo>('POST', `/v1/photos/${id(photoId)}/complete`, { as: userId }),
 
+  // Video: start -> PUT two posters -> ask for part addresses -> PUT parts -> complete.
+  startVideo: (gatheringId: string, body: VideoStartRequest, userId?: string) =>
+    client.request<VideoStart>('POST', `/v1/gatherings/${id(gatheringId)}/videos`, { body, as: userId }),
+  getPartUrls: (photoId: string, partNumbers: number[], userId?: string) =>
+    client.request<VideoPartUrls>('POST', `/v1/photos/${id(photoId)}/parts`, { body: { partNumbers }, as: userId }),
+  listParts: (photoId: string, userId?: string) =>
+    client.request<VideoUploadedParts>('GET', `/v1/photos/${id(photoId)}/parts`, { as: userId }),
+  // The server joins the parts and copies the file before it answers: up to 1 GiB.
+  completeVideo: (photoId: string, userId?: string) =>
+    client.request<Photo>('POST', `/v1/photos/${id(photoId)}/complete`, {
+      as: userId,
+      timeoutMs: VIDEO_COMPLETE_TIMEOUT_MS,
+    }),
+  // Short-lived address a video is played from. Never log it.
+  getPlaybackUrl: (photoId: string) =>
+    client.request<OriginalUrl>('GET', `/v1/photos/${id(photoId)}/playback-url`),
+
   listPhotos: (
     gatheringId: string,
     query: { uploaderId?: string; sort?: PhotoSort; cursor?: string; limit?: number } = {},
@@ -141,7 +163,8 @@ export const api = {
   // Short-lived address of the original file. Never log it.
   getOriginalUrl: (photoId: string) =>
     client.request<OriginalUrl>('GET', `/v1/photos/${id(photoId)}/original-url`),
-  removePhoto: (photoId: string) => client.request<void>('DELETE', `/v1/photos/${id(photoId)}`),
+  removePhoto: (photoId: string, userId?: string) =>
+    client.request<void>('DELETE', `/v1/photos/${id(photoId)}`, { as: userId }),
   setHeart: (photoId: string, hearted: boolean) =>
     client.request<HeartState>(hearted ? 'PUT' : 'DELETE', `/v1/photos/${id(photoId)}/heart`),
 

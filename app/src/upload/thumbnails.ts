@@ -92,26 +92,33 @@ const jpegWithin = (canvas: HTMLCanvasElement, quality: number, maxBytes: number
     maxBytes,
   );
 
-export async function makeCopies(blob: Blob) {
-  const source = await decode(blob);
-  const { width, height } = source;
+// The two copies of a picture already decoded. `release` is called as soon as the large one
+// is drawn.
+export async function copiesOf(image: CanvasImageSource, width: number, height: number, release_?: () => void) {
   let preview: HTMLCanvasElement | null = null;
   let thumb: HTMLCanvasElement | null = null;
   try {
-    preview = draw(source.image, fitWithin(width, height, PREVIEW_EDGE));
-    source.release();
+    preview = draw(image, fitWithin(width, height, PREVIEW_EDGE));
+    release_?.();
     // The small copy is made from the large one, not from the original again.
     thumb = draw(preview, fitWithin(width, height, THUMB_EDGE));
     return {
       thumb: await jpegWithin(thumb, 0.7, MAX_THUMB_BYTES),
       preview: await jpegWithin(preview, 0.85, MAX_PREVIEW_BYTES),
-      width,
-      height,
     };
   } finally {
-    source.release();
     if (preview) release(preview);
     if (thumb) release(thumb);
+  }
+}
+
+export async function makeCopies(blob: Blob) {
+  const source = await decode(blob);
+  const { width, height } = source;
+  try {
+    return { ...(await copiesOf(source.image, width, height, source.release)), width, height };
+  } finally {
+    source.release();
   }
 }
 

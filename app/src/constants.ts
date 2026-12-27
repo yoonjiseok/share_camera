@@ -45,3 +45,26 @@ export const MAX_PREVIEW_BYTES = 5_242_880;
 
 // The server's limit on a nickname search.
 export const MEMBER_SEARCH_MAX_LENGTH = 20;
+
+// Videos. The limits themselves (length, size, counts) come from RoomDetail.video.
+// Parts of one video sent at the same time.
+export const VIDEO_PART_CONCURRENCY = 3;
+// Part addresses asked for in one call (the server takes at most 50). An address lives one
+// hour, so only a few are asked for ahead.
+export const VIDEO_ADDRESS_BATCH = 6;
+// An address older than this is asked for again instead of used.
+export const VIDEO_ADDRESS_MAX_AGE_MS = 50 * 60_000;
+// Failed sends of one part before the whole upload is checked with the server again.
+export const VIDEO_PART_TRIES = 5;
+// A transfer that moved no bytes for this long is given up and tried again.
+export const VIDEO_STALL_TIMEOUT_MS = 60_000;
+// The content hash of a video covers its size and this much of its head and its tail.
+export const VIDEO_HASH_WINDOW_BYTES = 4 * 1024 * 1024;
+// The most of a video's metadata that is read into memory; a file with more is refused.
+export const VIDEO_METADATA_MAX_BYTES = 64 * 1024 * 1024;
+// Completing a video upload takes the server far longer than other calls. Unmeasured.
+export const VIDEO_COMPLETE_TIMEOUT_MS = 3 * 60_000;
+// Where the poster frame is taken: not the very start, which is often black.
+export const VIDEO_POSTER_TIME_S = 0.1;
+// How long the browser is given to read a video's metadata, and then to draw a frame.
+export const VIDEO_PROBE_TIMEOUT_MS = 20_000;

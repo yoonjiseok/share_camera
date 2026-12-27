@@ -10,6 +10,7 @@ import com.sharecamera.gathering.GatheringResponse;
 import com.sharecamera.gathering.GatheringStarts;
 import com.sharecamera.payment.Payments;
 import com.sharecamera.plan.RoomPlans;
+import com.sharecamera.plan.VideoCaps;
 import com.sharecamera.user.UserService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -69,6 +70,8 @@ public class RoomService {
     private final AppProperties.Prepaid prepaidConfig;
     private final Duration grace;
     private final int memberPreviewSize;
+    private final VideoCaps videoCaps;
+    private final AppProperties.Video videoConfig;
 
     public RoomService(
             JdbcClient jdbc,
@@ -76,8 +79,11 @@ public class RoomService {
             RoomPlans plans,
             GatheringStarts gatheringStarts,
             Payments payments,
+            VideoCaps videoCaps,
             AppProperties properties) {
         this.payments = payments;
+        this.videoCaps = videoCaps;
+        this.videoConfig = properties.video();
         this.gatheringStarts = gatheringStarts;
         this.jdbc = jdbc;
         this.userService = userService;
@@ -190,7 +196,8 @@ public class RoomService {
                 payments.inForce(roomId, Db.now())
                         .filter(found -> found.payerId().equals(userId))
                         .map(Payments.Owned::payment)
-                        .orElse(null));
+                        .orElse(null),
+                video(roomId, userId, terms));
     }
 
     /**
@@ -269,19 +276,38 @@ public class RoomService {
                 rs.getBoolean("is_creator"));
     }
 
+    private RoomDetailResponse.Video video(UUID roomId, UUID userId, RoomPlans.Terms terms) {
+        boolean allowed = terms.prepaid();
+        VideoCaps.Usage usage = allowed ? videoCaps.usage(roomId, userId, null, true) : new VideoCaps.Usage(0, 0);
+        return new RoomDetailResponse.Video(
+                allowed,
+                videoConfig.maxDuration().toSeconds(),
+                videoConfig.maxBytes(),
+                videoConfig.perUploader(),
+                usage.mine(),
+                allowed ? videoCaps.roomBytesLimit(terms.prepaidTier()) : 0,
+                usage.roomBytes(),
+                videoConfig.partSize());
+    }
+
     private RoomDetailResponse.Prepaid prepaid(
             UUID roomId, UUID userId, RoomPlans.Terms terms, boolean createdByMe) {
         UUID eventGatheringId = jdbc.sql("SELECT id FROM gatherings WHERE room_id = :roomId AND is_event")
                 .param("roomId", roomId)
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .single();
-        int photoCount = jdbc.sql("SELECT count(*) FROM photos WHERE room_id = :roomId AND status = 'ready'")
+        // Out of the photo caps: videos have their own.
+        int photoCount = jdbc.sql("""
+                        SELECT count(*) FROM photos
+                         WHERE room_id = :roomId AND status = 'ready' AND media_type = 'photo'
+                        """)
                 .param("roomId", roomId)
                 .query(Integer.class)
                 .single();
         int myPhotoCount = jdbc.sql("""
                         SELECT count(*) FROM photos
                          WHERE room_id = :roomId AND uploader_id = :userId AND status = 'ready'
+                           AND media_type = 'photo'
                         """)
                 .param("roomId", roomId)
                 .param("userId", userId)

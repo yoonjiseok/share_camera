@@ -9,6 +9,7 @@ import { canRetry } from './queue';
 import { confirmDiscard, saveToPhone, takenHere } from './rescue';
 import { droppedText, uploadStatus, uploadStatusText } from './status';
 import { persistent } from './store';
+import { VideoNotice } from './video/VideoNotice';
 
 // State of the upload queue. Renders nothing when there is nothing to say.
 export function UploadNotice({ gatheringId }: { gatheringId?: string }) {
@@ -23,7 +24,13 @@ export function UploadNotice({ gatheringId }: { gatheringId?: string }) {
     void persistent().then(setKept);
   }, []);
 
-  if (!text && dropped.length === 0) return null;
+  if (!text && dropped.length === 0) {
+    return (
+      <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: GUTTER }}>
+        <VideoNotice gatheringId={gatheringId} />
+      </View>
+    );
+  }
   const failed = here(snapshot.items).filter((item) => item.status === 'failed');
   const camera = takenHere(failed);
 
@@ -84,6 +91,7 @@ export function UploadNotice({ gatheringId }: { gatheringId?: string }) {
           />
         </View>
       )}
+      <VideoNotice gatheringId={gatheringId} />
     </View>
   );
 }

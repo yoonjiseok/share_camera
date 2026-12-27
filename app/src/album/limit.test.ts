@@ -17,6 +17,8 @@ const photo = (changes: Partial<Photo> = {}): Photo => ({
   hearted: false,
   mine: false,
   thumbUrl: 'https://files.example/thumb',
+  mediaType: 'photo',
+  durationMs: null,
   previewUrl: 'https://files.example/preview',
   ...changes,
 });
