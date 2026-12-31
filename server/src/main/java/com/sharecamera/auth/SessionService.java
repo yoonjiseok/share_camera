@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
  * successor back and issues a new one. This is safe because it cannot stay hidden: whoever
  * replays an old token leaves the real browser holding a superseded one, and when that one is
  * presented the whole session ends, the replayer's tokens included.
+ *
+ * <p>A participant may be signed in on several browsers, up to a cap: a new session beyond it
+ * ends the least recently used ones.
  */
 @Service
 public class SessionService {
@@ -41,18 +44,103 @@ public class SessionService {
     private final TokenService tokenService;
     private final Duration refreshTokenTtl;
     private final Duration reuseGrace;
+    private final int maxPerUser;
 
     public SessionService(JdbcClient jdbc, TokenService tokenService, AppProperties properties) {
         this.jdbc = jdbc;
         this.tokenService = tokenService;
         this.refreshTokenTtl = properties.auth().refreshTokenTtl();
         this.reuseGrace = properties.auth().refreshReuseGrace();
+        this.maxPerUser = properties.session().maxPerUser();
     }
 
-    /** A session for one more browser. */
+    /**
+     * A session for one more browser. Over the cap, the sessions rotated or started longest
+     * ago end; never this one.
+     */
     @Transactional
     public Session issue(UUID userId) {
-        return issue(userId, UuidV7.generate()).session();
+        lockUser(userId);
+        UUID sessionId = UuidV7.generate();
+        Session session = issue(userId, sessionId).session();
+        endBeyondCap(userId, sessionId);
+        return session;
+    }
+
+    private void endBeyondCap(UUID userId, UUID newSessionId) {
+        jdbc.sql("""
+                        UPDATE refresh_tokens SET revoked_at = :now
+                         WHERE user_id = :userId AND revoked_at IS NULL
+                           AND session_id IN (SELECT session_id FROM refresh_tokens
+                                               WHERE user_id = :userId AND session_id <> :newSessionId
+                                                 AND revoked_at IS NULL AND expires_at > :now
+                                               GROUP BY session_id
+                                               ORDER BY max(created_at) DESC, session_id DESC
+                                              OFFSET :keep)
+                        """)
+                .param("now", Db.ts(Db.now()))
+                .param("userId", userId)
+                .param("newSessionId", newSessionId)
+                .param("keep", maxPerUser - 1)
+                .update();
+    }
+
+    /**
+     * Ends every session of the user but the one of the presented refresh token, which is not
+     * exchanged. The token has to be the user's current one, or one whose successor is still
+     * unused (the answer of a rotation that never arrived, or another tab's just now).
+     */
+    @Transactional
+    public void revokeOthers(UUID userId, String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw loginAgain();
+        }
+        lockUser(userId);
+        Instant now = Db.now();
+        record Presented(UUID sessionId, boolean current, boolean justExchanged) {}
+        Presented presented = jdbc.sql("""
+                        SELECT t.session_id,
+                               t.revoked_at IS NULL
+                                 OR (t.rotated AND EXISTS (SELECT 1 FROM refresh_tokens s
+                                                            WHERE s.id = t.replaced_by AND s.revoked_at IS NULL
+                                                              AND s.expires_at > :now)) AS current,
+                               COALESCE(t.rotated AND t.revoked_at >= :graceEnd, false) AS just_exchanged
+                          FROM refresh_tokens t
+                         WHERE t.token_hash = :hash AND t.user_id = :userId AND t.expires_at > :now
+                        """)
+                .param("hash", Secrets.hash(refreshToken))
+                .param("userId", userId)
+                .param("now", Db.ts(now))
+                .param("graceEnd", Db.ts(now.minus(reuseGrace)))
+                .query((rs, n) -> new Presented(
+                        Db.uuid(rs, "session_id"), rs.getBoolean("current"), rs.getBoolean("just_exchanged")))
+                .optional()
+                .orElseThrow(SessionService::loginAgain);
+        if (!presented.current()) {
+            throw presented.justExchanged() ? tryAgain() : loginAgain();
+        }
+        jdbc.sql("""
+                        UPDATE refresh_tokens SET revoked_at = :now
+                         WHERE user_id = :userId AND session_id <> :sessionId AND revoked_at IS NULL
+                        """)
+                .param("now", Db.ts(now))
+                .param("userId", userId)
+                .param("sessionId", presented.sessionId())
+                .update();
+    }
+
+    /** Live sessions of the user other than the given one. */
+    public int countOthers(UUID userId, UUID sessionId) {
+        return jdbc.sql("""
+                        SELECT count(DISTINCT session_id) FROM refresh_tokens
+                         WHERE user_id = :userId AND session_id <> :sessionId
+                           AND revoked_at IS NULL AND expires_at > :now
+                        """)
+                .param("userId", userId)
+                .param("sessionId", sessionId)
+                .param("now", Db.ts(Db.now()))
+                .query(Integer.class)
+                .single();
     }
 
     private Issued issue(UUID userId, UUID sessionId) {
@@ -132,7 +220,7 @@ public class SessionService {
                     .query(Boolean.class)
                     .single();
             if (justExchanged) {
-                throw new ApiException(ErrorCode.REFRESH_RETRY, "잠시 뒤 다시 시도해 주세요.");
+                throw tryAgain();
             }
             throw loginAgain();
         }
@@ -214,7 +302,7 @@ public class SessionService {
     }
 
     /**
-     * Rotations and logouts of one user take turns, so that none of them
+     * Rotations, logouts and new sessions of one user take turns, so that none of them
      * misses a token another is just issuing.
      */
     private void lockOwner(String tokenHash) {
@@ -224,6 +312,13 @@ public class SessionService {
                            FOR NO KEY UPDATE
                         """)
                 .param("hash", tokenHash)
+                .query()
+                .listOfRows();
+    }
+
+    private void lockUser(UUID userId) {
+        jdbc.sql("SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE")
+                .param("id", userId)
                 .query()
                 .listOfRows();
     }
@@ -238,6 +333,10 @@ public class SessionService {
                 .param("now", Db.ts(Db.now()))
                 .param("userId", userId)
                 .update();
+    }
+
+    private static ApiException tryAgain() {
+        return new ApiException(ErrorCode.REFRESH_RETRY, "잠시 뒤 다시 시도해 주세요.");
     }
 
     private static ApiException loginAgain() {

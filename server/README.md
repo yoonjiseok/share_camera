@@ -234,7 +234,7 @@ uploads (7 days by default, do not set it lower); range requests on presigned `G
 - The access token (30 minutes) is in the response body; send it as `Authorization: Bearer ...`.
 - The refresh token (1 year, renewed on every use) is only in the cookie `refresh_token`: `HttpOnly`,
   `SameSite=Lax`, `Path=/v1/auth`, `Secure` except with the `local` profile.
-- `POST /v1/auth/refresh` and `/logout` act on the cookie, so they also require an `X-Requested-With` header.
+- `POST /v1/auth/refresh`, `/logout` and `/logout-others` act on the cookie, so they also require an `X-Requested-With` header.
   Another site cannot send it without a CORS preflight, which only `CORS_ALLOWED_ORIGINS` pass.
 - Joining as a guest and Kakao login start a new session (one per browser); only hashes of refresh
   tokens are stored.
@@ -243,6 +243,9 @@ uploads (7 days by default, do not set it lower); range requests on presigned `G
   exchanged again while its successor is unused (a lost answer); the successor is then superseded. If the
   successor was used, or a superseded token is presented, the session ends. A new Kakao link or a merge revokes every refresh token of the participants
   involved.
+- Several browsers may be signed in at once, `app.session.max-per-user` (10) at most: a new session beyond
+  it ends the least recently used ones (rotating is not a new session). `POST /v1/auth/logout-others` ends
+  all but the caller's; `GET /v1/me` says how many there are (`otherSessionCount`).
 
 ## Entering a room
 
@@ -271,6 +274,7 @@ Fixed windows in memory (one server). Over the limit: 429 `RATE_LIMITED`.
 | `report.max` / `window` | 10 / 10m | participant |
 | `upload-parts.max` / `window` | 1200 / 10m | participant (part addresses and part list of videos) |
 | `upload-complete.max` / `window` | 600 / 10m | participant (completing a photo or video) |
+| `logout-others.max` / `window` | 10 / 10m | participant |
 | `trusted-proxy` | `false` | `true`: the client address is the last `X-Forwarded-For` entry. Only behind our own reverse proxy, which must append it |
 
 ## Tunable values
@@ -281,6 +285,7 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | Property | Default | Env override |
 | --- | --- | --- |
 | `app.auth.refresh-reuse-grace` | `10s` | `APP_AUTH_REFRESHREUSEGRACE` |
+| `app.session.max-per-user` (not in `CLAUDE.md`) | `10` | `APP_SESSION_MAXPERUSER` |
 | `app.limit.max-pending-per-uploader` / `max-pending-per-room` | `100` / `1000` | `APP_LIMIT_MAXPENDINGPERUPLOADER` / `APP_LIMIT_MAXPENDINGPERROOM` |
 | `app.limit.pending-counted-for` (an unfinished upload counts towards the room's limits this long, and only while its uploader is a member; not in `CLAUDE.md`) | `2h` | `APP_LIMIT_PENDINGCOUNTEDFOR` |
 | `app.storage.max-original-bytes` / `max-thumb-bytes` / `max-preview-bytes` | `52428800` / `1048576` / `5242880` | `APP_STORAGE_MAXORIGINALBYTES` / `APP_STORAGE_MAXTHUMBBYTES` / `APP_STORAGE_MAXPREVIEWBYTES` |

@@ -16,7 +16,8 @@ import org.springframework.http.MediaType;
     "app.rate-limit.upload-start.max=2",
     "app.rate-limit.report.max=2",
     "app.rate-limit.upload-complete.max=3",
-    "app.rate-limit.kakao-login.max=5"
+    "app.rate-limit.kakao-login.max=5",
+    "app.rate-limit.logout-others.max=2"
 })
 class RateLimitTest extends IntegrationTest {
 
@@ -72,6 +73,27 @@ class RateLimitTest extends IntegrationTest {
 
         clock.set(clock.instant().plus(Duration.ofMinutes(11)));
         assertThat(post(path, owner.accessToken(), null).status()).isEqualTo(200);
+    }
+
+    @Test
+    void logoutOthersIsLimitedPerUser() throws Exception {
+        Session mine = login(uniqueProviderUserId());
+        Session other = login(uniqueProviderUserId());
+
+        assertThat(logoutOthers(mine)).isEqualTo(204);
+        assertThat(logoutOthers(mine)).isEqualTo(204);
+        assertThat(logoutOthers(mine)).isEqualTo(429);
+        assertThat(logoutOthers(other)).isEqualTo(204);
+    }
+
+    private int logoutOthers(Session user) throws Exception {
+        return exchange(
+                        HttpMethod.POST,
+                        "/v1/auth/logout-others",
+                        null,
+                        Map.of("Authorization", "Bearer " + user.accessToken(), "X-Requested-With", "x"),
+                        user.refreshToken())
+                .getStatus();
     }
 
     private int joins;

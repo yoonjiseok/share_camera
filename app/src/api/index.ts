@@ -1,3 +1,4 @@
+import { otherSessionCount } from '../auth/otherSessions';
 import { config } from '../config';
 import { VIDEO_COMPLETE_TIMEOUT_MS } from '../constants';
 import { createApiClient } from './client';
@@ -74,6 +75,14 @@ function queryString(query: Record<string, string | number | undefined>): string
 export const api = {
   restoreSession: () => client.restore(),
   logout: () => client.logout(),
+  // Every other signed-in browser of this person; this one stays signed in.
+  logoutOtherDevices: () => client.request<void>('POST', '/v1/auth/logout-others', { cookie: true }),
+  // How many those are, or null when it cannot be told. The only place that knows where the
+  // number comes from.
+  otherSessions: () =>
+    otherSessionCount(
+      async () => (await client.request<{ otherSessionCount?: number }>('GET', '/v1/me')).otherSessionCount,
+    ),
   // The Kakao code must never be logged.
   loginWithKakao: (body: KakaoRequest) =>
     starting(client.request<KakaoLoginResponse>('POST', '/v1/auth/kakao', { body, auth: false })),

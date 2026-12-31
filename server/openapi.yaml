@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.13.1
+  version: 0.14.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -14,11 +14,13 @@ info:
     Session: calls that start a session return a short-lived `accessToken` in the body
     (send it as `Authorization: Bearer <accessToken>`) and set the refresh token in the
     cookie `refresh_token` (`HttpOnly`, `SameSite=Lax`, `Path=/v1/auth`, `Secure` except
-    on a `local` server). The refresh token is never in a body. `POST /v1/auth/refresh`
-    and `POST /v1/auth/logout` act on that cookie and additionally require the header
-    `X-Requested-With` with any non-empty value (CSRF protection); without it they answer
+    on a `local` server). The refresh token is never in a body. `POST /v1/auth/refresh`,
+    `POST /v1/auth/logout` and `POST /v1/auth/logout-others` act on that cookie and
+    additionally require the header `X-Requested-With` with any non-empty value (CSRF protection); without it they answer
     403. An access token is honoured only while its session is: logout, a disconnected
-    browser and withdrawal end it at once (401). A web page on another origin must use `credentials: "include"` and be listed in
+    browser and withdrawal end it at once (401). One participant may be signed in on several
+    browsers, 10 at most (configurable): a login beyond that ends the least recently used
+    session. A web page on another origin must use `credentials: "include"` and be listed in
     the server's allowed origins.
 
     Endpoints marked `security: []` need no access token.
@@ -146,6 +148,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /v1/auth/logout-others:
+    post:
+      operationId: logoutOtherSessions
+      summary: End every other session of the caller; this browser stays signed in
+      description: >
+        No body. Needs the access token, the refresh cookie (it says which session stays) and
+        `X-Requested-With`. The access tokens of the ended sessions are refused at once. The
+        cookie is not exchanged or cleared. Safe to repeat.
+      security:
+        - bearerAuth: []
+          refreshCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequestedWith'
+      responses:
+        '204':
+          description: No other session is left.
+        '401':
+          description: >
+            `UNAUTHORIZED`: the access token is missing or no longer honoured, or the cookie is
+            missing or is not the current one of a session of the caller. `REFRESH_RETRY`: the
+            cookie was exchanged within the last few seconds; ask again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The `X-Requested-With` header is missing (`FORBIDDEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
   /v1/me/kakao:
     post:
       operationId: linkKakao
@@ -199,7 +235,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/Me'
         '401':
           $ref: '#/components/responses/Unauthorized'
     patch:
@@ -222,7 +258,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/Me'
         '400':
           $ref: '#/components/responses/Validation'
         '401':
@@ -2040,6 +2076,18 @@ components:
         kakaoLinked:
           type: boolean
           description: A Kakao account is linked; needed to create a room.
+
+    Me:
+      description: The caller's own `User`, with what only they are told.
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [otherSessionCount]
+          properties:
+            otherSessionCount:
+              type: integer
+              minimum: 0
+              description: Live sessions of the caller other than this access token's (other signed-in browsers).
 
     UpdateMeRequest:
       type: object

@@ -37,6 +37,10 @@ app:
       # (identifier erased, operator notified) this long after the withdrawal.
       retry-interval: PT1H
       give-up-after: 7d
+  session:
+    # Hypothesis value (not in CLAUDE.md): browsers one participant may be signed in on. A new
+    # login beyond it ends the least recently used session.
+    max-per-user: 10
   room:
     # Hypothesis values (CLAUDE.md "가설 값"): member caps. Prepaid rooms: see "prepaid".
     free-max-members: 6
@@ -176,6 +180,8 @@ app:
     upload-parts: { max: 1200, window: 10m }
     # Per participant: completing an upload, one call per photo or video.
     upload-complete: { max: 600, window: 10m }
+    # Per participant: signing out the other browsers.
+    logout-others: { max: 10, window: 10m }
   cors:
     # Comma-separated origins, other than the API's own, that may call with the cookie.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

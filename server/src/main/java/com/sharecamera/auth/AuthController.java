@@ -34,7 +34,7 @@ public class AuthController {
     public record KakaoLinkResponse(String accessToken, UserResponse user, boolean merged) {}
 
     /**
-     * Required on the two calls that act on the cookie alone. A page of another origin cannot
+     * Required on the calls that act on the cookie. A page of another origin cannot
      * send a custom header without a CORS preflight, which only configured origins pass.
      */
     private static final String CSRF_HEADER = "X-Requested-With";
@@ -99,6 +99,18 @@ public class AuthController {
         requireOwnPage(requestedWith);
         sessions.revoke(refreshToken);
         cookie.clear(response);
+    }
+
+    /** Signs out every other browser of the caller; the cookie says which one stays. */
+    @PostMapping("/v1/auth/logout-others")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logoutOthers(
+            @RequestAttribute(AuthInterceptor.USER_ID) UUID userId,
+            @RequestHeader(name = CSRF_HEADER, required = false) String requestedWith,
+            @CookieValue(name = RefreshCookie.NAME, required = false) String refreshToken) {
+        requireOwnPage(requestedWith);
+        rateLimiter.logoutOthers(userId);
+        sessions.revokeOthers(userId, refreshToken);
     }
 
     private SessionResponse respond(SessionService.Session session, HttpServletResponse response) {

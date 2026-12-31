@@ -61,6 +61,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/logout-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every other session of the caller; this browser stays signed in
+         * @description No body. Needs the access token, the refresh cookie (it says which session stays) and `X-Requested-With`. The access tokens of the ended sessions are refused at once. The cookie is not exchanged or cleared. Safe to repeat.
+         */
+        post: operations["logoutOtherSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/kakao": {
         parameters: {
             query?: never;
@@ -934,6 +954,11 @@ export interface components {
             /** @description A Kakao account is linked; needed to create a room. */
             kakaoLinked: boolean;
         };
+        /** @description The caller's own `User`, with what only they are told. */
+        Me: components["schemas"]["User"] & {
+            /** @description Live sessions of the caller other than this access token's (other signed-in browsers). */
+            otherSessionCount: number;
+        };
         UpdateMeRequest: {
             nickname?: components["schemas"]["Nickname"];
             profileColor?: string;
@@ -1708,6 +1733,46 @@ export interface operations {
             };
         };
     };
+    logoutOtherSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value, e.g. `sharecamera`. */
+                "X-Requested-With": components["parameters"]["RequestedWith"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No other session is left. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `UNAUTHORIZED`: the access token is missing or no longer honoured, or the cookie is missing or is not the current one of a session of the caller. `REFRESH_RETRY`: the cookie was exchanged within the last few seconds; ask again. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The `X-Requested-With` header is missing (`FORBIDDEN`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
     linkKakao: {
         parameters: {
             query?: never;
@@ -1768,7 +1833,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["User"];
+                    "application/json": components["schemas"]["Me"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1821,7 +1886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["User"];
+                    "application/json": components["schemas"]["Me"];
                 };
             };
             400: components["responses"]["Validation"];

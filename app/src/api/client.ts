@@ -22,6 +22,8 @@ type RequestOptions = {
   as?: string;
   // For the few calls the server takes long over.
   timeoutMs?: number;
+  // For a signed-in call that the server also checks the refresh cookie of.
+  cookie?: boolean;
 };
 
 // An answer with its body already read, inside the time limit.
@@ -162,11 +164,13 @@ export function createApiClient({
   }
 
   async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-    const { body, auth = true, as, timeoutMs } = options;
+    const { body, auth = true, as, timeoutMs, cookie = false } = options;
     if (!auth) return parse<T>(await send(method, path, body));
 
     const authorized = (token: string) =>
-      send(method, path, body, { Authorization: `Bearer ${token}` }, timeoutMs);
+      send(method, path, body, { Authorization: `Bearer ${token}`, ...(cookie ? CSRF_HEADER : {}) }, timeoutMs);
+    // A refresh on its way is about to replace the cookie this call would carry.
+    if (cookie) await refreshing?.catch(() => {});
     if (accessToken === null) await restore();
     const used = accessToken;
     if (used === null) throw new ApiError(401, 'UNAUTHORIZED');

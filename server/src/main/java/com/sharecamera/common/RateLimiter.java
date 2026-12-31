@@ -55,6 +55,10 @@ public class RateLimiter {
         check("report:" + userId, config.report());
     }
 
+    public void logoutOthers(UUID userId) {
+        check("logout-others:" + userId, config.logoutOthers());
+    }
+
     /** Forgets every counter. */
     public synchronized void reset() {
         windows.clear();

@@ -27,7 +27,8 @@ public record AppProperties(
         Http http,
         Price price,
         Refund refund,
-        Video video) {
+        Video video,
+        SessionCap session) {
 
     public record Auth(
             String jwtSecret,
@@ -52,6 +53,9 @@ public record AppProperties(
 
     /** Retrying provider unlink calls that failed at withdrawal. */
     public record Unlink(Duration retryInterval, Duration giveUpAfter) {}
+
+    /** @param maxPerUser live sessions one participant may have (browsers signed in at once) */
+    public record SessionCap(int maxPerUser) {}
 
     /**
      * Member caps of free and subscribed rooms; a prepaid room's follows its tier.
@@ -180,7 +184,8 @@ public record AppProperties(
             Rule uploadStart,
             Rule report,
             Rule uploadParts,
-            Rule uploadComplete) {}
+            Rule uploadComplete,
+            Rule logoutOthers) {}
 
     /** At most {@code max} calls per key in each window. */
     public record Rule(int max, Duration window) {}

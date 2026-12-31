@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 
 import { api } from '../api';
@@ -8,6 +8,7 @@ import { ApiError, errorMessage, serverMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { startKakaoLogin } from '../auth/kakao';
 import { cleanNickname, isNicknameTaken } from '../auth/nickname';
+import { canSignOutOthers, otherSessionsCaption } from '../auth/otherSessions';
 import { config } from '../config';
 import { Alert } from '../ui/alert';
 import {
@@ -66,6 +67,36 @@ export default function SettingsScreen() {
     },
     onError: (error) => Alert.alert('차단을 풀지 못했어요', errorMessage(error)),
   });
+
+  const others = useQuery({ queryKey: ['otherSessions'], queryFn: api.otherSessions });
+  const otherCount = others.data ?? null;
+  const [othersSignedOut, setOthersSignedOut] = useState(false);
+  const signOutOthers = useMutation({
+    mutationFn: api.logoutOtherDevices,
+    onSuccess: () => {
+      setOthersSignedOut(true);
+      return queryClient.invalidateQueries({ queryKey: ['otherSessions'] });
+    },
+    onError: (error) => Alert.alert('로그아웃하지 못했어요', errorMessage(error)),
+  });
+  // The confirmation line gives way to the count again after a moment.
+  useEffect(() => {
+    if (!othersSignedOut) return;
+    const timer = setTimeout(() => setOthersSignedOut(false), 3000);
+    return () => clearTimeout(timer);
+  }, [othersSignedOut]);
+  const otherCaption = othersSignedOut ? '다른 기기에서 로그아웃했어요' : otherSessionsCaption(otherCount);
+
+  function confirmSignOutOthers() {
+    Alert.alert(
+      '다른 기기에서 모두 로그아웃할까요?',
+      '이 기기는 그대로 로그인되어 있어요. 다른 기기에서 올리던 사진은 멈춰요.',
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '모두 로그아웃', onPress: () => signOutOthers.mutate() },
+      ],
+    );
+  }
 
   const trimmed = cleanNickname(nickname);
   const renamed = trimmed !== cleanNickname(user?.nickname ?? '');
@@ -276,6 +307,29 @@ export default function SettingsScreen() {
             ))}
           </Section>
         )}
+
+        <Section style={{ marginTop: spacing.xl }}>
+          <Row last>
+            <View style={{ flex: 1, minWidth: 0, paddingVertical: spacing.md }}>
+              <Text style={type.body}>다른 기기에서 로그아웃</Text>
+              <Text style={type.caption}>휴대폰을 잃어버렸거나 다른 컴퓨터에서 로그아웃을 잊었을 때 써요</Text>
+              {otherCaption && (
+                <Text accessibilityLiveRegion="polite" style={type.caption}>
+                  {otherCaption}
+                </Text>
+              )}
+            </View>
+            <Button
+              title="로그아웃"
+              label="다른 기기에서 로그아웃"
+              variant="outline"
+              size="sm"
+              disabled={!canSignOutOthers(otherCount)}
+              loading={signOutOthers.isPending}
+              onPress={confirmSignOutOthers}
+            />
+          </Row>
+        </Section>
 
         <View style={{ marginTop: spacing.xxxl }}>
           <Divider />

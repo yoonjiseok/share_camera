@@ -256,3 +256,17 @@ describe('the time limit', () => {
     expect(timers).toMatchObject([{ cancelled: true }]);
   });
 });
+
+describe('calls that also need the cookie', () => {
+  it('sends the access token, the cookie and the CSRF header', async () => {
+    const { client, calls } = setup({ refresh: [ok('access-1')] });
+    await client.restore();
+
+    await client.request('POST', '/v1/auth/logout-others', { cookie: true });
+    await client.request('GET', '/v1/rooms');
+
+    expect(calls[1].init.credentials).toBe('include');
+    expect(calls[1].headers).toMatchObject({ Authorization: 'Bearer access-1', 'X-Requested-With': 'sharecamera' });
+    expect(calls[2].headers['X-Requested-With']).toBeUndefined();
+  });
+});
