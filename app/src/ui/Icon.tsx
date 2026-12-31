@@ -30,6 +30,7 @@ const PATHS = {
   sort: ['M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3'],
   video: ['M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 11l5-3v8l-5-3'],
   play: ['M8 5l11 7-11 7z'],
+  share: ['M12 15V4M8 8l4-4 4 4M7 11H6a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1'],
 } as const;
 
 export type IconName = keyof typeof PATHS;

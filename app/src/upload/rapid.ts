@@ -12,8 +12,6 @@ export type ShootOptions = {
   gatheringId: string;
   // The room's video figures, when the gathering takes videos.
   videos?: VideoState;
-  // Run when the user stops after at least one photo.
-  onStop?: () => void;
 };
 
 export type Shot = { id: number; url: string };
@@ -38,8 +36,6 @@ export type RapidDeps = {
   addVideos(gatheringId: string, files: File[], videos: VideoState): Promise<void>;
   createUrl(file: File): string;
   revokeUrl(url: string): void;
-  // Runs `run` after the sheet has gone.
-  afterClose(run: () => void): void;
 };
 
 export function createRapidShoot(deps: RapidDeps) {
@@ -75,9 +71,7 @@ export function createRapidShoot(deps: RapidDeps) {
     const photos = files.filter((file) => !deps.isVideo(file));
     const addClips = () => (videos && clips.length > 0 ? deps.addVideos(gatheringId, clips, videos) : Promise.resolve());
     if (photos.length === 0) {
-      void addClips().finally(() => {
-        if (!session) wanted.onStop?.();
-      });
+      void addClips();
       return;
     }
 
@@ -112,11 +106,7 @@ export function createRapidShoot(deps: RapidDeps) {
       if (options) open(options);
     },
     // "그만 찍기".
-    stop(): void {
-      const onStop = options?.onStop;
-      end();
-      if (onStop) deps.afterClose(onStop);
-    },
+    stop: end,
     // The back button, or signing out: the user stays where they are.
     dismiss(): void {
       if (session) end();

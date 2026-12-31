@@ -13,9 +13,8 @@ import { validEventDate } from '../plan/PrepaidFields';
 import { photoCountText } from '../plan/wording';
 import { NewLinkSuggestion } from '../room/NewLinkSuggestion';
 import { Alert } from '../ui/alert';
-import { Avatar, Banner, Button, Chevron, Row, Sheet, SheetItem } from '../ui/components';
-import { ShareRoomButton } from '../ui/ShareRoomButton';
-import { colors, GUTTER, spacing, type } from '../ui/theme';
+import { Banner, Button, Chevron, Row, Sheet, SheetItem } from '../ui/components';
+import { GUTTER, spacing, type } from '../ui/theme';
 import { formatBytes } from '../ui/format';
 
 const STATES = {
@@ -103,36 +102,13 @@ export function EventHeader({
         />
       )}
 
-      <View style={{ paddingHorizontal: GUTTER }}>
-        <Row
-          last={withPhotos.length === 0}
-          label={`참여 ${room.memberCount}명, 친구 초대하기`}
-          onPress={() => router.push(`/rooms/${room.id}/invite`)}>
-          <View style={{ flexDirection: 'row' }}>
-            {room.memberPreview.slice(0, 5).map((member, index) => (
-              <View
-                key={member.userId}
-                style={{ marginLeft: index === 0 ? 0 : -8, borderRadius: 16, borderWidth: 2, borderColor: colors.surface }}>
-                <Avatar nickname={member.nickname} color={member.profileColor} size={28} />
-              </View>
-            ))}
-          </View>
-          <Text numberOfLines={1} style={[type.body, { flex: 1 }]}>
-            친구 초대하기
-          </Text>
-          <Chevron />
-        </Row>
-        {withPhotos.length > 0 && (
+      {withPhotos.length > 0 && (
+        <View style={{ paddingHorizontal: GUTTER }}>
           <Row last label="행사 전에 모은 사진" onPress={() => setShowEarlier(true)}>
             <Text style={[type.body, { flex: 1 }]}>행사 전에 모은 사진</Text>
             <Text style={type.caption}>모임 {withPhotos.length}개</Text>
             <Chevron />
           </Row>
-        )}
-      </View>
-      {phase !== 'after' && (
-        <View style={{ paddingHorizontal: GUTTER, paddingBottom: spacing.sm }}>
-          <ShareRoomButton roomId={room.id} roomName={room.name} />
         </View>
       )}
       {room.inviteLinkPredatesKick && <NewLinkSuggestion roomId={room.id} />}

@@ -14,14 +14,9 @@ import { addVideos } from './video/addVideos';
 // after another (RapidSheet); chosen ones are confirmed first.
 export function PhotoActions({
   gatheringId,
-  onDone,
-  disabled,
   video,
 }: {
   gatheringId: string;
-  onDone?: () => void;
-  // An event room outside its upload period.
-  disabled?: boolean;
   // The room's video figures, on an event gathering that takes videos.
   video?: VideoState;
 }) {
@@ -32,14 +27,10 @@ export function PhotoActions({
 
   const add = (work: () => Promise<void>) => {
     setAdding(true);
-    void work().finally(() => {
-      setAdding(false);
-      onDone?.();
-    });
+    void work().finally(() => setAdding(false));
   };
 
-  // `onDone` waits until the user stops shooting.
-  const take = () => rapidShoot.start({ gatheringId, videos, onStop: onDone });
+  const take = () => rapidShoot.start({ gatheringId, videos });
 
   const record = () =>
     pickFiles('video', (files) => videos && add(() => addVideos(gatheringId, files, 'camera', videos)));
@@ -57,11 +48,11 @@ export function PhotoActions({
   return (
     <View style={{ gap: spacing.sm, alignSelf: 'stretch', flex: 1 }}>
       <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-        <Button title="사진 찍기" icon="camera" loading={adding} disabled={disabled} style={{ flex: 1 }} onPress={take} />
-        <Button title="사진 고르기" icon="image" variant="outline" disabled={disabled} style={{ flex: 1 }} onPress={choose} />
+        <Button title="사진 찍기" icon="camera" loading={adding} style={{ flex: 1 }} onPress={take} />
+        <Button title="사진 고르기" icon="image" variant="outline" style={{ flex: 1 }} onPress={choose} />
       </View>
       {videos && (
-        <Button title="동영상 찍기" icon="video" variant="outline" size="md" disabled={disabled || adding} onPress={record} />
+        <Button title="동영상 찍기" icon="video" variant="outline" size="md" disabled={adding} onPress={record} />
       )}
     </View>
   );

@@ -60,8 +60,8 @@ export default function ChoosePhotosScreen() {
   function toAlbum() {
     setSelection(detail.id, null);
     // Back to the album when it is underneath, otherwise open it (after "모임 끝내기").
-    // An event room's album is the room screen itself.
-    router.dismissTo(event ? `/rooms/${detail.roomId}` : `/gatherings/${detail.id}`);
+    // The album of an event room, and of an open gathering, is the room screen itself.
+    router.dismissTo(event || detail.status === 'open' ? `/rooms/${detail.roomId}` : `/gatherings/${detail.id}`);
   }
 
   // Videos go to the event gathering of a prepaid room. Undefined while the room is loading.

@@ -1,6 +1,6 @@
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, useIsFocused, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { deletionNotice } from './banners';
@@ -23,6 +23,7 @@ import { setSelection } from '../importing/selection';
 import { dayOf, stillKept, windowState } from '../plan/dates';
 import { refreshRoom, removeInBatches } from '../room/remove';
 import { RoomClosed } from '../room/RoomClosed';
+import { albumBar, albumStatus } from '../room/roomScreen';
 import { Alert } from '../ui/alert';
 import {
   Banner,
@@ -38,7 +39,7 @@ import {
   Sheet,
   SheetItem,
 } from '../ui/components';
-import { formatDate, formatDateTime, formatDuration } from '../ui/format';
+import { formatDate, formatDateTime, formatDuration, formatTime } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { LockTile, MoreTile, PhotoThumb, VideoBadge } from '../ui/PhotoThumb';
 import { colors, font, GUTTER, HAIRLINE, PHOTO_GAP, spacing, type } from '../ui/theme';
@@ -59,9 +60,22 @@ const MAX_POLLED_PAGES = 3;
 // `listed`: the gathering's signature when this page was asked for.
 type ListedPage = PhotoPage & { listed?: string };
 
-// One gathering's photos. An event room has one gathering and shows this as its room
-// screen (`asRoom`).
-export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom?: boolean }) {
+// The album as the room screen's photos tab: the screen and its header are the room's.
+export type InRoom = {
+  // Above the photos and below them, scrolling with them.
+  top?: ReactNode;
+  bottom?: ReactNode;
+  // The gathering while it is being looked at or selected from, null otherwise.
+  onHold: (gatheringId: string | null) => void;
+  onClosed: (deleted: boolean) => void;
+};
+
+// One gathering's photos: a screen of its own, or the photos tab of the room screen
+// (`inRoom`), which shows the open gathering, or an event room's one gathering.
+export function AlbumView({ gatheringId, inRoom }: { gatheringId: string; inRoom?: InRoom }) {
+  const embedded = inRoom !== undefined;
+  const onHold = inRoom?.onHold;
+  const onClosed = inRoom?.onClosed;
   const router = useRouter();
   const queryClient = useQueryClient();
   const focused = useIsFocused();
@@ -82,6 +96,12 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
 
   // The album is behind the viewer then: reloading it would only shift what is being looked at.
   const viewing = viewerIndex !== null;
+  const busy = viewing || selected !== null;
+  useEffect(() => {
+    if (!busy || !onHold) return;
+    onHold(gatheringId);
+    return () => onHold(null);
+  }, [busy, gatheringId, onHold]);
   const gathering = useQuery({
     queryKey: ['gathering', gatheringId],
     queryFn: () => api.getGathering(gatheringId),
@@ -97,7 +117,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     enabled: roomId !== undefined,
     // Guests keep arriving at an event.
     refetchInterval: (query) =>
-      focused && !isRoomClosed(query.state.error) && asRoom && query.state.data?.prepaid ? OPEN_GATHERING_POLL_MS * 3 : false,
+      focused && !isRoomClosed(query.state.error) && embedded && query.state.data?.prepaid ? OPEN_GATHERING_POLL_MS * 3 : false,
   });
   const photos = useInfiniteQuery({
     queryKey: ['photos', gatheringId, { uploaderId, sort }],
@@ -155,19 +175,25 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const gatherings = useQuery({
     queryKey: ['gatherings', roomId],
     queryFn: () => api.listGatherings(roomId as string),
-    enabled: asRoom === true && roomId !== undefined,
+    enabled: embedded && roomId !== undefined,
   });
 
   const all = useMemo(() => photos.data?.pages.flatMap((page) => page.photos) ?? [], [photos.data]);
   const viewable = useMemo(() => all.filter(isViewable), [all]);
   const tiles = useMemo(() => gridTiles(all), [all]);
-  const back = useBack(roomId && !asRoom ? `/rooms/${roomId}` : '/');
+  const back = useBack(roomId ? `/rooms/${roomId}` : '/');
   // Nothing left to view: the viewer must not come back when a photo arrives.
   if (viewerIndex !== null && viewable.length === 0 && !photos.isFetching) setViewerIndex(null);
 
   const errors = [gathering.error, room.error, photos.error];
-  if (errors.some(isRoomClosed)) {
-    return <RoomClosed roomId={roomId} gatheringId={gatheringId} deleted={errors.some(isRoomDeleted)} />;
+  const closed = errors.some(isRoomClosed);
+  const deleted = errors.some(isRoomDeleted);
+  useEffect(() => {
+    if (closed) onClosed?.(deleted);
+  }, [closed, deleted, onClosed]);
+  if (closed) {
+    // In the room screen, that screen says it.
+    return embedded ? null : <RoomClosed roomId={roomId} gatheringId={gatheringId} deleted={deleted} />;
   }
   if (gathering.isPending || (roomId !== undefined && room.isPending)) return <Loading />;
   if (gathering.isError) {
@@ -186,7 +212,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   // Set on an event room's one gathering; earlier gatherings of that room show as usual.
   const prepaid = data?.prepaid?.eventGatheringId === detail.id ? data.prepaid : null;
   // The event album is the room screen: one address for it.
-  if (prepaid && !asRoom) return <Redirect href={`/rooms/${detail.roomId}`} />;
+  if (prepaid && !embedded) return <Redirect href={`/rooms/${detail.roomId}`} />;
   const phase = prepaid ? windowState(prepaid) : null;
   // Videos go to the event gathering of a prepaid room only.
   const video = prepaid && data?.video.allowed ? data.video : undefined;
@@ -200,7 +226,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const deletion = prepaid && data ? deletionNotice(data) : null;
   const manyMembers = (room.data?.memberCount ?? 0) > MAX_MEMBER_CHIPS;
   const picked = chosen && chosen.userId === uploaderId && uploaderId !== myId ? chosen : null;
-  const earlier = asRoom ? (gatherings.data?.gatherings ?? []).filter((item) => item.id !== detail.id) : [];
+  const earlier = embedded ? (gatherings.data?.gatherings ?? []).filter((item) => item.id !== detail.id) : [];
   // Not rounded down: the grid runs edge to edge, so the three tiles must fill the width exactly.
   const tileSize = gridWidth > 0 ? (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS : 0;
   // Anything this user may save: the counts cover what is not loaded or filtered out here,
@@ -210,6 +236,16 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
   const stillOpen = prepaid ? phase !== 'after' : open;
   const selectedPhotos = selected ? viewable.filter((photo) => selected.has(photo.id)) : [];
   const allMine = selectedPhotos.length > 0 && selectedPhotos.every((photo) => photo.mine);
+  const bar = albumBar({
+    selecting: selected !== null,
+    phase,
+    open,
+    used: summary.used,
+    importOpen: importing === 'open',
+  });
+  const status = albumStatus(summary, { open, event: prepaid !== null });
+  // Until the grid is measured and the first page is in.
+  const loading = photos.isPending || tileSize === 0;
 
   function toggle(photo: Photo) {
     setSelected((current) => {
@@ -381,7 +417,7 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
 
   // A gathering filled while the room was subscribed can be past the limit with nothing
   // locked: what matters then is until when those photos are kept.
-  const notices = prepaid ? null : summary.lockedCount > 0 ? (
+  const notices = summary.lockedCount > 0 ? (
     <Banner
       title={`무료 ${summary.limit}장을 넘었어요`}
       message={`${summary.lockedCount}장이 잠겨 있어요${lockExpiry ? ` · ${formatDate(lockExpiry)}부터 지워져요` : ''}`}
@@ -421,64 +457,120 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
     </View>
   );
 
-  return (
-    <Screen>
-      <Header
-        title={asRoom && data ? data.name : detail.name}
-        // An open gathering shows its count on the line below.
-        subtitle={
-          prepaid ? '행사 방' : open ? gatheringCaption(detail) : `${gatheringCaption(detail)} · ${summary.used}장`
+  const grid = (
+    <View style={{ flex: 1, marginTop: embedded ? 0 : spacing.sm }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
+      <FlatList
+        data={loading || photos.isError ? [] : tiles}
+        ListHeaderComponent={
+          inRoom ? (
+            <>
+              {inRoom.top}
+              {eventHeader || filters}
+            </>
+          ) : undefined
         }
-        onBack={back}
-        right={
-          selected ? (
-            <Button title="취소" variant="text" size="sm" onPress={() => setSelected(null)} />
+        initialNumToRender={12}
+        windowSize={7}
+        key={COLUMNS}
+        numColumns={COLUMNS}
+        keyExtractor={(item) => (item.type === 'photo' ? item.photo.id : item.key)}
+        columnWrapperStyle={{ gap: GAP }}
+        contentContainerStyle={{ gap: GAP, paddingBottom: spacing.xxl, flexGrow: 1 }}
+        renderItem={renderTile}
+        onEndReached={() => {
+          if (photos.hasNextPage && !photos.isFetchingNextPage) void photos.fetchNextPage();
+        }}
+        onEndReachedThreshold={0.6}
+        ListEmptyComponent={
+          loading ? (
+            <Loading />
+          ) : photos.isError ? (
+            <ErrorState message={errorMessage(photos.error)} onRetry={() => void photos.refetch()} />
           ) : (
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {open && !prepaid && (
-                <Button title="모임 끝내기" variant="outline" size="sm" loading={ending} onPress={() => confirmEnd(detail)} />
-              )}
-              <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
-              {asRoom && (
-                <IconButton name="settings" label="방 설정" onPress={() => router.push(`/rooms/${detail.roomId}/manage`)} />
-              )}
-            </View>
+            <EmptyState
+              title={uploaderId ? '이 친구가 올린 사진이 없어요' : '아직 사진이 없어요'}
+              message={
+                uploaderId
+                  ? undefined
+                  : prepaid && phase === 'before'
+                    ? `${dayOf(prepaid.uploadFrom)}부터 사진을 올릴 수 있어요.`
+                    : adding
+                      ? '사진을 찍거나 고르면 바로 여기에 모여요.'
+                      : importing === 'ended'
+                        ? '사진을 올릴 수 있는 기간이 끝났어요.'
+                        : '휴대폰에 남은 사진이 있다면 골라서 올려 주세요.'
+              }
+            />
           )
         }
+        ListFooterComponent={
+          <>
+            {photos.isFetchingNextPage ? (
+              <ActivityIndicator size="small" color={colors.grey} style={{ margin: spacing.lg }} />
+            ) : !loading && tiles.length > 0 ? (
+              <Text style={[type.small, { paddingHorizontal: GUTTER, marginTop: spacing.md }]}>
+                사진 왼쪽 아래 숫자는 친구들이 누른 하트 수예요.
+              </Text>
+            ) : null}
+            {inRoom?.bottom}
+          </>
+        }
       />
+    </View>
+  );
 
+  const body = (
+    <>
       <View style={{ flex: 1 }}>
-        {/* How full the gathering is while photos are still coming in, and saving the album. */}
-        {((open && !prepaid) || (saveable && !selected)) && (
-          <View style={styles.tools}>
-            {open && !prepaid && (
-              <View style={styles.live}>
-                <LiveMark />
-                <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={type.caption}>
-                  사진 {summary.countLabel}
-                </Text>
-              </View>
-            )}
-            {saveable && !selected && (
-              <Button
-                title="전체 저장"
-                icon="download"
-                variant="outline"
-                size="sm"
-                style={{ marginLeft: 'auto' }}
-                onPress={() => save('all')}
-              />
+        {embedded ? (
+          <View style={styles.status}>
+            <View style={styles.statusText}>
+              {status.live && <View aria-hidden style={styles.dot} />}
+              <Text numberOfLines={2} style={[type.caption, { flexShrink: 1, color: colors.ink }]}>
+                {status.text}
+              </Text>
+            </View>
+            {selected ? (
+              <Button title="취소" variant="text" size="sm" onPress={() => setSelected(null)} />
+            ) : (
+              <>
+                {saveable && <Button title="전체 저장" icon="download" variant="text" size="sm" onPress={() => save('all')} />}
+                <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
+              </>
             )}
           </View>
-        )}
-        {!prepaid && (
+        ) : (
           <>
+            {/* How full the gathering is while photos are still coming in, and saving the album. */}
+            {(open || (saveable && !selected)) && (
+              <View style={styles.tools}>
+                {open && (
+                  <View style={styles.live}>
+                    <LiveMark />
+                    <Text accessibilityLabel={`사진 ${summary.countLabel}`} style={type.caption}>
+                      사진 {summary.countLabel}
+                    </Text>
+                  </View>
+                )}
+                {saveable && !selected && (
+                  <Button
+                    title="전체 저장"
+                    icon="download"
+                    variant="outline"
+                    size="sm"
+                    style={{ marginLeft: 'auto' }}
+                    onPress={() => save('all')}
+                  />
+                )}
+              </View>
+            )}
             {filters}
             {notices}
           </>
         )}
 
-        <UploadNotice gatheringId={detail.id} />
+        {/* The room screen shows everything that is still going up, not only this album's. */}
+        <UploadNotice gatheringId={embedded ? undefined : detail.id} />
         {working && (
           <View accessibilityLiveRegion="polite" style={[styles.line, styles.working]}>
             <ActivityIndicator size="small" color={colors.grey} />
@@ -486,58 +578,10 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
           </View>
         )}
 
-        <View style={{ flex: 1, marginTop: spacing.sm }} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
-          {photos.isPending || tileSize === 0 ? (
-            <Loading />
-          ) : photos.isError ? (
-            <ErrorState message={errorMessage(photos.error)} onRetry={() => void photos.refetch()} />
-          ) : (
-            <FlatList
-              data={tiles}
-              ListHeaderComponent={eventHeader || undefined}
-              initialNumToRender={12}
-              windowSize={7}
-              key={COLUMNS}
-              numColumns={COLUMNS}
-              keyExtractor={(item) => (item.type === 'photo' ? item.photo.id : item.key)}
-              columnWrapperStyle={{ gap: GAP }}
-              contentContainerStyle={{ gap: GAP, paddingBottom: spacing.xxl, flexGrow: 1 }}
-              renderItem={renderTile}
-              onEndReached={() => {
-                if (photos.hasNextPage && !photos.isFetchingNextPage) void photos.fetchNextPage();
-              }}
-              onEndReachedThreshold={0.6}
-              ListEmptyComponent={
-                <EmptyState
-                  title={uploaderId ? '이 친구가 올린 사진이 없어요' : '아직 사진이 없어요'}
-                  message={
-                    uploaderId
-                      ? undefined
-                      : prepaid && phase === 'before'
-                        ? `${dayOf(prepaid.uploadFrom)}부터 사진을 올릴 수 있어요.`
-                        : adding
-                        ? '사진을 찍거나 고르면 바로 여기에 모여요.'
-                        : importing === 'ended'
-                          ? '사진을 올릴 수 있는 기간이 끝났어요.'
-                          : '휴대폰에 남은 사진이 있다면 골라서 올려 주세요.'
-                  }>
-                </EmptyState>
-              }
-              ListFooterComponent={
-                photos.isFetchingNextPage ? (
-                  <ActivityIndicator size="small" color={colors.grey} style={{ margin: spacing.lg }} />
-                ) : tiles.length > 0 ? (
-                  <Text style={[type.small, { paddingHorizontal: GUTTER, marginTop: spacing.md }]}>
-                    사진 왼쪽 아래 숫자는 친구들이 누른 하트 수예요.
-                  </Text>
-                ) : undefined
-              }
-            />
-          )}
-        </View>
+        {grid}
       </View>
 
-      {selected ? (
+      {bar === 'select' ? (
         <View style={styles.bar}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={type.bodyMedium}>
@@ -564,18 +608,11 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
             onPress={confirmRemove}
           />
         </View>
-      ) : prepaid && phase === 'before' ? (
-        <View style={[styles.bar, styles.stacked]}>
-          <Text style={type.caption}>{dayOf(prepaid.uploadFrom)}부터 올릴 수 있어요</Text>
-          <View style={{ flexDirection: 'row' }}>
-            <PhotoActions gatheringId={detail.id} disabled video={video} />
-          </View>
-        </View>
-      ) : adding ? (
+      ) : bar === 'upload' ? (
         <View style={styles.bar}>
           <PhotoActions gatheringId={detail.id} video={video} />
         </View>
-      ) : summary.used > 0 || importing === 'open' ? (
+      ) : bar === 'finished' ? (
         // A finished gathering: receiving its photos, and adding the ones still missing.
         <View style={[styles.bar, styles.stacked]}>
           {summary.used > 0 && (
@@ -591,8 +628,17 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
           {importing === 'open' && <Button title="사진 고르기" icon="image" variant="outline" size="md" onPress={choose} />}
         </View>
       ) : null}
+    </>
+  );
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+  const sheets = (
+    <>
+      <Sheet
+        visible={menuOpen}
+        // The room screen has no other place for which gathering this is.
+        title={embedded && !prepaid ? `${detail.name} · ${gatheringCaption(detail)}` : undefined}
+        onClose={() => setMenuOpen(false)}>
+        {embedded && !prepaid && <Text style={type.caption}>{formatTime(detail.startedAt)} 시작</Text>}
         <SheetItem
           title="사진 선택"
           icon="check"
@@ -621,7 +667,18 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
             사진 올리기는 {!prepaid && detail.importDeadline ? `${formatDateTime(detail.importDeadline)}에 ` : ''}끝났어요.
           </Text>
         )}
-        {roomId && room.data && <ShareRoomButton roomId={roomId} roomName={room.data.name} />}
+        {embedded && open && !prepaid && (
+          <SheetItem
+            title={ending ? '모임을 끝내는 중이에요' : '모임 끝내기'}
+            icon="close"
+            onPress={() => {
+              setMenuOpen(false);
+              if (!ending) confirmEnd(detail);
+            }}
+          />
+        )}
+        {/* The room screen has the QR tab for this. */}
+        {!embedded && roomId && room.data && <ShareRoomButton roomId={roomId} roomName={room.data.name} />}
       </Sheet>
 
       {manyMembers && (
@@ -651,6 +708,39 @@ export function AlbumView({ gatheringId, asRoom }: { gatheringId: string; asRoom
           onChanged={() => refreshRoom(queryClient, detail.roomId)}
         />
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <View style={{ flex: 1 }}>
+        {body}
+        {sheets}
+      </View>
+    );
+  }
+  return (
+    <Screen>
+      <Header
+        title={detail.name}
+        // An open gathering shows its count on the line below.
+        subtitle={open ? gatheringCaption(detail) : `${gatheringCaption(detail)} · ${summary.used}장`}
+        onBack={back}
+        right={
+          selected ? (
+            <Button title="취소" variant="text" size="sm" onPress={() => setSelected(null)} />
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {open && (
+                <Button title="모임 끝내기" variant="outline" size="sm" loading={ending} onPress={() => confirmEnd(detail)} />
+              )}
+              <IconButton name="more" label="더 보기" strokeWidth={2.5} onPress={() => setMenuOpen(true)} />
+            </View>
+          )
+        }
+      />
+      {body}
+      {sheets}
     </Screen>
   );
 }
@@ -688,9 +778,19 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   live: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  status: {
+    minHeight: 48,
+    paddingLeft: GUTTER,
+    paddingRight: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  statusText: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
   stacked: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.md },
   working: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 36 },
   bar: {
+    backgroundColor: colors.surface,
     paddingHorizontal: GUTTER,
     paddingTop: spacing.md,
     paddingBottom: spacing.lg,

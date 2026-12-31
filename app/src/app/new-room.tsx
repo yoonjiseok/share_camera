@@ -12,6 +12,7 @@ import { ChoiceRow } from '../plan/ChoiceRow';
 import { PrepaidFields, validEventDate } from '../plan/PrepaidFields';
 import { usePlans } from '../plan/usePlans';
 import { KIND_TITLES, kindPrice, kindSummary } from '../plan/wording';
+import { roomQrPath } from '../room/roomScreen';
 import { Alert } from '../ui/alert';
 import { Button, Header, Screen, styles } from '../ui/components';
 import { colors, GUTTER, spacing, type } from '../ui/theme';
@@ -35,8 +36,9 @@ export default function NewRoomScreen() {
     mutationFn: api.createRoom,
     onSuccess: (room) => {
       void queryClient.invalidateQueries({ queryKey: ['rooms'] });
-      router.replace(`/rooms/${room.id}`);
-      if (kind === 'free') return router.push(`/rooms/${room.id}/invite`);
+      // A new room opens on its QR code: inviting comes first.
+      router.replace(roomQrPath(room.id));
+      if (kind === 'free') return;
       const prepaid = kind === 'prepaid' ? `&tier=${tier}&date=${eventDate}` : '';
       router.push(`/rooms/${room.id}/plan?kind=${kind}${prepaid}&fresh=1`);
     },

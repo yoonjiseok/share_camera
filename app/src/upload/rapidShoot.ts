@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react';
 
 import { pickFiles } from '../importing/pickFiles';
 import { Alert } from '../ui/alert';
-import { afterLayersClosed } from '../ui/useBackToClose';
 import { addPhotos } from './addPhotos';
 import { createRapidShoot, type RapidSession } from './rapid';
 import { addVideos } from './video/addVideos';
@@ -18,8 +17,6 @@ export const rapidShoot = createRapidShoot({
   addVideos: (gatheringId, files, videos) => addVideos(gatheringId, files, 'camera', videos),
   createUrl: (file) => URL.createObjectURL(file),
   revokeUrl: (url) => URL.revokeObjectURL(url),
-  // The sheet takes its history entry back after it has been taken off the page.
-  afterClose: (run) => setTimeout(() => afterLayersClosed(run), 0),
 });
 
 export function useRapidSession(): RapidSession | null {

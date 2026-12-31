@@ -12,6 +12,7 @@ import { reloadAfterPlanChange } from '../../../plan/reload';
 import { usePlans } from '../../../plan/usePlans';
 import { comparisonRows, KINDS, kindGains, PLAN_NAMES, VAT_NOTE } from '../../../plan/wording';
 import { RoomClosed } from '../../../room/RoomClosed';
+import { roomQrPath } from '../../../room/roomScreen';
 import { Alert } from '../../../ui/alert';
 import { Button, ErrorState, Header, Loading, Screen } from '../../../ui/components';
 import { colors, font, GUTTER, HAIRLINE, spacing, type } from '../../../ui/theme';
@@ -37,7 +38,7 @@ export default function PlanScreen() {
 
   // Straight after making the room, inviting comes next.
   const done = () => {
-    if (params.fresh) return router.replace(`/rooms/${roomId}/invite`);
+    if (params.fresh) return router.dismissTo(roomQrPath(roomId));
     back();
   };
 

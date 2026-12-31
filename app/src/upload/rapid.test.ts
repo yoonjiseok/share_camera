@@ -21,7 +21,6 @@ function setup({ refused = 0 } = {}) {
       return url;
     },
     revokeUrl: (url: string) => void urls.delete(url),
-    afterClose: (run: () => void) => run(),
   };
   const rapid = createRapidShoot(deps);
   // The camera opened last hands over these files.
@@ -62,17 +61,14 @@ it('stays open when the camera is cancelled, and the button opens it again', () 
   expect(rapid.getSnapshot()).toMatchObject({ taken: 2 });
 });
 
-it('closes on stop, frees the previews and only then runs onStop', async () => {
+it('closes on stop and frees the previews', async () => {
   const { rapid, shoot, urls, deps } = setup();
-  const onStop = jest.fn();
-  rapid.start({ gatheringId: 'g', onStop });
+  rapid.start({ gatheringId: 'g' });
   for (let i = 0; i < SHOWN_SHOTS + 3; i += 1) shoot(photo());
   expect(urls.size).toBe(SHOWN_SHOTS);
-  expect(onStop).not.toHaveBeenCalled();
   rapid.stop();
   expect(rapid.getSnapshot()).toBeNull();
   expect(urls.size).toBe(0);
-  expect(onStop).toHaveBeenCalledTimes(1);
   // Nothing left to reopen, and late results of the old session are ignored.
   const opened = deps.openCamera.mock.calls.length;
   rapid.next();
@@ -81,15 +77,13 @@ it('closes on stop, frees the previews and only then runs onStop', async () => {
   expect(rapid.getSnapshot()).toBeNull();
 });
 
-it('does not run onStop when dismissed', () => {
+it('closes when dismissed', () => {
   const { rapid, shoot, urls } = setup();
-  const onStop = jest.fn();
-  rapid.start({ gatheringId: 'g', onStop });
+  rapid.start({ gatheringId: 'g' });
   shoot(photo());
   rapid.dismiss();
   expect(rapid.getSnapshot()).toBeNull();
   expect(urls.size).toBe(0);
-  expect(onStop).not.toHaveBeenCalled();
 });
 
 it('counts refused photos', async () => {
@@ -111,14 +105,12 @@ it('turns away a video where videos are not taken, without reopening', () => {
 
 it('sends a video from the camera the video way, with no sheet', async () => {
   const { rapid, deps, shoot } = setup();
-  const onStop = jest.fn();
-  rapid.start({ gatheringId: 'g', videos: { allowed: true } as VideoState, onStop });
+  rapid.start({ gatheringId: 'g', videos: { allowed: true } as VideoState });
   shoot(clip());
   await settle();
   expect(deps.addVideos).toHaveBeenCalledTimes(1);
   expect(deps.addPhotos).not.toHaveBeenCalled();
   expect(rapid.getSnapshot()).toBeNull();
-  expect(onStop).toHaveBeenCalledTimes(1);
 });
 
 it('says how far the shots are', () => {

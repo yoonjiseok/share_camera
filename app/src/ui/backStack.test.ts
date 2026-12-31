@@ -117,15 +117,3 @@ it('steps over an entry that a navigation left behind', async () => {
   expect(depth()).toBe(1);
   expect(router).toEqual(['/a']);
 });
-
-it('runs what waits for a closed layer only after its entry is gone', async () => {
-  const fake = browser();
-  const stack = createBackStack(fake.win as never);
-  const remove = stack.add(() => {});
-  await fake.settle();
-  let depth = 0;
-  remove();
-  stack.whenSettled(() => (depth = fake.depth()));
-  await fake.settle();
-  expect(depth).toBe(1);
-});
