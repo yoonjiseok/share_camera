@@ -60,6 +60,30 @@ public class RoomDeletionService {
         removeContents(roomId);
     }
 
+    /**
+     * The same deletion on the operator's behalf, whoever the creator is now (also one who
+     * withdrew). Refused while subscribed, like the creator's.
+     *
+     * @param record run in the transaction that marks the room deleted
+     */
+    public void deleteByOperator(UUID roomId, Runnable record) {
+        UUID creatorId = find(roomId, "").createdBy();
+        tx.executeWithoutResult(status -> {
+            // Same order as the creator's deletion: user row, room row.
+            jdbc.sql("SELECT id FROM users WHERE id = :id FOR SHARE")
+                    .param("id", creatorId)
+                    .query()
+                    .listOfRows();
+            if (!find(roomId, " FOR UPDATE").deleted()) {
+                markDeleted(
+                        roomId,
+                        "구독 중인 방은 지울 수 없어요. 구독이 끝나거나 마지막 결제를 환불한 뒤 다시 지워 주세요.");
+            }
+            record.run();
+        });
+        removeContents(roomId);
+    }
+
     /** Finishes what a cut-off deletion left, room by room. */
     public int finishUnfinished() {
         List<UUID> roomIds = jdbc.sql("""
@@ -95,6 +119,11 @@ public class RoomDeletionService {
         if (room.deleted()) {
             return;
         }
+        markDeleted(roomId, "구독 중인 방은 지울 수 없어요. 구독을 먼저 해지해 주세요.");
+    }
+
+    /** The caller holds the room FOR UPDATE and has checked that it is not deleted yet. */
+    private void markDeleted(UUID roomId, String subscribedMessage) {
         // In force until its period is over, also when cancellation was asked for.
         boolean subscribed = jdbc.sql("""
                         SELECT EXISTS (SELECT 1 FROM subscriptions WHERE room_id = :roomId AND status = 'active')
@@ -103,8 +132,7 @@ public class RoomDeletionService {
                 .query(Boolean.class)
                 .single();
         if (subscribed) {
-            throw new ApiException(
-                    ErrorCode.SUBSCRIPTION_ACTIVE, "구독 중인 방은 지울 수 없어요. 구독을 먼저 해지해 주세요.");
+            throw new ApiException(ErrorCode.SUBSCRIPTION_ACTIVE, subscribedMessage);
         }
         jdbc.sql("UPDATE rooms SET deleted_at = :now WHERE id = :id")
                 .param("now", Db.ts(Db.now()))

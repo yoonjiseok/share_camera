@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
  * provider itself for the payment's status and amount, never with what a browser reported.
  * When it throws, nothing was recorded or changed, so the caller has to cancel the charge.
  * {@link #refund} is the one way back. Until then only the {@code local} profile's dev
- * controller reaches either.
+ * controller reaches {@link #apply}; refunds are also made by the operator
+ * ({@link #refundByOperator}), which changes our records only.
  *
  * <p>Lock order, as everywhere: user row, room row, gathering rows.
  */
@@ -55,6 +56,12 @@ public class PaymentService {
             int amount,
             String providerPaymentId,
             Instant paidAt) {}
+
+    /**
+     * @param changed false when it was refunded already
+     * @param planEnded whether the room was taken off what the payment bought
+     */
+    public record Refunded(Payment payment, boolean changed, boolean planEnded) {}
 
     private final JdbcClient jdbc;
     private final RoomPlanService planService;
@@ -140,6 +147,21 @@ public class PaymentService {
      */
     @Transactional
     public Payment refund(UUID paymentId, Instant now) {
+        return refundLocked(paymentId, false, now).payment();
+    }
+
+    /**
+     * A refund by hand. With {@code force} the policy is not asked about a paid payment; all
+     * effects are those of {@link #refund}. A forced refund of a payment the room no longer
+     * rests on (an earlier period, an earlier purchase) only marks that payment: it must not
+     * end what a later payment bought.
+     */
+    @Transactional
+    public Refunded refundByOperator(UUID paymentId, boolean force, Instant now) {
+        return refundLocked(paymentId, force, now);
+    }
+
+    private Refunded refundLocked(UUID paymentId, boolean force, Instant now) {
         Payments.Owned found = payments.find(paymentId, now).orElseThrow(PaymentService::notFound);
         // Also someone withdrawn meanwhile gets their money back: any status.
         lockUser(found.payerId(), false);
@@ -150,21 +172,29 @@ public class PaymentService {
         // Read again: everything may have changed while this waited.
         Payment payment = payments.find(paymentId, now).orElseThrow(PaymentService::notFound).payment();
         if (payment.status().equals("refunded")) {
-            return payment;
+            return new Refunded(payment, false, false);
         }
-        if (!payment.refundable()) {
-            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, refusal(payment.refundReason()));
+        if (!payment.refundable() && !(force && payment.status().equals("paid"))) {
+            throw new RefundRefusedException(payment.refundReason(), refusal(payment.refundReason()));
         }
+        // The policy asks this first of a paid payment, so any other answer means it is in force.
+        boolean inForce = !RefundPolicy.NOT_IN_FORCE.equals(payment.refundReason());
+        // PAYMENT PROVIDER SEAM: no provider is connected, so no money moves here. Once there is
+        // one, ask it to cancel the charge (payment's provider_payment_id) at this point, and
+        // record the refund only when it confirms; a failure must throw and change nothing.
         jdbc.sql("UPDATE payments SET status = 'refunded', refunded_at = :now WHERE id = :id")
                 .param("now", Db.ts(now))
                 .param("id", paymentId)
                 .update();
-        if (payment.kind().equals(RoomPlans.PREPAID)) {
-            planService.endPrepaidByRefund(roomId, now);
-        } else {
-            planService.endSubscriptionByRefund(roomId, now);
+        if (inForce) {
+            if (payment.kind().equals(RoomPlans.PREPAID)) {
+                planService.endPrepaidByRefund(roomId, now);
+            } else {
+                planService.endSubscriptionByRefund(roomId, now);
+            }
         }
-        return payments.find(paymentId, now).orElseThrow(PaymentService::notFound).payment();
+        Payment refunded = payments.find(paymentId, now).orElseThrow(PaymentService::notFound).payment();
+        return new Refunded(refunded, true, inForce);
     }
 
     private void renew(VerifiedPayment payment, Instant now) {

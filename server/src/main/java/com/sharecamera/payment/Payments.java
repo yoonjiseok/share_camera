@@ -1,5 +1,6 @@
 package com.sharecamera.payment;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.sharecamera.common.ApiException;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
@@ -30,6 +31,9 @@ public class Payments {
     public record Owned(UUID payerId, Payment payment) {}
 
     public record Page(List<Payment> payments, String nextCursor) {}
+
+    /** A payment as the operator sees it: the payer's view plus who paid. */
+    public record Listed(UUID payerId, @JsonUnwrapped Payment payment) {}
 
     private static final String LATEST = " ORDER BY l.paid_at DESC, l.id DESC LIMIT 1)";
 
@@ -123,6 +127,23 @@ public class Payments {
             nextCursor = new Cursor(last.paidAt(), last.paymentId()).encode();
         }
         return new Page(payments, nextCursor);
+    }
+
+    /** For the operator: the newest payments of a room, of a payer, or of both together. */
+    public List<Listed> list(UUID roomId, UUID payerId, Instant now) {
+        return jdbc.sql(SELECT + """
+                         WHERE (CAST(:roomId AS uuid) IS NULL OR p.room_id = :roomId)
+                           AND (CAST(:payerId AS uuid) IS NULL OR p.payer_id = :payerId)
+                         ORDER BY p.paid_at DESC, p.id DESC LIMIT :limit
+                        """)
+                .param("roomId", roomId, java.sql.Types.OTHER)
+                .param("payerId", payerId, java.sql.Types.OTHER)
+                .param("limit", MAX_PAGE_SIZE)
+                .query((rs, n) -> {
+                    Owned owned = map(rs, now);
+                    return new Listed(owned.payerId(), owned.payment());
+                })
+                .list();
     }
 
     private Owned map(ResultSet rs, Instant now) throws SQLException {

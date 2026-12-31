@@ -44,6 +44,7 @@ No secret lives in the repository. Set these in the environment (or a secret sto
 | `STORAGE_PUBLIC_ENDPOINT` | Optional. Host put into presigned URLs when clients reach the storage under another address than the server does. Only the local preview needs it | `http://localhost:9000` |
 | `CORS_ALLOWED_ORIGINS` | Optional. Comma-separated origins, other than the API's own, that may call with the cookie. Leave unset when the web page is on the same domain. If set on a deployed server behind a TLS proxy, include the site's own origin too | `https://<OTHER_WEB_HOST>` |
 | `OPERATOR_WEBHOOK_URL` | Optional. Incoming-webhook URL that receives `{"text": "..."}` for every photo report, for a provider disconnect that was given up and for the alerts under "Operations". Unset = nobody is told (one warning at startup) | `https://<OPERATOR_WEBHOOK_HOST>/<PATH>` |
+| `ADMIN_TOKEN` | Optional. Switches on the operator API (see "Operator API"); at least 32 characters, else it stays off. Generate with `openssl rand -hex 32` and keep it only in the server's env file | `<ADMIN_TOKEN>` |
 | `KAKAO_ADMIN_KEY` | Optional. Kakao app admin key, used to unlink a withdrawing user from the Kakao app. Unset = no Kakao unlink | `<KAKAO_ADMIN_KEY>` |
 | `DB_STATEMENT_TIMEOUT` / `DB_LOCK_TIMEOUT` | Optional. Longest statement / lock wait of the server's database connections (defaults `30s` / `10s`) | `30s` |
 | `DB_EXPORT_ENABLED` | Optional, default `false`. `true` switches the daily database export on (beta only) | `false` |
@@ -551,6 +552,139 @@ file that cannot be deleted from the storage or a single unlink that is retried 
 60 s per call; joining, copying and uploading a file may take 10 minutes. A statement, lock or storage
 timeout is answered with 503 `TEMPORARILY_UNAVAILABLE` and logged as a warning, without an alert.
 
+## Operator API
+
+For the one person who runs the service: look things up, resolve reports, take content down, delete an
+account or a room on request, refund by hand. It goes through the same code paths as the participants'
+actions, so files are queued in `storage_deletions` as usual. **Do not change data with raw SQL**: that skips
+those paths and leaves files in the storage.
+
+- Under `/admin`, not `/v1`. Caddy does not forward it, so it is reachable only from the machine itself
+  (`http://127.0.0.1:8080`). A request with `X-Forwarded-For` is refused as a second lock.
+- Off unless `ADMIN_TOKEN` has at least 32 characters. Off, a wrong or missing token, and an address with 10
+  failures in 10 minutes (even with the right token) all answer 404 `NOT_FOUND`.
+- Every call that changes something writes a row in `operator_actions` (action, target, ids and counts, and
+  for removals and refunds your `reason`). Write reasons without names, contacts or other personal data.
+- Not part of `openapi.yaml`, which is the web page's contract.
+
+`sh deploy/admin.sh METHOD PATH ['{json}']` calls it (see the runbook).
+
+| Call | Does |
+| --- | --- |
+| `GET /admin/stats` | Rooms by plan (deleted apart), users and photos by status, bytes of ready originals, files waiting for deletion and the oldest due time, open reports |
+| `GET /admin/rooms?query=` | By room id, invite code or part of the name; deleted rooms too; at most 50 |
+| `GET /admin/rooms/{id}` | Plan, creator, counts, payments, subscription. `?members=true` adds everyone who is or was in it |
+| `POST /admin/rooms/{id}/delete` | Deletes the room as its creator would. Refused (`SUBSCRIPTION_ACTIVE`) while a subscription is in force |
+| `GET /admin/users/{id}` | Nickname, status, whether Kakao is linked, rooms, photo count, live sessions |
+| `POST /admin/users/{id}/remove-photos` | Takes out all their photos; body `{"roomId":"..."}` limits it to one room |
+| `POST /admin/users/{id}/delete` | The withdrawal ("탈퇴"). Refused while they pay for a subscription that is not cancelled |
+| `POST /admin/users/{id}/sessions/revoke` | Signs them out everywhere |
+| `GET /admin/photos/{id}` | Metadata. `?view=true` adds preview and original addresses that live 5 minutes (ready photos only) |
+| `POST /admin/photos/{id}/remove` | Body `{"reason":"..."}`. Takes the photo out |
+| `GET /admin/reports?status=open` | Newest first; `status=resolved`, `limit` (20, at most 100), `cursor` from `nextCursor` |
+| `POST /admin/reports/{id}/resolve` | Body `{"note":"..."}`. Changes the report only, not the photo |
+| `GET /admin/payments?roomId=` or `?payerId=` | Newest 100, with what the refund policy says |
+| `POST /admin/payments/{id}/refund` | Body `{"force":false,"reason":"..."}`. See below |
+
+**Refunds by hand.** No payment provider is connected: this changes our records only and **moves no money**.
+The place where the provider's cancel call has to go is marked `PAYMENT PROVIDER SEAM` in `PaymentService`.
+With `force=false` the refund policy applies and a refusal has the rule as its `code` (`PHOTO_UPLOADED`,
+`MEMBER_JOINED`, `PERIOD_OVER`, ...). With `force=true` the policy is skipped and everything else is the same:
+the room is free at once, no photo changes, the first refund's grace applies. A forced refund of a payment the
+room no longer rests on (`NOT_IN_FORCE`: an earlier period or purchase) only marks that payment and leaves the
+room as it is.
+
+## Runbook
+
+Run on the machine, from `server/`, after loading the env file once per shell:
+
+```sh
+set -a; . /etc/sharecamera/server.env; set +a
+```
+
+This runs the file as shell, while Compose only reads it: if a value in it has spaces or characters like `&` or
+`$`, load the token alone instead:
+`export ADMIN_TOKEN="$(sed -n 's/^ADMIN_TOKEN=//p' /etc/sharecamera/server.env)"`.
+
+`<...>` are ids from the earlier answers. Takedowns and deletions cannot be undone: the files are deleted by
+the hourly job.
+
+### A report came in
+
+```sh
+sh deploy/admin.sh GET '/admin/reports?status=open'
+# Look: open the previewUrl (or originalUrl) in a browser within 5 minutes.
+sh deploy/admin.sh GET '/admin/photos/<PHOTO_ID>?view=true'
+# Remove it ...
+sh deploy/admin.sh POST /admin/photos/<PHOTO_ID>/remove '{"reason":"reported: inappropriate"}'
+# ... or leave it. Either way, close the report.
+sh deploy/admin.sh POST /admin/reports/<REPORT_ID>/resolve '{"note":"removed"}'
+```
+
+If everything a person uploaded has to go: `sh deploy/admin.sh POST /admin/users/<USER_ID>/remove-photos`
+(`targetUserId` in the report).
+
+### Illegal content: take down a whole room
+
+If the law requires you to keep evidence, save it **before** this step.
+
+```sh
+sh deploy/admin.sh GET '/admin/rooms?query=<ROOM_ID_OR_INVITE_CODE_OR_NAME>'
+sh deploy/admin.sh GET /admin/rooms/<ROOM_ID>
+sh deploy/admin.sh POST /admin/rooms/<ROOM_ID>/delete
+```
+
+On `SUBSCRIPTION_ACTIVE`, end the subscription first by refunding its latest payment (from the room's
+`payments`), then delete again:
+
+```sh
+sh deploy/admin.sh POST /admin/payments/<PAYMENT_ID>/refund '{"force":true,"reason":"illegal content"}'
+```
+
+Deleting closes the invite links and hides the room at once. Its members are told that the creator deleted it
+(the only message there is). Addresses already handed out live up to 15 minutes (videos: 1 hour). The creator
+and the uploaders keep their accounts; delete those too if needed.
+
+### A guest asks to delete their data
+
+Find them by the room they were in and their nickname, and make sure it is them before going on.
+
+```sh
+sh deploy/admin.sh GET '/admin/rooms?query=<ROOM_NAME_OR_INVITE_CODE>'
+sh deploy/admin.sh GET '/admin/rooms/<ROOM_ID>?members=true'
+sh deploy/admin.sh GET /admin/users/<USER_ID>
+sh deploy/admin.sh POST /admin/users/<USER_ID>/delete
+```
+
+This removes their photos, ends their memberships and sessions, erases the Kakao identifier and the nickname
+(and queues the Kakao unlink). Records such as payments and reports stay without the name. For only their
+photos, use `remove-photos` instead. The daily database exports still hold the old rows until they rotate out
+(14 days).
+
+### A refund by hand
+
+```sh
+sh deploy/admin.sh GET '/admin/payments?roomId=<ROOM_ID>'
+sh deploy/admin.sh POST /admin/payments/<PAYMENT_ID>/refund '{"force":false,"reason":"requested by payer"}'
+# Only if you decide to refund against the policy:
+sh deploy/admin.sh POST /admin/payments/<PAYMENT_ID>/refund '{"force":true,"reason":"goodwill"}'
+```
+
+The money itself has to be returned outside this system (see "Refunds by hand" above).
+
+### Is the service healthy?
+
+```sh
+curl -s http://127.0.0.1:8080/health
+sh deploy/admin.sh GET /admin/stats
+docker compose --env-file /etc/sharecamera/server.env -f deploy/compose.yaml ps
+# One request, by the requestId of an error or the X-Request-Id header:
+docker compose --env-file /etc/sharecamera/server.env -f deploy/compose.yaml logs server | grep <REQUEST_ID>
+```
+
+In the stats, a `pendingDeletions.oldestDueAt` that lies hours in the past means the deletion job is stuck
+(rows that are not due yet are normal).
+
 ## Layout
 
 - `Dockerfile`, `deploy/compose.yaml` — beta deployment
@@ -565,6 +699,7 @@ timeout is answered with 503 `TEMPORARILY_UNAVAILABLE` and logged as a warning, 
 - `com.sharecamera.payment` — prices, payments, refunds (`PaymentService` is the seam for a provider)
 - `com.sharecamera.backup` — beta database export
 - `com.sharecamera.report`, `block` — reports (operator is notified at once) and blocks
+- `com.sharecamera.admin` — the operator API and its filter; `deploy/admin.sh`
 - `com.sharecamera.local` — local preview helpers, active only with the Spring profile `local`
 - `com.sharecamera.common` — errors, secrets, rate limiter
 - `com.sharecamera.config` — typed configuration

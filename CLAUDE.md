@@ -178,7 +178,8 @@ QR이나 링크를 열면 설치 없이 브라우저에서 카카오로(또는 �
 | `payments` | 결제 한 건(선결제, 구독의 매 회차) | room_id, payer_id, kind(prepaid/subscription), amount, provider_payment_id 유일, status(paid/cancelled/refunded), paid_at, refunded_at, unlocked_photo_count(이 결제로 풀린 잠긴 사진 수. 0보다 크면 환불하지 않는다) |
 | `subscriptions` | 방 구독 | room_id, payer_id, billing_key_enc(정기결제용 값, 암호화 저장. 결제 대행사를 붙일 때 추가한다), status(active/expired), current_period_end, cancel_requested_at. 유효한 행에 room_id 유일 |
 | `payment_events` | 결제 알림 원본 | provider_event_id 유일, type, payload(jsonb), received_at, processed_at |
-| `reports` | 신고 | reporter_id, photo_id, target_user_id, reason, status(open/resolved) |
+| `reports` | 신고 | reporter_id, photo_id, target_user_id, reason, status(open/resolved), resolved_at, resolution_note |
+| `operator_actions` | 운영자가 한 변경 기록 | action, target_type, target_id, detail(jsonb. id와 개수, 사유만 담는다), created_at |
 | `blocks` | 차단 | PK (blocker_id, blocked_id) |
 
 `photos` 인덱스: (gathering_id, uploaded_at) ready만 / (gathering_id, uploader_id) / (gathering_id, heart_count) / (lock_expires_at) 잠긴 행만.
@@ -405,6 +406,7 @@ Spring Boot 스케줄러로 돌린다. 서버가 한 대인 동안에는 작업 
 - 정기 작업은 서로를 막지 않고, 사진 정리와 구독 만료는 한 건이 실패해도 나머지를 처리한다.
 - 저장소 호출과 DB 쿼리에는 시간 제한이 있고, 걸리면 `TEMPORARILY_UNAVAILABLE`(503)로 답한다.
 - 배포 서버는 필요한 환경 변수가 빠지면 뜨지 않는다.
+- 운영자 도구는 `/admin/**`이다(2027-01-01). 서버 기기 안에서만 부를 수 있고(프록시가 넘기지 않는다) 관리자 토큰(`ADMIN_TOKEN`, 32자 이상)이 있어야 한다. 토큰이 없으면 전체가 꺼져 있고, 틀리면 404로 답한다. 조회(방, 참여자, 사진, 결제, 현황), 신고 처리, 사진·방 내리기, 삭제 요청 처리, 접속 끊기, 수동 환불을 한다. 내리기와 삭제는 기존 경로를 그대로 쓴다. 변경은 모두 `operator_actions`에 남긴다. 절차는 `server/README.md`의 Runbook에 있다. 관리 화면은 만들지 않는다.
 
 ## 개발과 확인
 

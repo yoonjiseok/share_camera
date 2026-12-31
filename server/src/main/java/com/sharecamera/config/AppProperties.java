@@ -30,7 +30,15 @@ public record AppProperties(
         Video video,
         SessionCap session,
         Alerts alerts,
-        Health health) {
+        Health health,
+        Admin admin) {
+
+    /**
+     * @param token bearer token of the operator API; unset or shorter than 32 characters
+     *     leaves that API off
+     * @param failures failed attempts one address may make in a window
+     */
+    public record Admin(String token, Rule failures) {}
 
     /** @param minInterval at most one operator alert of a kind in this time */
     public record Alerts(Duration minInterval) {}

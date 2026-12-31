@@ -59,6 +59,19 @@ public class RateLimiter {
         check("logout-others:" + userId, config.logoutOthers());
     }
 
+    /** Whether this address has used up its failed attempts on the admin API. */
+    public synchronized boolean adminBlocked(String address, AppProperties.Rule rule) {
+        Window window = windows.get("admin:" + address);
+        return window != null && window.end().isAfter(clock.instant()) && window.count() >= rule.max();
+    }
+
+    /** Counts a failed attempt; only failures are counted. */
+    public synchronized void adminFailed(String address, AppProperties.Rule rule) {
+        if (!adminBlocked(address, rule)) {
+            check("admin:" + address, rule);
+        }
+    }
+
     /** Forgets every counter. */
     public synchronized void reset() {
         windows.clear();

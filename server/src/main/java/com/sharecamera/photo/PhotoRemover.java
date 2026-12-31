@@ -30,6 +30,7 @@ public class PhotoRemover {
 
     public static final String REASON_UPLOADER_REMOVED = "uploader_removed";
     public static final String REASON_CREATOR_REMOVED = "creator_removed";
+    public static final String REASON_OPERATOR_REMOVED = "operator_removed";
     public static final String REASON_KICKED = "kicked";
     public static final String REASON_LEFT_ROOM = "left_room";
     public static final String REASON_WITHDRAWN = "withdrawn";
@@ -131,6 +132,41 @@ public class PhotoRemover {
                     now,
                     target -> target.roomId().equals(roomId)
                             && (onlyUploader == null || target.uploaderId().equals(onlyUploader)))) {
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * The operator takes photos down (reported or illegal content, a deletion request).
+     * removed_by stays NULL: no participant did it. With {@code onlyUploader} or
+     * {@code onlyRoom}, a photo that is not (or no longer) theirs or there is left alone.
+     *
+     * @return number of photos that were live and are removed now
+     */
+    @Transactional
+    public int removeByOperator(Collection<UUID> photoIds, UUID onlyUploader, UUID onlyRoom, Instant now) {
+        if (photoIds.isEmpty()) {
+            return 0;
+        }
+        jdbc.sql("""
+                        SELECT id FROM gatherings
+                         WHERE id IN (SELECT gathering_id FROM photos WHERE id IN (:ids))
+                         ORDER BY id FOR UPDATE
+                        """)
+                .param("ids", photoIds)
+                .query()
+                .listOfRows();
+        int removed = 0;
+        for (UUID photoId : photoIds) {
+            if (removeIf(
+                    photoId,
+                    REASON_OPERATOR_REMOVED,
+                    null,
+                    now,
+                    target -> (onlyUploader == null || target.uploaderId().equals(onlyUploader))
+                            && (onlyRoom == null || target.roomId().equals(onlyRoom)))) {
                 removed++;
             }
         }

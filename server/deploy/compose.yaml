@@ -66,6 +66,8 @@ services:
       # The port below is only reachable through our reverse proxy, which appends the client's
       # address to X-Forwarded-For; rate limits use that address.
       APP_RATELIMIT_TRUSTEDPROXY: "true"
+      # Optional: switches on the operator API (deploy/admin.sh). Empty = off.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     ports:
       # Loopback only, for checks from the machine itself. The outside reaches the server
       # through the web service below.

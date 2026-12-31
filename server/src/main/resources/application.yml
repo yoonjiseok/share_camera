@@ -187,6 +187,11 @@ app:
   alerts:
     # At most one operator alert of a kind (a job, the export, server errors) in this time.
     min-interval: 10m
+  admin:
+    # Operator API under /admin (not forwarded by the reverse proxy). Off unless the token has
+    # at least 32 characters.
+    token: ${ADMIN_TOKEN:}
+    failures: { max: 10, window: 10m }
   health:
     # GET /health answers 503 when the database has not answered by then.
     timeout: 2s
