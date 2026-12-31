@@ -2,6 +2,7 @@ package com.sharecamera.storage;
 
 import com.sharecamera.common.Db;
 import com.sharecamera.photo.PhotoRemover;
+import com.sharecamera.report.OperatorAlerts;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +32,10 @@ public class StorageDeletionJob {
     private final JdbcClient jdbc;
     private final PhotoStorage storage;
 
-    public StorageDeletionJob(JdbcClient jdbc, PhotoStorage storage) {
+    private final OperatorAlerts alerts;
+
+    public StorageDeletionJob(JdbcClient jdbc, PhotoStorage storage, OperatorAlerts alerts) {
+        this.alerts = alerts;
         this.jdbc = jdbc;
         this.storage = storage;
     }
@@ -40,6 +44,10 @@ public class StorageDeletionJob {
             initialDelayString = "${app.storage.deletion-interval}",
             fixedDelayString = "${app.storage.deletion-interval}")
     public void run() {
+        alerts.runJob("storage deletion", this::deleteQueued);
+    }
+
+    private void deleteQueued() {
         int deleted = deleteDue(Db.now());
         if (deleted > 0) {
             log.info("Deleted {} file(s) from storage", deleted);

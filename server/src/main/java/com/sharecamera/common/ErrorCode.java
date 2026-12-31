@@ -46,6 +46,8 @@ public enum ErrorCode {
     REFRESH_RETRY(HttpStatus.UNAUTHORIZED),
     FREE_ROOM_DAILY_LIMIT(HttpStatus.CONFLICT),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
+    /** The database or the storage did not answer in time; the same request may succeed shortly. */
+    TEMPORARILY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
     INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final HttpStatus status;

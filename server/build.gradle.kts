@@ -27,6 +27,8 @@ dependencies {
     // Cloudflare R2 through its S3-compatible API (presigned URLs, HEAD, DELETE).
     implementation(platform("software.amazon.awssdk:bom:2.61.7"))
     implementation("software.amazon.awssdk:s3")
+    // The HTTP client s3 already brings, named to set its socket timeout.
+    implementation("software.amazon.awssdk:apache5-client")
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

@@ -9,6 +9,11 @@
 		reverse_proxy server:8080
 	}
 
+	# For an outside uptime monitor: says only whether the server reaches its database.
+	handle /health {
+		reverse_proxy server:8080
+	}
+
 	# The build's content-hashed files (scripts under /_expo/static, fonts and images under
 	# /assets). No fallback: a file of an older build is a 404, never the page cached for a year.
 	@hashed path /_expo/static/* /assets/*

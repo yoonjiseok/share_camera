@@ -7,6 +7,28 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Milliseconds a request waits for a connection from the pool.
+      connection-timeout: 10000
+      # On every pooled connection: no statement and no lock wait of the app runs longer.
+      connection-init-sql: "SET statement_timeout = '${DB_STATEMENT_TIMEOUT:30s}'; SET lock_timeout = '${DB_LOCK_TIMEOUT:10s}'"
+      data-source-properties:
+        # Error messages without the offending row's values, which could be a login identifier.
+        logServerErrorDetail: false
+  # Migrations get their own connection, outside the pool and its timeouts.
+  flyway:
+    url: ${spring.datasource.url}
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
+  task:
+    scheduling:
+      # A long export or deletion run must not hold up auto-close or subscription expiry.
+      pool:
+        size: 4
+
+logging:
+  pattern:
+    # The request id on every line written while a request is handled.
+    level: "%5p [%X{requestId:-}]"
 
 server:
   port: ${PORT:8080}
@@ -114,6 +136,11 @@ app:
     max-original-bytes: 52428800
     max-thumb-bytes: 1048576
     max-preview-bytes: 5242880
+    # One attempt and a whole call (retries included) to the storage.
+    api-call-attempt-timeout: 20s
+    api-call-timeout: 60s
+    # Instead of the two above for joining, copying and uploading a file (videos up to 1 GiB).
+    long-call-timeout: 10m
   prepaid:
     # Hypothesis values: members per tier.
     small-max-members: 50
@@ -157,6 +184,12 @@ app:
   report:
     # Operator webhook that receives a JSON {"text": "..."} for every report. Empty = no-op.
     operator-webhook-url: ${OPERATOR_WEBHOOK_URL:}
+  alerts:
+    # At most one operator alert of a kind (a job, the export, server errors) in this time.
+    min-interval: 10m
+  health:
+    # GET /health answers 503 when the database has not answered by then.
+    timeout: 2s
   jobs:
     # Nightly clean-up (locked photo expiry, free retention, pending cleanup).
     daily-cron: "0 0 4 * * *"

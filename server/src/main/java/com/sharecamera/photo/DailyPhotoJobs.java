@@ -2,9 +2,12 @@ package com.sharecamera.photo;
 
 import com.sharecamera.common.Db;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.report.OperatorAlerts;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,7 +29,10 @@ public class DailyPhotoJobs {
     private final JdbcClient jdbc;
     private final Duration historyRetention;
 
-    public DailyPhotoJobs(PhotoRemover remover, JdbcClient jdbc, AppProperties properties) {
+    private final OperatorAlerts alerts;
+
+    public DailyPhotoJobs(PhotoRemover remover, JdbcClient jdbc, AppProperties properties, OperatorAlerts alerts) {
+        this.alerts = alerts;
         this.remover = remover;
         this.jdbc = jdbc;
         this.historyRetention = properties.jobs().historyRetention();
@@ -34,6 +40,10 @@ public class DailyPhotoJobs {
 
     @Scheduled(cron = "${app.jobs.daily-cron}", zone = "${app.jobs.daily-zone}")
     public void run() {
+        alerts.runJob("daily", this::runSteps);
+    }
+
+    private void runSteps() {
         Instant now = Db.now();
         step("locked photo expiry", () -> removeExpiredLockedPhotos(now));
         step("free retention", () -> removePhotosPastFreeRetention(now));
@@ -73,29 +83,39 @@ public class DailyPhotoJobs {
 
     /** Removes locked photos whose lock_expires_at has passed. */
     public int removeExpiredLockedPhotos(Instant now) {
-        int removed = 0;
-        for (UUID photoId : remover.findExpiredLocked(now)) {
-            if (remover.removeExpiredLocked(photoId, now)) {
-                removed++;
-            }
-        }
-        return removed;
+        return each("locked photo expiry", "photo", remover.findExpiredLocked(now),
+                photoId -> remover.removeExpiredLocked(photoId, now) ? 1 : 0);
     }
 
     /** Free rooms: removes the photos of gatherings that ended longer ago than the free retention. */
     public int removePhotosPastFreeRetention(Instant now) {
-        int removed = 0;
-        for (UUID gatheringId : remover.findGatheringsPastFreeRetention(now)) {
-            removed += remover.removeGatheringPastFreeRetention(gatheringId, now);
-        }
-        return removed;
+        return each("free retention", "gathering", remover.findGatheringsPastFreeRetention(now),
+                gatheringId -> remover.removeGatheringPastFreeRetention(gatheringId, now));
     }
 
     /** Prepaid rooms: removes every photo of a room whose retention ended. */
     public int removePhotosPastKeepUntil(Instant now) {
+        return each("prepaid retention", "room", remover.findRoomsPastKeepUntil(now),
+                roomId -> remover.removeRoomPastKeepUntil(roomId, now));
+    }
+
+    /**
+     * Each item in its own transaction (the remover's) and its own try: one that fails is rolled
+     * back alone, found again next run, and the others still go.
+     */
+    private int each(String step, String item, List<UUID> ids, ToIntFunction<UUID> removal) {
         int removed = 0;
-        for (UUID roomId : remover.findRoomsPastKeepUntil(now)) {
-            removed += remover.removeRoomPastKeepUntil(roomId, now);
+        int failed = 0;
+        for (UUID id : ids) {
+            try {
+                removed += removal.applyAsInt(id);
+            } catch (RuntimeException e) {
+                failed++;
+                log.error("Daily job '{}': {} {} failed", step, item, id, e);
+            }
+        }
+        if (failed > 0) {
+            alerts.raise("job-items:" + step, "일일 작업에서 " + failed + "건을 처리하지 못했어요. 서버 로그를 확인해 주세요.");
         }
         return removed;
     }
@@ -104,7 +124,7 @@ public class DailyPhotoJobs {
         int run();
     }
 
-    private static void step(String name, Step step) {
+    private void step(String name, Step step) {
         try {
             int affected = step.run();
             if (affected > 0) {
@@ -112,6 +132,7 @@ public class DailyPhotoJobs {
             }
         } catch (RuntimeException e) {
             log.error("Daily job '{}' failed", name, e);
+            alerts.raise("job:" + name, "예약 작업이 실패했어요: " + e.getClass().getSimpleName());
         }
     }
 }

@@ -50,6 +50,7 @@ const MESSAGES: Record<ApiError['code'], string> = {
   ROOM_DELETED: '방 만든 사람이 지운 방이에요.',
   SUBSCRIPTION_ACTIVE: '결제 중인 방이 있어요. 구독을 먼저 해지해 주세요.',
   REFRESH_RETRY: '연결이 잠시 불안정해요. 조금 뒤에 다시 시도해 주세요.',
+  TEMPORARILY_UNAVAILABLE: '잠시 후 다시 시도해 주세요.',
   FREE_ROOM_DAILY_LIMIT: '무료 방은 하루에 모임을 한 번만 시작할 수 있어요.',
   RATE_LIMITED: '요청이 잠시 몰렸어요. 조금 뒤에 다시 시도해 주세요.',
   INTERNAL: '문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.',

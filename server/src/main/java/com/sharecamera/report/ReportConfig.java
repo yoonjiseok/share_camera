@@ -16,13 +16,16 @@ public class ReportConfig {
     OperatorNotifier operatorNotifier(AppProperties properties) {
         String url = properties.report().operatorWebhookUrl();
         if (url == null || url.isBlank()) {
-            log.warn("OPERATOR_WEBHOOK_URL is not set: reports are stored but the operator is not notified");
+            log.warn("OPERATOR_WEBHOOK_URL is not set: operator alerts are off (reports are stored but nobody is notified)");
             return new OperatorNotifier() {
                 @Override
                 public void reportReceived(ReportNotice notice) {}
 
                 @Override
                 public void unlinkGaveUp(UnlinkNotice notice) {}
+
+                @Override
+                public void alert(String kind, String message) {}
             };
         }
         return new WebhookOperatorNotifier(url);

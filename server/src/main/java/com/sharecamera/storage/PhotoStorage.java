@@ -11,9 +11,11 @@ import java.util.Optional;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -37,6 +39,7 @@ public class PhotoStorage {
     private final S3Presigner presigner;
     private final String bucket;
     private final Duration uploadUrlTtl;
+    private final Duration longCallTimeout;
 
     public PhotoStorage(AppProperties properties) {
         AppProperties.Storage config = properties.storage();
@@ -50,7 +53,13 @@ public class PhotoStorage {
         S3Configuration s3Configuration =
                 S3Configuration.builder().pathStyleAccessEnabled(true).build();
 
+        this.longCallTimeout = config.longCallTimeout();
         this.client = S3Client.builder()
+                .overrideConfiguration(o -> o.apiCallAttemptTimeout(config.apiCallAttemptTimeout())
+                        .apiCallTimeout(config.apiCallTimeout()))
+                // The socket waits as long as the longest call may stay silent (a large copy); the
+                // timeouts above cut every other call off long before that.
+                .httpClientBuilder(Apache5HttpClient.builder().socketTimeout(config.longCallTimeout()))
                 .endpointOverride(URI.create(config.endpoint()))
                 .region(region)
                 .credentialsProvider(credentials)
@@ -140,7 +149,8 @@ public class PhotoStorage {
                         .build())
                 .toList();
         try {
-            client.completeMultipartUpload(r -> r.bucket(bucket)
+            client.completeMultipartUpload(r -> r.overrideConfiguration(this::longCall)
+                    .bucket(bucket)
                     .key(key)
                     .uploadId(uploadId)
                     .multipartUpload(m -> m.parts(completed)));
@@ -207,7 +217,8 @@ public class PhotoStorage {
 
     /** Copy inside the bucket, type included; no bytes pass through this server. */
     public void copy(String fromKey, String toKey) {
-        client.copyObject(r -> r.sourceBucket(bucket)
+        client.copyObject(r -> r.overrideConfiguration(this::longCall)
+                .sourceBucket(bucket)
                 .sourceKey(fromKey)
                 .destinationBucket(bucket)
                 .destinationKey(toKey));
@@ -220,7 +231,8 @@ public class PhotoStorage {
 
     /** Server-side upload of a file. Only the database export uses it; photos never pass through the server. */
     public void upload(String key, Path file) {
-        client.putObject(r -> r.bucket(bucket).key(key), RequestBody.fromFile(file));
+        client.putObject(
+                r -> r.overrideConfiguration(this::longCall).bucket(bucket).key(key), RequestBody.fromFile(file));
     }
 
     /** Keys under a prefix, in the storage's (lexicographic) order. */
@@ -230,6 +242,11 @@ public class PhotoStorage {
                 .contents()
                 .forEach(object -> keys.add(object.key()));
         return keys;
+    }
+
+    /** For calls whose time grows with the file: joining, copying and uploading up to 1 GiB. */
+    private void longCall(AwsRequestOverrideConfiguration.Builder call) {
+        call.apiCallAttemptTimeout(longCallTimeout).apiCallTimeout(longCallTimeout);
     }
 
     @PreDestroy

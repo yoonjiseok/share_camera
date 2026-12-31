@@ -28,7 +28,15 @@ public record AppProperties(
         Price price,
         Refund refund,
         Video video,
-        SessionCap session) {
+        SessionCap session,
+        Alerts alerts,
+        Health health) {
+
+    /** @param minInterval at most one operator alert of a kind in this time */
+    public record Alerts(Duration minInterval) {}
+
+    /** @param timeout the database has this long to answer the health check */
+    public record Health(Duration timeout) {}
 
     public record Auth(
             String jwtSecret,
@@ -155,7 +163,10 @@ public record AppProperties(
             Duration deletionInterval,
             long maxOriginalBytes,
             long maxThumbBytes,
-            long maxPreviewBytes) {}
+            long maxPreviewBytes,
+            Duration apiCallAttemptTimeout,
+            Duration apiCallTimeout,
+            Duration longCallTimeout) {}
 
     /**
      * @param grace how long a room whose subscription ended keeps its photos

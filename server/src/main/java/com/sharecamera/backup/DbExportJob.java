@@ -3,6 +3,7 @@ package com.sharecamera.backup;
 import com.sharecamera.common.Db;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.report.OperatorAlerts;
 import com.sharecamera.storage.PhotoStorage;
 import java.io.IOException;
 import java.net.URI;
@@ -49,6 +50,7 @@ public class DbExportJob {
     private final String jdbcUrl;
     private final String dbUsername;
     private final String dbPassword;
+    private final OperatorAlerts alerts;
 
     public DbExportJob(
             JdbcClient jdbc,
@@ -56,7 +58,9 @@ public class DbExportJob {
             AppProperties properties,
             @Value("${spring.datasource.url}") String jdbcUrl,
             @Value("${spring.datasource.username}") String dbUsername,
-            @Value("${spring.datasource.password}") String dbPassword) {
+            @Value("${spring.datasource.password}") String dbPassword,
+            OperatorAlerts alerts) {
+        this.alerts = alerts;
         this.jdbc = jdbc;
         this.storage = storage;
         this.config = properties.backup();
@@ -70,7 +74,7 @@ public class DbExportJob {
         if (!config.enabled()) {
             return;
         }
-        export(Db.now(), config.pgDumpPath());
+        alerts.runJob("database export", () -> export(Db.now(), config.pgDumpPath()));
     }
 
     /**
@@ -82,6 +86,7 @@ public class DbExportJob {
         try {
             file = Files.createTempFile("sharecamera-export-", ".dump");
             if (!dump(pgDump, file)) {
+                alertFailed("pg_dump");
                 return null;
             }
             String key = prefix() + "sharecamera-" + STAMP.format(now) + ".dump";
@@ -94,6 +99,7 @@ public class DbExportJob {
             return key;
         } catch (IOException | RuntimeException e) {
             log.error("DATABASE EXPORT FAILED: {}", e.getClass().getSimpleName(), e);
+            alertFailed(e.getClass().getSimpleName());
             return null;
         } finally {
             if (file != null) {
@@ -104,6 +110,10 @@ public class DbExportJob {
                 }
             }
         }
+    }
+
+    private void alertFailed(String what) {
+        alerts.raise("db-export", "DB 내보내기가 실패했어요 (" + what + "). 서버 로그를 확인해 주세요.");
     }
 
     /**

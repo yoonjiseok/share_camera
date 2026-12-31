@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.14.0
+  version: 0.15.0
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -9,6 +9,10 @@ info:
     is connected yet: no public endpoint makes a room prepaid or subscribed (only the
     `/v1/dev` endpoints of a `local` server do).
     A request body over 64 KB is refused with 413 (`VALIDATION`) on every endpoint.
+    Every response carries `X-Request-Id`; a caller may send its own (at most 64 of
+    `A-Z a-z 0-9 - _`). Error bodies repeat it as `requestId`. Any endpoint may answer 503
+    `TEMPORARILY_UNAVAILABLE` when the database or the storage did not answer in time: the
+    same request may succeed shortly.
     All bodies are JSON with camelCase names. Timestamps are ISO-8601 UTC strings.
 
     Session: calls that start a session return a short-lived `accessToken` in the body
@@ -49,6 +53,25 @@ security:
   - bearerAuth: []
 
 paths:
+  /health:
+    get:
+      operationId: health
+      summary: Whether the server reaches its database
+      security: []
+      responses:
+        '200':
+          description: Up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: The database did not answer in time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
   /v1/auth/kakao:
     post:
       operationId: loginWithKakao
@@ -1974,10 +1997,22 @@ components:
             - REFRESH_RETRY
             - FREE_ROOM_DAILY_LIMIT
             - RATE_LIMITED
+            - TEMPORARILY_UNAVAILABLE
             - INTERNAL
         message:
           type: string
           description: Korean message that can be shown to the user.
+        requestId:
+          type: string
+          description: The request's id, as in the `X-Request-Id` header.
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, down]
 
     KakaoRequest:
       type: object

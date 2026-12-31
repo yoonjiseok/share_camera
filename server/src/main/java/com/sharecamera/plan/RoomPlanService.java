@@ -5,16 +5,20 @@ import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.common.UuidV7;
 import com.sharecamera.config.AppProperties;
+import com.sharecamera.report.OperatorAlerts;
 import com.sharecamera.room.RoomService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Every change of a room's plan (CLAUDE.md "선결제", "구독 시작", "구독 갱신", "구독 종료").
@@ -34,6 +38,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RoomPlanService {
 
+    private static final Logger log = LoggerFactory.getLogger(RoomPlanService.class);
+
     private static final String EVENT_GATHERING_NAME = "행사";
 
     /** A subscription the caller pays for. */
@@ -48,7 +54,18 @@ public class RoomPlanService {
     private final Duration refundGrace;
     private final int maxEventDaysAhead;
 
-    public RoomPlanService(JdbcClient jdbc, RoomService roomService, RoomPlans plans, AppProperties properties) {
+    private final TransactionTemplate tx;
+    private final OperatorAlerts alerts;
+
+    public RoomPlanService(
+            JdbcClient jdbc,
+            RoomService roomService,
+            RoomPlans plans,
+            AppProperties properties,
+            TransactionTemplate tx,
+            OperatorAlerts alerts) {
+        this.tx = tx;
+        this.alerts = alerts;
         this.jdbc = jdbc;
         this.roomService = roomService;
         this.plans = plans;
@@ -259,9 +276,11 @@ public class RoomPlanService {
      * expire. The room is free from now: new photos are limited, photos uploaded before stay
      * as they are, and the grace period starts.
      *
+     * Each room in its own transaction: one that fails is rolled back alone and tried again
+     * next run.
+     *
      * @return number of subscriptions that expired
      */
-    @Transactional
     public int expireEndedSubscriptions(Instant now) {
         Instant cutoff = now.minus(config.periodEndSlack());
         List<UUID> roomIds = jdbc.sql("""
@@ -273,12 +292,24 @@ public class RoomPlanService {
                 .query((rs, n) -> Db.uuid(rs, "room_id"))
                 .list();
         int expired = 0;
+        int failed = 0;
         for (UUID roomId : roomIds) {
-            roomService.lockRoom(roomId);
-            // Checked again under the lock: a renewal may just have arrived.
-            if (expire(roomId, cutoff, now, true)) {
-                expired++;
+            try {
+                Boolean done = tx.execute(status -> {
+                    roomService.lockRoom(roomId);
+                    // Checked again under the lock: a renewal may just have arrived.
+                    return expire(roomId, cutoff, now, true);
+                });
+                if (Boolean.TRUE.equals(done)) {
+                    expired++;
+                }
+            } catch (RuntimeException e) {
+                failed++;
+                log.error("Expiring the subscription of room {} failed", roomId, e);
             }
+        }
+        if (failed > 0) {
+            alerts.raise("job-items:subscription expiry", "구독 만료 처리에서 " + failed + "건이 실패했어요. 서버 로그를 확인해 주세요.");
         }
         return expired;
     }

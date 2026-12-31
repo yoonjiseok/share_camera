@@ -15,6 +15,7 @@ import com.sharecamera.payment.PaymentService.Purchase;
 import com.sharecamera.payment.PaymentService.VerifiedPayment;
 import com.sharecamera.payment.Prices;
 import com.sharecamera.plan.RoomPlanService;
+import com.sharecamera.report.OperatorAlerts;
 import com.sharecamera.report.OperatorNotifier;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -202,6 +203,15 @@ public abstract class IntegrationTest {
         public void unlinkGaveUp(UnlinkNotice notice) {
             unlinkNotices.add(notice);
         }
+
+        public final List<Alert> alerts = new CopyOnWriteArrayList<>();
+
+        public record Alert(String kind, String message) {}
+
+        @Override
+        public void alert(String kind, String message) {
+            alerts.add(new Alert(kind, message));
+        }
     }
 
     /** Stands in for Kakao's unlink API. */
@@ -291,7 +301,12 @@ public abstract class IntegrationTest {
     void emptyRateLimiter() {
         clock.reset();
         rateLimiter.reset();
+        operatorAlerts.reset();
+        operatorNotices.alerts.clear();
     }
+
+    @Autowired
+    protected OperatorAlerts operatorAlerts;
 
     protected Response call(HttpMethod method, String path, String accessToken, Object body) throws Exception {
         return callWithAuthorization(method, path, accessToken == null ? null : "Bearer " + accessToken, body);

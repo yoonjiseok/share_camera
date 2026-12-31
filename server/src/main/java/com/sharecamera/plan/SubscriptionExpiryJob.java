@@ -1,6 +1,7 @@
 package com.sharecamera.plan;
 
 import com.sharecamera.common.Db;
+import com.sharecamera.report.OperatorAlerts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,7 +15,10 @@ public class SubscriptionExpiryJob {
 
     private final RoomPlanService planService;
 
-    public SubscriptionExpiryJob(RoomPlanService planService) {
+    private final OperatorAlerts alerts;
+
+    public SubscriptionExpiryJob(RoomPlanService planService, OperatorAlerts alerts) {
+        this.alerts = alerts;
         this.planService = planService;
     }
 
@@ -22,6 +26,10 @@ public class SubscriptionExpiryJob {
             initialDelayString = "${app.subscription.transition-check-interval}",
             fixedDelayString = "${app.subscription.transition-check-interval}")
     public void run() {
+        alerts.runJob("subscription expiry", this::expire);
+    }
+
+    private void expire() {
         int changed = planService.expireEndedSubscriptions(Db.now());
         if (changed > 0) {
             log.info("{} subscription(s) expired", changed);

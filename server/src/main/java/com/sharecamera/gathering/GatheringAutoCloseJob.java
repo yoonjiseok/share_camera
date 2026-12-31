@@ -1,6 +1,7 @@
 package com.sharecamera.gathering;
 
 import com.sharecamera.common.Db;
+import com.sharecamera.report.OperatorAlerts;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,7 +19,10 @@ public class GatheringAutoCloseJob {
 
     private final GatheringService gatheringService;
 
-    public GatheringAutoCloseJob(GatheringService gatheringService) {
+    private final OperatorAlerts alerts;
+
+    public GatheringAutoCloseJob(GatheringService gatheringService, OperatorAlerts alerts) {
+        this.alerts = alerts;
         this.gatheringService = gatheringService;
     }
 
@@ -26,6 +30,10 @@ public class GatheringAutoCloseJob {
             initialDelayString = "${app.gathering.auto-close-check-interval}",
             fixedDelayString = "${app.gathering.auto-close-check-interval}")
     public void run() {
+        alerts.runJob("gathering auto-close", this::close);
+    }
+
+    private void close() {
         Instant now = Db.now();
         int closed = gatheringService.closeInactive(now) + gatheringService.closeFinishedEvents(now);
         if (closed > 0) {

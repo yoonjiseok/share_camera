@@ -61,7 +61,7 @@ public class RoomDeletionService {
     }
 
     /** Finishes what a cut-off deletion left, room by room. */
-    public void finishUnfinished() {
+    public int finishUnfinished() {
         List<UUID> roomIds = jdbc.sql("""
                         SELECT r.id FROM rooms r
                          WHERE r.deleted_at IS NOT NULL
@@ -71,13 +71,16 @@ public class RoomDeletionService {
                         """)
                 .query((rs, n) -> Db.uuid(rs, "id"))
                 .list();
+        int failed = 0;
         for (UUID roomId : roomIds) {
             try {
                 removeContents(roomId);
             } catch (RuntimeException e) {
+                failed++;
                 log.error("Finishing the deletion of room {} failed", roomId, e);
             }
         }
+        return failed;
     }
 
     /**

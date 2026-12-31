@@ -86,6 +86,8 @@ class DbExportTest extends IntegrationTest {
                 """);
         assertThat(exportJob.export(Instant.now(), empty.toString())).isNull();
         assertThat(exportKeys()).isEmpty();
+        // One alert for the three failures: the rest are only counted until the interval is over.
+        assertThat(operatorNotices.alerts).extracting(alert -> alert.kind()).containsExactly("db-export");
     }
 
     @Test

@@ -10,10 +10,18 @@
 # the server container.
 name: sharecamera
 
+# Every service keeps at most 100 MB of logs, so they survive without filling the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: sharecamera
       POSTGRES_USER: ${DB_USERNAME:?set DB_USERNAME in the env file}
@@ -31,6 +39,17 @@ services:
     build:
       context: ..
     restart: unless-stopped
+    logging: *logging
+    # Longer than the 30 s the server gives running requests when it stops.
+    stop_grace_period: 40s
+    # BusyBox wget is part of the Alpine runtime image.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # Java start and migrations on a small machine; failures in this time do not count.
+      start_period: 120s
     depends_on:
       db:
         condition: service_healthy
@@ -71,8 +90,10 @@ services:
         EXPO_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
         EXPO_PUBLIC_TERMS_URL: ${TERMS_URL:-}
     restart: unless-stopped
+    logging: *logging
     depends_on:
-      - server
+      server:
+        condition: service_healthy
     environment:
       SITE_HOST: ${SITE_HOST}
     security_opt:

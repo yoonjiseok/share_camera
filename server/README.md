@@ -43,11 +43,16 @@ No secret lives in the repository. Set these in the environment (or a secret sto
 | `STORAGE_REGION` | Signing region (optional, default `auto`, which is what R2 expects) | `auto` |
 | `STORAGE_PUBLIC_ENDPOINT` | Optional. Host put into presigned URLs when clients reach the storage under another address than the server does. Only the local preview needs it | `http://localhost:9000` |
 | `CORS_ALLOWED_ORIGINS` | Optional. Comma-separated origins, other than the API's own, that may call with the cookie. Leave unset when the web page is on the same domain. If set on a deployed server behind a TLS proxy, include the site's own origin too | `https://<OTHER_WEB_HOST>` |
-| `OPERATOR_WEBHOOK_URL` | Optional. Incoming-webhook URL that receives `{"text": "..."}` for every photo report and for a provider disconnect that was given up. Unset = reports are only stored, a given-up disconnect is only logged | `https://<OPERATOR_WEBHOOK_HOST>/<PATH>` |
+| `OPERATOR_WEBHOOK_URL` | Optional. Incoming-webhook URL that receives `{"text": "..."}` for every photo report, for a provider disconnect that was given up and for the alerts under "Operations". Unset = nobody is told (one warning at startup) | `https://<OPERATOR_WEBHOOK_HOST>/<PATH>` |
 | `KAKAO_ADMIN_KEY` | Optional. Kakao app admin key, used to unlink a withdrawing user from the Kakao app. Unset = no Kakao unlink | `<KAKAO_ADMIN_KEY>` |
+| `DB_STATEMENT_TIMEOUT` / `DB_LOCK_TIMEOUT` | Optional. Longest statement / lock wait of the server's database connections (defaults `30s` / `10s`) | `30s` |
 | `DB_EXPORT_ENABLED` | Optional, default `false`. `true` switches the daily database export on (beta only) | `false` |
 
 The server never logs login identifiers, Kakao codes, refresh tokens or presigned URLs.
+
+Without the `local` or `test` profile the server does not start when `JWT_SECRET`, `KAKAO_CLIENT_ID`,
+`INVITE_BASE_URL`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID` or
+`STORAGE_SECRET_ACCESS_KEY` is missing; the error names the variables.
 
 ### Outside services
 
@@ -322,12 +327,18 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | `app.subscription.period-end-slack` / `transition-check-interval` | `1h` / `PT1H` | `APP_SUBSCRIPTION_PERIODENDSLACK` / `APP_SUBSCRIPTION_TRANSITIONCHECKINTERVAL` |
 | `app.auth.unlink.retry-interval` / `give-up-after` (not in `CLAUDE.md`) | `PT1H` / `7d` | `APP_AUTH_UNLINK_RETRYINTERVAL` / `APP_AUTH_UNLINK_GIVEUPAFTER` |
 | `app.backup.cron` / `prefix` / `keep` / `pg-dump-path` (not in `CLAUDE.md`) | `0 30 3 * * *` (KST) / `db-exports/` / `14` / `pg_dump` | `APP_BACKUP_CRON` / `APP_BACKUP_PREFIX` / `APP_BACKUP_KEEP` / `APP_BACKUP_PGDUMPPATH` |
+| `app.alerts.min-interval` (not in `CLAUDE.md`) | `10m` | `APP_ALERTS_MININTERVAL` |
+| `app.health.timeout` (not in `CLAUDE.md`) | `2s` | `APP_HEALTH_TIMEOUT` |
+| `app.storage.api-call-attempt-timeout` / `api-call-timeout` / `long-call-timeout` (not in `CLAUDE.md`) | `20s` / `60s` / `10m` | `APP_STORAGE_APICALLATTEMPTTIMEOUT` / `APP_STORAGE_APICALLTIMEOUT` / `APP_STORAGE_LONGCALLTIMEOUT` |
 | `app.jobs.daily-cron` / `daily-zone` | `0 0 4 * * *` / `Asia/Seoul` | `APP_JOBS_DAILYCRON` / `APP_JOBS_DAILYZONE` |
 | `app.storage.upload-url-ttl` / `view-url-ttl` / `original-url-ttl` | `1h` / `15m` / `5m` | `APP_STORAGE_UPLOADURLTTL` / `APP_STORAGE_VIEWURLTTL` / `APP_STORAGE_ORIGINALURLTTL` |
 
 ## Scheduled jobs
 
-All run inside this server (`app.scheduling.enabled=false` switches them off).
+All run inside this server (`app.scheduling.enabled=false` switches them off), on 4 threads
+(`spring.task.scheduling.pool.size`), so a long one does not hold up the others; one job never overlaps
+itself. The daily removals and the subscription expiry take each photo, gathering or room in its own
+transaction: one that fails is logged with its id, tried again next run, and the rest go on.
 
 | When | Job | Class |
 | --- | --- | --- |
@@ -509,6 +520,36 @@ One machine (`CLAUDE.md`: Amazon Lightsail, Seoul) runs the server and PostgreSQ
 
 The database password is fixed when the volume is first created; changing `DB_PASSWORD` later does not change it
 in PostgreSQL. `docker compose ... down` keeps the volume; `down -v` deletes the database.
+
+## Operations
+
+**Request ids.** Every response has an `X-Request-Id` header and every error body a `requestId`. The
+server writes one line per request (method, route template, status, duration, user id) and puts the id
+in brackets on every line written while handling it. To follow one up, from `server/` on the machine:
+
+```sh
+docker compose --env-file /etc/sharecamera/server.env -f deploy/compose.yaml logs server | grep <id>
+```
+
+A stack trace's further lines do not repeat the id: add `-A 40` to `grep`. Each service keeps at most
+5 files of 20 MB (`docker logs`). Recreating a container (an update) starts its log afresh.
+
+**Health.** `GET /health` answers 200 `{"status":"ok"}`, or 503 `{"status":"down"}` when the database does
+not answer within 2 s. It is public at `https://<DOMAIN>/health` for an outside uptime monitor, and it is
+the container's health check: `web` starts only once `server` is healthy, so a server that cannot start
+also keeps the site from starting. Docker does not restart a container for being unhealthy.
+An alert from inside cannot say that the machine or the server is down; the outside monitor does that.
+
+**Alerts** go to `OPERATOR_WEBHOOK_URL` (put it in the env file and run the compose command again):
+photo reports and given-up unlinks as before; a scheduled job that failed, or items of one that did; a
+failed database export; unhandled server errors. Apart from reports and unlinks, each kind is sent at
+most once per 10 minutes; the next one says how many there were in between (counted in memory). A single
+file that cannot be deleted from the storage or a single unlink that is retried raises none.
+
+**Timeouts.** Database: 30 s per statement, 10 s per lock wait, 10 s for a connection from the pool
+(migrations and `pg_dump` have their own connections without these limits). Storage: 20 s per attempt and
+60 s per call; joining, copying and uploading a file may take 10 minutes. A statement, lock or storage
+timeout is answered with 503 `TEMPORARILY_UNAVAILABLE` and logged as a warning, without an alert.
 
 ## Layout
 

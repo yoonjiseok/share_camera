@@ -17,4 +17,11 @@ public interface OperatorNotifier {
     void reportReceived(ReportNotice notice);
 
     void unlinkGaveUp(UnlinkNotice notice);
+
+    /**
+     * Something broke that a person has to look at. Never throws. Both values are fixed text,
+     * type names or counts: never identifiers, tokens or addresses. Go through
+     * {@link OperatorAlerts}, which keeps a broken job from flooding the webhook.
+     */
+    void alert(String kind, String message);
 }

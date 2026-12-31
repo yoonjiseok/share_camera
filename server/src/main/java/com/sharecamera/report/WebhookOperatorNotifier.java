@@ -3,6 +3,8 @@ package com.sharecamera.report;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
@@ -14,6 +16,7 @@ import org.springframework.web.client.RestClient;
  */
 public class WebhookOperatorNotifier implements OperatorNotifier {
 
+    private static final Logger log = LoggerFactory.getLogger(WebhookOperatorNotifier.class);
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(5);
 
     private final String webhookUrl;
@@ -44,6 +47,16 @@ public class WebhookOperatorNotifier implements OperatorNotifier {
                 + " provider=" + notice.provider()
                 + " attempts=" + notice.attempts()
                 + "\n탈퇴한 사용자의 로그인 제공자 연결을 끊지 못했어요. 제공자 콘솔에서 확인이 필요해요.");
+    }
+
+    @Override
+    public void alert(String kind, String message) {
+        try {
+            post("[알림] " + escape(kind) + "\n" + escape(message));
+        } catch (RuntimeException e) {
+            // Type only: the exception's message holds the webhook URL.
+            log.error("Operator alert '{}' could not be sent: {}", kind, e.getClass().getSimpleName());
+        }
     }
 
     /** Chat tools read {@code <...>} as mentions and links. */
