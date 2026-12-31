@@ -68,3 +68,6 @@ export const VIDEO_COMPLETE_TIMEOUT_MS = 3 * 60_000;
 export const VIDEO_POSTER_TIME_S = 0.1;
 // How long the browser is given to read a video's metadata, and then to draw a frame.
 export const VIDEO_PROBE_TIMEOUT_MS = 20_000;
+
+// How often the QR display page asks for the room's link again.
+export const INVITE_REFRESH_MS = 5 * 60_000;

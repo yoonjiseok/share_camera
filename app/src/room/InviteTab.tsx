@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { api } from '../api';
@@ -12,7 +12,7 @@ import { formatDate } from '../ui/format';
 import { copyLink, shareLink } from '../ui/share';
 import { colors, font, GUTTER, spacing, type } from '../ui/theme';
 import { NewLinkSuggestion } from './NewLinkSuggestion';
-import { qrSize } from './roomScreen';
+import { qrSize, roomQrDisplayPath } from './roomScreen';
 import { useMembers } from './useMembers';
 import { useNewInvite } from './useNewInvite';
 
@@ -79,9 +79,12 @@ export function InviteTab({
           <Section style={{ paddingTop: spacing.lg }}>
             <View style={{ alignItems: 'center', justifyContent: 'center', minHeight: size }}>
               {invite.data ? (
-                <View accessibilityRole="image" accessibilityLabel="초대 QR 코드">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="초대 QR 코드, 크게 띄우기"
+                  onPress={() => router.push(roomQrDisplayPath(roomId))}>
                   <QRCode value={invite.data.url} size={size} color={colors.ink} backgroundColor={colors.surface} />
-                </View>
+                </Pressable>
               ) : invite.isError ? (
                 <View style={{ alignItems: 'center', gap: spacing.md }}>
                   <Text style={[type.caption, { textAlign: 'center' }]}>{serverMessage(invite.error)}</Text>
@@ -91,6 +94,15 @@ export function InviteTab({
                 <ActivityIndicator accessibilityLabel="불러오는 중" size="small" color={colors.grey} />
               )}
             </View>
+            {invite.data && (
+              <Button
+                title="QR만 크게 띄우기"
+                variant="outline"
+                size="md"
+                style={{ marginTop: spacing.sm }}
+                onPress={() => router.push(roomQrDisplayPath(roomId))}
+              />
+            )}
             <View style={{ alignItems: 'center', paddingVertical: spacing.lg }}>
               <Text style={[type.body, { fontFamily: font.medium, fontSize: 18, lineHeight: 27, textAlign: 'center' }]}>
                 카메라로 찍으면 바로 들어와요

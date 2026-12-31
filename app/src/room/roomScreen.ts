@@ -14,6 +14,9 @@ export function parseRoomTab(value: string | string[] | undefined): RoomTab {
 
 export const roomQrPath = (roomId: string) => `/rooms/${roomId}?tab=qr` as const;
 
+// The page that shows nothing but the code, for putting up in front of guests.
+export const roomQrDisplayPath = (roomId: string) => `/rooms/${roomId}/qr` as const;
+
 // The gathering whose photos fill the photos tab, or null when there is none to show: an
 // event room has its one gathering at all times, other rooms the open one.
 export function roomAlbumId(room: Pick<RoomDetail, 'prepaid' | 'openGathering'>): string | null {
@@ -65,7 +68,7 @@ const QR_MAX = 288;
 const QR_MIN = 160;
 // Height taken on the QR tab by everything from the top of the screen to "링크 복사",
 // apart from the code itself.
-const QR_AROUND = 340;
+const QR_AROUND = 394;
 
 // As large as fits without scrolling the buttons off a small phone.
 export function qrSize(width: number, height: number, gutter: number): number {

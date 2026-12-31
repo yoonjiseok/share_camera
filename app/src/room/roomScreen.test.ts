@@ -66,8 +66,8 @@ it('words the row above the photos', () => {
 
 it('sizes the QR code to the phone', () => {
   expect(qrSize(390, 844, 20)).toBe(288);
-  expect(qrSize(375, 667, 20)).toBe(288);
-  expect(qrSize(320, 568, 20)).toBe(228);
+  expect(qrSize(375, 667, 20)).toBe(273);
+  expect(qrSize(320, 568, 20)).toBe(174);
   expect(qrSize(1440, 900, 20)).toBe(288);
   expect(qrSize(320, 400, 20)).toBe(160);
 });

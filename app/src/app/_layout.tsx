@@ -3,7 +3,7 @@ import { NotoSansKR_400Regular } from '@expo-google-fonts/noto-sans-kr/400Regula
 import { NotoSansKR_500Medium } from '@expo-google-fonts/noto-sans-kr/500Medium';
 import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { FontDisplay, useFonts } from 'expo-font';
-import { type ErrorBoundaryProps, Stack } from 'expo-router';
+import { type ErrorBoundaryProps, Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -12,6 +12,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SaveSheet } from '../album/SaveSheet';
 import { isRoomClosed } from '../api/errors';
 import { AuthProvider, useAuth } from '../auth/AuthContext';
+import { isQrDisplayPath } from '../room/qrDisplay';
 import { Button, Centered, EmptyState, ErrorState, Loading } from '../ui/components';
 import { ConfirmHost } from '../ui/ConfirmHost';
 import { KakaoHint } from '../ui/KakaoHint';
@@ -53,6 +54,8 @@ function createQueryClient(): QueryClient {
 
 export default function RootLayout() {
   const [queryClient] = useState(createQueryClient);
+  // The QR display takes the whole window, with nothing around it.
+  const fullWindow = isQrDisplayPath(usePathname());
   // Not waited for: the system font stands in until these arrive (theme.ts).
   useFonts({
     NotoSansKR_400Regular: { uri: NotoSansKR_400Regular, display: FontDisplay.SWAP },
@@ -65,8 +68,8 @@ export default function RootLayout() {
         <AuthProvider>
           <StatusBar style="dark" />
           {/* One column: the whole width of a phone, centred on a desktop. */}
-          <View style={{ flex: 1, width: '100%', maxWidth: PAGE_WIDTH, alignSelf: 'center' }}>
-            <KakaoHint />
+          <View style={{ flex: 1, width: '100%', maxWidth: fullWindow ? undefined : PAGE_WIDTH, alignSelf: 'center' }}>
+            {!fullWindow && <KakaoHint />}
             <RootStack />
           </View>
           <SaveSheet />
@@ -119,6 +122,7 @@ function RootStack() {
       <Stack.Protected guard={ready}>
         <Stack.Screen name="rooms/[roomId]/index" />
         <Stack.Screen name="rooms/[roomId]/invite" />
+        <Stack.Screen name="rooms/[roomId]/qr" />
         <Stack.Screen name="rooms/[roomId]/members" />
         <Stack.Screen name="rooms/[roomId]/manage" />
         <Stack.Screen name="rooms/[roomId]/delete" />
