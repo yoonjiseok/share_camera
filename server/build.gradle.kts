@@ -23,7 +23,7 @@ dependencies {
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
     // Signs and checks our own access JWTs.
-    implementation("com.nimbusds:nimbus-jose-jwt:9.48")
+    implementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
     // Cloudflare R2 through its S3-compatible API (presigned URLs, HEAD, DELETE).
     implementation(platform("software.amazon.awssdk:bom:2.61.7"))
     implementation("software.amazon.awssdk:s3")

@@ -633,7 +633,7 @@ describe('uploads that keep failing', () => {
     expect(reopened.items()).toEqual([]);
   });
 
-  const stoppedEarlier = (errorCode: string, attempts = 8): UploadItem => ({
+  const stopped = (errorCode: string, attempts = 0): UploadItem => ({
     id: 'old',
     userId: 'u1',
     gatheringId: 'g1',
@@ -649,21 +649,20 @@ describe('uploads that keep failing', () => {
     errorCode,
   });
 
-  it.each(['NETWORK', 'UPLOAD_PUT', 'UPLOAD_INCOMPLETE', 'INTERNAL', 'UNKNOWN', '502', 'undefined'])(
-    'are put back in line when an earlier version had given up on them (%s)',
-    async (errorCode) => {
-      const store = memoryStore();
-      store.items.set('old', stoppedEarlier(errorCode));
-      store.files.set('o', 'a');
-      const { queue, calls, signIn, items } = setup(store);
-      await signIn();
-      expect(items()).toMatchObject([{ status: 'queued', attempts: 0 }]);
-      await queue.drain();
+  it('simply retry an old stored item with a high try count', async () => {
+    const store = memoryStore();
+    store.items.set('old', { ...stopped('NETWORK', 40), status: 'queued', nextAttemptAt: 1_000_000 });
+    store.files.set('o', 'a');
+    const { queue, state, signIn, items, advance } = setup(store);
+    state.startError = fail(503, 'INTERNAL');
+    await signIn();
+    await queue.drain();
+    expect(items()).toMatchObject([{ status: 'queued', attempts: 41 }]);
 
-      expect(calls.complete).toEqual(['p-a']);
-      expect(items()).toEqual([]);
-    },
-  );
+    state.startError = null;
+    await advance(MAX_WAIT);
+    expect(items()).toEqual([]);
+  });
 
   it.each([
     ['FORBIDDEN', 0],
@@ -674,7 +673,7 @@ describe('uploads that keep failing', () => {
     ['UNKNOWN', 0],
   ])('leave a refusal (%s) failed when the page is opened again', async (errorCode, attempts) => {
     const store = memoryStore();
-    store.items.set('old', stoppedEarlier(errorCode, attempts));
+    store.items.set('old', stopped(errorCode, attempts));
     store.files.set('o', 'a');
     const { queue, calls, signIn, items } = setup(store);
     await signIn();

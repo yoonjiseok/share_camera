@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -166,6 +167,7 @@ public class PhotoService {
     private final AppProperties.Prepaid prepaidConfig;
     private final AppProperties.Video videoConfig;
     private final VideoCaps videoCaps;
+    private final Set<UUID> completingVideos = ConcurrentHashMap.newKeySet();
 
     public PhotoService(
             JdbcClient jdbc,
@@ -291,17 +293,24 @@ public class PhotoService {
                 .update();
     }
 
-    /** Unfinished uploads hold files nobody sees, so there are only so many at once. */
+    /**
+     * Unfinished uploads hold files nobody sees, so there are only so many at once. Those of one
+     * uploader all count. Towards the room's limit only those of current members that are recent
+     * count, so that uploads nobody is going to finish cannot shut the others out.
+     */
     void requirePendingPlace(UUID uploaderId, UUID roomId) {
         record Pending(int mine, int room) {}
         Pending pending = jdbc.sql("""
                         SELECT (SELECT count(*) FROM photos
                                  WHERE uploader_id = :uploaderId AND status = 'pending') AS mine,
-                               (SELECT count(*) FROM photos
-                                 WHERE room_id = :roomId AND status = 'pending') AS room
+                               (SELECT count(*) FROM photos p
+                                  JOIN room_members m ON m.room_id = p.room_id AND m.user_id = p.uploader_id
+                                 WHERE p.room_id = :roomId AND p.status = 'pending' AND m.left_at IS NULL
+                                   AND p.created_at > :countedSince) AS room
                         """)
                 .param("uploaderId", uploaderId)
                 .param("roomId", roomId)
+                .param("countedSince", Db.ts(Db.now().minus(limits.pendingCountedFor())))
                 .query((rs, n) -> new Pending(rs.getInt("mine"), rs.getInt("room")))
                 .single();
         if (pending.mine() >= limits.maxPendingPerUploader() || pending.room() >= limits.maxPendingPerRoom()) {
@@ -349,10 +358,29 @@ public class PhotoService {
      * under the gathering's row lock. Idempotent.
      */
     public PhotoResponse complete(UUID userId, UUID photoId) {
+        rateLimiter.uploadComplete(userId);
         PhotoRow photo = findOwnForCompletion(photoId, userId);
         if (photo.ready()) {
             return toResponse(photo, userId);
         }
+        if (!photo.video()) {
+            return completePending(userId, photo);
+        }
+        // A video is up to 1 GiB to copy: one completion of it at a time (there is one server).
+        // The browser tries again after RATE_LIMITED.
+        if (!completingVideos.add(photoId)) {
+            throw new ApiException(ErrorCode.RATE_LIMITED, "동영상을 마무리하는 중이에요. 잠시 후 다시 시도해 주세요.");
+        }
+        try {
+            // Read again: the completion that was under way may just have finished.
+            PhotoRow current = findOwnForCompletion(photoId, userId);
+            return current.ready() ? toResponse(current, userId) : completePending(userId, current);
+        } finally {
+            completingVideos.remove(photoId);
+        }
+    }
+
+    private PhotoResponse completePending(UUID userId, PhotoRow photo) {
         RoomPlans.Terms terms = plans.terms(photo.roomId());
         if (photo.video() && !terms.prepaid()) {
             // The payment was refunded meanwhile.
@@ -374,7 +402,7 @@ public class PhotoService {
         if (refused != null && refused.isPresent()) {
             throw refusal(refused.get(), photo.roomId());
         }
-        return toResponse(findOwnForCompletion(photoId, userId), userId);
+        return toResponse(findOwnForCompletion(photo.id(), userId), userId);
     }
 
     /**

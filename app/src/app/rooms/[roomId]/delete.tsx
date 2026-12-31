@@ -5,10 +5,11 @@ import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import { api } from '../../../api';
 import { ApiError, errorMessage, isRoomClosed, isRoomDeleted, serverMessage } from '../../../api/errors';
-import type { Gathering, Room } from '../../../api/types';
+import type { Gathering } from '../../../api/types';
 import { ROOM_NAME_MAX_LENGTH } from '../../../constants';
 import { useCancelSubscription } from '../../../plan/useCancelSubscription';
 import { deletionView, nameMatches, roomPhotoTotal } from '../../../room/deletion';
+import { dropFromRoomList, removeRoomQueries } from '../../../room/forgetRoom';
 import { RoomClosed } from '../../../room/RoomClosed';
 import { Alert } from '../../../ui/alert';
 import { Button, EmptyState, ErrorState, Header, Loading, Screen, styles } from '../../../ui/components';
@@ -68,15 +69,12 @@ export default function DeleteRoomScreen() {
       const shooting = rapidShoot.getSnapshot();
       if (shooting && gatheringIds.has(shooting.gatheringId)) rapidShoot.dismiss();
 
-      queryClient.setQueryData<{ rooms: Room[] }>(['rooms'], (data) =>
-        data ? { rooms: data.rooms.filter((other) => other.id !== roomId) } : data,
-      );
+      dropFromRoomList(queryClient, roomId);
       for (const key of ['rooms', 'payments', 'mySubscriptions']) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
       const own = new Set([roomId, ...gatheringIds]);
-      forget.current = () =>
-        queryClient.removeQueries({ predicate: (query) => own.has(query.queryKey[1] as string) });
+      forget.current = () => removeRoomQueries(queryClient, own);
       if (!mounted.current) forget.current();
 
       router.dismissTo('/');

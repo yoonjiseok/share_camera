@@ -149,12 +149,6 @@ export function isPermanentFailure(error: unknown): boolean {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 
-// Earlier versions gave up after eight transient failures. Those items go back in line.
-const LEGACY_TRIES = 8;
-const TRANSIENT_CODE = /^(NETWORK|UPLOAD_PUT|UPLOAD_INCOMPLETE|INTERNAL|UNKNOWN|UNAUTHORIZED|RATE_LIMITED|undefined|408|5\d\d)$/;
-const gaveUpEarlier = (item: UploadItem) =>
-  item.status === 'failed' && item.attempts >= LEGACY_TRIES && TRANSIENT_CODE.test(item.errorCode ?? '');
-
 const DROP_REASONS: Record<string, DroppedPhoto['reason']> = {
   GATHERING_CLOSED: 'window',
   DECODE: 'decode',
@@ -464,15 +458,7 @@ export function createUploadQueue(deps: QueueDeps) {
       cancelTimer = null;
       // The page was opened again: nothing waits out an old delay.
       for (const item of await refresh()) {
-        if (gaveUpEarlier(item)) {
-          await deps.storage.updateItem(item.id, {
-            status: 'queued',
-            attempts: 0,
-            nextAttemptAt: 0,
-            errorCode: undefined,
-            errorMessage: undefined,
-          });
-        } else if (item.status === 'queued' && item.nextAttemptAt > 0) {
+        if (item.status === 'queued' && item.nextAttemptAt > 0) {
           await deps.storage.updateItem(item.id, { nextAttemptAt: 0 });
         }
       }
@@ -590,5 +576,3 @@ export function createUploadQueue(deps: QueueDeps) {
     getSnapshot: (): QueueSnapshot => snapshot,
   };
 }
-
-export type UploadQueue = ReturnType<typeof createUploadQueue>;

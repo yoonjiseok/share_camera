@@ -133,6 +133,7 @@ public record AppProperties(
             Duration freeRetention,
             Duration deletionNotice,
             Duration pendingRetention,
+            Duration pendingCountedFor,
             int approachingAt,
             int maxPendingPerUploader,
             int maxPendingPerRoom) {}
@@ -173,7 +174,13 @@ public record AppProperties(
      *     client's address to X-Forwarded-For
      */
     public record RateLimit(
-            boolean trustedProxy, Rule guestJoin, Rule kakaoLogin, Rule uploadStart, Rule report, Rule uploadParts) {}
+            boolean trustedProxy,
+            Rule guestJoin,
+            Rule kakaoLogin,
+            Rule uploadStart,
+            Rule report,
+            Rule uploadParts,
+            Rule uploadComplete) {}
 
     /** At most {@code max} calls per key in each window. */
     public record Rule(int max, Duration window) {}

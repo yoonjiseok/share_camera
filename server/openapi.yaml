@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: sharecamera API
-  version: 0.13.0
+  version: 0.13.1
   description: >
     Participants without login, Kakao login and link, rooms, invite links, gatherings,
     photos, hearts, reports, blocks and room plans. A room is `free`, `prepaid` (one event)
@@ -744,7 +744,9 @@ paths:
     post:
       operationId: leaveRoom
       summary: >
-        Leave the room. The room's plan stays, also when the payer leaves.
+        Leave the room. The room's plan stays, also when the payer leaves. The caller's photos
+        stay; uploads into this room that were never completed are taken out (completing one
+        later answers `PHOTO_REMOVED`).
       responses:
         '204':
           description: Left the room.
@@ -1224,6 +1226,14 @@ paths:
             creator, a clean-up job or a refusal at completion. Do not start it again unless
             the person asks. A row that does not exist at all is `NOT_FOUND`, as is someone
             else's removed photo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: >
+            Too many completions in a short time, or this video is being completed by an earlier
+            call (`RATE_LIMITED`). Try again shortly.
           content:
             application/json:
               schema:
@@ -3071,7 +3081,9 @@ components:
         roomBytesUsed:
           type: integer
           format: int64
-          description: Video bytes of everyone in the room, unfinished uploads included.
+          description: >
+            Video bytes of everyone in the room. Unfinished uploads are included only while their
+            uploader is a member and for a while after their start (2 hours).
         partSize:
           type: integer
 

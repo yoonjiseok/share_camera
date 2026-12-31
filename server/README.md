@@ -215,10 +215,13 @@ Server side:
 
 - The multipart upload is made on the staging key. Completion lists the parts, checks every number and
   length, joins them, checks size and type, copies to `photos/...` and decides the caps under the room lock.
-- An unfinished upload that is given up (7-day pending purge, removal, kick, withdrawal, refusal) is queued
+- An unfinished upload that is given up (7-day pending purge, removal, kick, leaving the room, withdrawal, refusal) is queued
   in `storage_deletions` with its `upload_id`; the hourly job aborts it and retries until it succeeds. A new
-  upload is queued the moment it is made and unqueued when a row holds it.
-- Caps count unfinished uploads at start, only ready videos at completion. They are apart from the photo caps;
+  upload is queued the moment it is made and unqueued when a row holds it; one that no row took is only
+  aborted, the object at its key is left alone (it may be another upload's file).
+- Caps count unfinished uploads at start, only ready videos at completion. Towards the room's bytes only
+  unfinished videos of current members, started within `pending-counted-for`, count.
+- One completion of a video runs at a time; another one meanwhile answers 429 `RATE_LIMITED`. They are apart from the photo caps;
   album and gathering counts include videos.
 
 To check on the real Cloudflare R2 (tests use MinIO): the bucket CORS rule for part `PUT`s; that a signed
@@ -267,6 +270,7 @@ Fixed windows in memory (one server). Over the limit: 429 `RATE_LIMITED`.
 | `upload-start.max` / `window` | 600 / 10m | participant |
 | `report.max` / `window` | 10 / 10m | participant |
 | `upload-parts.max` / `window` | 1200 / 10m | participant (part addresses and part list of videos) |
+| `upload-complete.max` / `window` | 600 / 10m | participant (completing a photo or video) |
 | `trusted-proxy` | `false` | `true`: the client address is the last `X-Forwarded-For` entry. Only behind our own reverse proxy, which must append it |
 
 ## Tunable values
@@ -278,6 +282,7 @@ Each can be overridden with an environment variable through Spring's relaxed bin
 | --- | --- | --- |
 | `app.auth.refresh-reuse-grace` | `10s` | `APP_AUTH_REFRESHREUSEGRACE` |
 | `app.limit.max-pending-per-uploader` / `max-pending-per-room` | `100` / `1000` | `APP_LIMIT_MAXPENDINGPERUPLOADER` / `APP_LIMIT_MAXPENDINGPERROOM` |
+| `app.limit.pending-counted-for` (an unfinished upload counts towards the room's limits this long, and only while its uploader is a member; not in `CLAUDE.md`) | `2h` | `APP_LIMIT_PENDINGCOUNTEDFOR` |
 | `app.storage.max-original-bytes` / `max-thumb-bytes` / `max-preview-bytes` | `52428800` / `1048576` / `5242880` | `APP_STORAGE_MAXORIGINALBYTES` / `APP_STORAGE_MAXTHUMBBYTES` / `APP_STORAGE_MAXPREVIEWBYTES` |
 | `app.jobs.history-retention` (dead refresh tokens, finished file deletions) | `30d` | `APP_JOBS_HISTORYRETENTION` |
 | `app.http.max-body-bytes` | `65536` | `APP_HTTP_MAXBODYBYTES` |

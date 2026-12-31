@@ -446,7 +446,30 @@ function heifMetadataItems(bytes: Uint8Array): HeifItem[] | null {
   }
 }
 
+// An image sequence keeps a movie box, which can carry a location the item tables do not
+// list. Looked for up to a second `ftyp`: that is an appended video, which
+// stripAppendedVideo wipes. The type is read before the size is trusted.
+function hasMovieBox(bytes: Uint8Array): boolean {
+  const view = viewOf(bytes);
+  for (let at = 0; at + 8 <= bytes.length; ) {
+    const type = ascii(bytes, at + 4, at + 8);
+    if (type === 'moov') return true;
+    if (type === 'ftyp' && at > 0) return false;
+    let size = view.getUint32(at);
+    let header = 8;
+    if (size === 1 && at + 16 <= bytes.length) {
+      size = view.getUint32(at + 8) * 2 ** 32 + view.getUint32(at + 12);
+      header = 16;
+    }
+    // Also a box that runs to the end of the file (size 0): nothing follows it.
+    if (size < header) return false;
+    at += size;
+  }
+  return false;
+}
+
 function stripHeif(bytes: Uint8Array, inspected: Inspected): GpsRemoval {
+  if (hasMovieBox(bytes)) return { ok: false, removed: false };
   const items = heifMetadataItems(bytes);
   if (!items) return { ok: false, removed: false };
   let removed = false;

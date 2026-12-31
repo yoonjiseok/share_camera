@@ -9,6 +9,7 @@ import com.sharecamera.config.AppProperties;
 import com.sharecamera.gathering.GatheringResponse;
 import com.sharecamera.gathering.GatheringStarts;
 import com.sharecamera.payment.Payments;
+import com.sharecamera.photo.PhotoRemover;
 import com.sharecamera.plan.RoomPlans;
 import com.sharecamera.plan.VideoCaps;
 import com.sharecamera.user.UserService;
@@ -64,6 +65,7 @@ public class RoomService {
 
     private final JdbcClient jdbc;
     private final UserService userService;
+    private final PhotoRemover photoRemover;
     private final RoomPlans plans;
     private final GatheringStarts gatheringStarts;
     private final Payments payments;
@@ -75,6 +77,7 @@ public class RoomService {
     private final AppProperties.Video videoConfig;
 
     public RoomService(
+            PhotoRemover photoRemover,
             JdbcClient jdbc,
             UserService userService,
             RoomPlans plans,
@@ -88,6 +91,7 @@ public class RoomService {
         this.gatheringStarts = gatheringStarts;
         this.jdbc = jdbc;
         this.userService = userService;
+        this.photoRemover = photoRemover;
         this.plans = plans;
         this.limits = properties.limit();
         this.prepaidConfig = properties.prepaid();
@@ -427,10 +431,17 @@ public class RoomService {
 
     /**
      * Leaving keeps the row and records left_at (CLAUDE.md "방 나가기"). The room's plan stays,
-     * also when the one who pays leaves.
+     * also when the one who pays leaves. Uploads not completed are taken out; photos stay.
      */
     @Transactional
     public void leave(UUID userId, UUID roomId) {
+        // User, room, membership, gathering: the order everywhere. A completion holds the room
+        // lock too: either its photo is ready before this, or it sees the leave.
+        userService.lockActive(userId);
+        jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR NO KEY UPDATE")
+                .param("id", roomId)
+                .query()
+                .listOfRows();
         requireMember(roomId, userId);
         jdbc.sql("""
                         UPDATE room_members SET left_at = :now
@@ -440,6 +451,7 @@ public class RoomService {
                 .param("roomId", roomId)
                 .param("userId", userId)
                 .update();
+        photoRemover.removeUnfinishedOfLeaver(userId, roomId, Db.now());
     }
 
     /**

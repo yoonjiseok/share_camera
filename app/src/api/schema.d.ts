@@ -365,7 +365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leave the room. The room's plan stays, also when the payer leaves. */
+        /** Leave the room. The room's plan stays, also when the payer leaves. The caller's photos stay; uploads into this room that were never completed are taken out (completing one later answers `PHOTO_REMOVED`). */
         post: operations["leaveRoom"];
         delete?: never;
         options?: never;
@@ -1495,7 +1495,7 @@ export interface components {
             roomBytesLimit: number;
             /**
              * Format: int64
-             * @description Video bytes of everyone in the room, unfinished uploads included.
+             * @description Video bytes of everyone in the room. Unfinished uploads are included only while their uploader is a member and for a while after their start (2 hours).
              */
             roomBytesUsed: number;
             partSize: number;
@@ -2912,6 +2912,15 @@ export interface operations {
             };
             /** @description The caller's photo was taken out (`PHOTO_REMOVED`): by the uploader, the room's creator, a clean-up job or a refusal at completion. Do not start it again unless the person asks. A row that does not exist at all is `NOT_FOUND`, as is someone else's removed photo. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many completions in a short time, or this video is being completed by an earlier call (`RATE_LIMITED`). Try again shortly. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

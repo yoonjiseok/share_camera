@@ -1,8 +1,10 @@
 package com.sharecamera.plan;
 
 import com.sharecamera.common.ApiException;
+import com.sharecamera.common.Db;
 import com.sharecamera.common.ErrorCode;
 import com.sharecamera.config.AppProperties;
+import java.time.Duration;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -20,24 +22,33 @@ public class VideoCaps {
 
     private final JdbcClient jdbc;
     private final AppProperties.Video config;
+    private final Duration pendingCountedFor;
 
     public VideoCaps(JdbcClient jdbc, AppProperties properties) {
         this.jdbc = jdbc;
         this.config = properties.video();
+        this.pendingCountedFor = properties.limit().pendingCountedFor();
     }
 
     /**
      * @param except a row left out of the count (the one being decided on), or null
-     * @param withPending also uploads under way, with the size they declared
+     * @param withPending also uploads under way, with the size they declared: all of the
+     *     uploader's in {@code mine}; in {@code roomBytes} only the recent ones of current members.
+     *     A video left out here is still held to the caps when it completes.
      */
     public Usage usage(UUID roomId, UUID uploaderId, UUID except, boolean withPending) {
         return jdbc.sql("""
-                        SELECT count(*) FILTER (WHERE uploader_id = :uploaderId) AS mine,
-                               COALESCE(sum(byte_size), 0) AS room_bytes
-                          FROM photos
-                         WHERE room_id = :roomId AND media_type = 'video' AND id IS DISTINCT FROM :except
-                           AND (status = 'ready' OR (status = 'pending' AND :withPending))
+                        SELECT count(*) FILTER (WHERE p.uploader_id = :uploaderId) AS mine,
+                               COALESCE(sum(p.byte_size) FILTER (WHERE p.status = 'ready'
+                                   OR (p.created_at > :countedSince AND EXISTS (
+                                           SELECT 1 FROM room_members m
+                                            WHERE m.room_id = p.room_id AND m.user_id = p.uploader_id
+                                              AND m.left_at IS NULL))), 0) AS room_bytes
+                          FROM photos p
+                         WHERE p.room_id = :roomId AND p.media_type = 'video' AND p.id IS DISTINCT FROM :except
+                           AND (p.status = 'ready' OR (p.status = 'pending' AND :withPending))
                         """)
+                .param("countedSince", Db.ts(Db.now().minus(pendingCountedFor)))
                 .param("uploaderId", uploaderId)
                 .param("roomId", roomId)
                 .param("except", except, java.sql.Types.OTHER)

@@ -3,11 +3,12 @@ import { useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
-import type { Gathering, Room } from '../api/types';
+import type { Gathering } from '../api/types';
 import { Button, EmptyState, Screen } from '../ui/components';
 import { spacing } from '../ui/theme';
 import { uploadQueue } from '../upload';
 import { UploadNotice } from '../upload/UploadNotice';
+import { dropFromRoomList, removeRoomQueries } from './forgetRoom';
 
 // Shown by every screen of a room the server refuses: the participant was kicked (or left),
 // or the room's creator deleted it. The room leaves the list and the caches.
@@ -24,9 +25,7 @@ export function RoomClosed({
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    queryClient.setQueryData<{ rooms: Room[] }>(['rooms'], (data) =>
-      data ? { rooms: data.rooms.filter((room) => room.id !== roomId) } : data,
-    );
+    dropFromRoomList(queryClient, roomId);
     void queryClient.invalidateQueries({ queryKey: ['rooms'] });
     // Waiting uploads are tried now, refused, and stop.
     void uploadQueue.wake();
@@ -34,8 +33,7 @@ export function RoomClosed({
     return () => {
       const list = queryClient.getQueryData<{ gatherings: Gathering[] }>(['gatherings', roomId]);
       const own = new Set([roomId, gatheringId, ...(list?.gatherings ?? []).map((item) => item.id)]);
-      own.delete(undefined);
-      queryClient.removeQueries({ predicate: (query) => own.has(query.queryKey[1] as string | undefined) });
+      removeRoomQueries(queryClient, own);
     };
   }, [queryClient, roomId, gatheringId]);
 

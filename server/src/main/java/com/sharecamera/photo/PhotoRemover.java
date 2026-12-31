@@ -31,6 +31,7 @@ public class PhotoRemover {
     public static final String REASON_UPLOADER_REMOVED = "uploader_removed";
     public static final String REASON_CREATOR_REMOVED = "creator_removed";
     public static final String REASON_KICKED = "kicked";
+    public static final String REASON_LEFT_ROOM = "left_room";
     public static final String REASON_WITHDRAWN = "withdrawn";
     public static final String REASON_LOCK_EXPIRED = "lock_expired";
     public static final String REASON_FREE_RETENTION = "free_retention";
@@ -143,6 +144,33 @@ public class PhotoRemover {
     @Transactional
     public boolean removeMergedDuplicate(UUID photoId, UUID uploaderId, Instant now) {
         return removeIf(photoId, REASON_MERGED_DUPLICATE, null, now, target -> target.uploaderId().equals(uploaderId));
+    }
+
+    /**
+     * Someone left a room: their uploads there that were never completed go, as at a kick. Their
+     * ready photos stay (CLAUDE.md "방 나가기"). The caller holds the user and room rows.
+     */
+    @Transactional
+    public void removeUnfinishedOfLeaver(UUID uploaderId, UUID roomId, Instant now) {
+        List<UUID> photoIds = jdbc.sql("""
+                        SELECT id FROM photos
+                         WHERE room_id = :roomId AND uploader_id = :uploaderId AND status = 'pending'
+                         ORDER BY gathering_id, id
+                        """)
+                .param("roomId", roomId)
+                .param("uploaderId", uploaderId)
+                .query((rs, n) -> Db.uuid(rs, "id"))
+                .list();
+        for (UUID photoId : photoIds) {
+            removeIf(
+                    photoId,
+                    REASON_LEFT_ROOM,
+                    uploaderId,
+                    now,
+                    target -> target.status().equals("pending")
+                            && target.roomId().equals(roomId)
+                            && target.uploaderId().equals(uploaderId));
+        }
     }
 
     /** Withdrawal (CLAUDE.md "탈퇴"): every photo the user uploaded, in every room, pending ones included. */

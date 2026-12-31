@@ -15,6 +15,7 @@ import org.springframework.http.MediaType;
     "app.rate-limit.guest-join.max=2",
     "app.rate-limit.upload-start.max=2",
     "app.rate-limit.report.max=2",
+    "app.rate-limit.upload-complete.max=3",
     "app.rate-limit.kakao-login.max=5"
 })
 class RateLimitTest extends IntegrationTest {
@@ -52,6 +53,25 @@ class RateLimitTest extends IntegrationTest {
         assertThat(post("/v1/reports", friend.accessToken(), report).status()).isEqualTo(204);
         assertThat(post("/v1/reports", friend.accessToken(), report).status()).isEqualTo(204);
         assertError(post("/v1/reports", friend.accessToken(), report), 429, "RATE_LIMITED");
+    }
+
+    @Test
+    void completionIsLimitedPerUser() throws Exception {
+        Session owner = newUser("방장");
+        String roomId = createRoom(owner, "우리 방");
+        Session friend = newUser("친구");
+        join(friend, roomId, owner);
+        String gatheringId = startGathering(owner, roomId);
+
+        String photo = uploadPhoto(owner, gatheringId).get("id").asText();
+        String path = "/v1/photos/" + photo + "/complete";
+        assertThat(post(path, owner.accessToken(), null).status()).isEqualTo(200);
+        assertThat(post(path, owner.accessToken(), null).status()).isEqualTo(200);
+        assertError(post(path, owner.accessToken(), null), 429, "RATE_LIMITED");
+        uploadPhoto(friend, gatheringId);
+
+        clock.set(clock.instant().plus(Duration.ofMinutes(11)));
+        assertThat(post(path, owner.accessToken(), null).status()).isEqualTo(200);
     }
 
     private int joins;

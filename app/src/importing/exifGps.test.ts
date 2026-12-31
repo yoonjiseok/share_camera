@@ -221,6 +221,43 @@ describe('video appended to a photo', () => {
   });
 });
 
+describe('HEIF with a movie box', () => {
+  const u32 = (value: number) => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+  const box = (type: string, ...body: number[]) => [...u32(8 + body.length), ...text(type), ...body];
+  const ftyp = (brand: string) => box('ftyp', ...text(brand), 0, 0, 0, 0);
+  // A still picture: empty item tables, then the picture data.
+  const still = (brand: string) => [
+    ...ftyp(brand),
+    ...box('meta', 0, 0, 0, 0, ...box('iinf', 0, 0, 0, 0, 0, 0), ...box('iloc', 0, 0, 0, 0, 0x44, 0, 0, 0)),
+    ...box('mdat', 1, 2, 3, 4),
+  ];
+  const location = text('+37.5665+126.9780/');
+  const coordinates = box('udta', ...box('\xa9xyz', 0, location.length, 0x15, 0xc7, ...location));
+  const run = (bytes: number[]) => removeGpsMetadata(new Uint8Array(bytes));
+
+  it('passes a plain still picture', () => {
+    expect(run(still('heic'))).toEqual({ ok: true, removed: false });
+  });
+
+  it.each(['msf1', 'hevc', 'hevx', 'heic'])('refuses an image sequence (%s) with coordinates in moov', (brand) => {
+    expect(run([...still(brand), ...box('moov', ...coordinates)]).ok).toBe(false);
+  });
+
+  it('refuses any top-level moov, also before meta, 64-bit, open-ended or truncated', () => {
+    const [head, rest] = [still('msf1').slice(0, 16), still('msf1').slice(16)];
+    expect(run([...head, ...box('moov'), ...rest]).ok).toBe(false);
+    expect(run([...still('msf1'), ...u32(1), ...text('moov'), ...u32(0), ...u32(16)]).ok).toBe(false);
+    expect(run([...still('msf1'), ...u32(0), ...text('moov'), ...coordinates]).ok).toBe(false);
+    expect(run([...still('msf1'), ...u32(5000), ...text('moov')]).ok).toBe(false);
+  });
+
+  it('still wipes the location of a video appended to the picture, moov and all', () => {
+    const bytes = new Uint8Array([...still('heic'), ...ftyp('mp42'), ...box('moov', ...coordinates)]);
+    expect(removeGpsMetadata(bytes)).toEqual({ ok: true, removed: true });
+    expect(Buffer.from(bytes).includes('+37.5665')).toBe(false);
+  });
+});
+
 describe('formats', () => {
   it('recognises the accepted image formats by their content', () => {
     expect(detectFormat(fixture('gps.jpg'))).toBe('jpeg');

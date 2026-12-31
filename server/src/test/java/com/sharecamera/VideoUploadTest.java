@@ -21,10 +21,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
 
 /**
@@ -60,6 +64,9 @@ class VideoUploadTest extends IntegrationTest {
 
     @Autowired
     StorageDeletionJob deletionJob;
+
+    @Autowired
+    TransactionTemplate tx;
 
     private record Room(Session owner, String roomId, String gatheringId) {}
 
@@ -515,6 +522,158 @@ class VideoUploadTest extends IntegrationTest {
 
         assertError(complete(owner, photoId), 409, "VIDEO_NOT_ALLOWED");
         assertThat(photoStatus(photoId)).isEqualTo("removed");
+    }
+
+    // ---- uploads that are never finished
+
+    @Test
+    void leavingReleasesTheBytesOfUnfinishedVideosAndAbortsThem() throws Exception {
+        Room room = prepaidRoom("small");
+        seedVideos(room.gatheringId(), room.owner(), 1, SMALL_ROOM - 1000);
+        Session guest = newGuest("하객", room.roomId(), room.owner());
+        String photoId = uploadVideoParts(guest, room.gatheringId(), 1000);
+        String key = (String) photoRow(photoId).get("original_key");
+        String uploadId = (String) photoRow(photoId).get("upload_id");
+        assertError(startVideo(room.owner(), room.gatheringId(), newHash(), 1000), 409, "VIDEO_ROOM_CAP");
+
+        assertThat(post("/v1/rooms/" + room.roomId() + "/leave", guest.accessToken(), null).status())
+                .isEqualTo(204);
+
+        assertThat(photoStatus(photoId)).isEqualTo("removed");
+        deletionJob.deleteDue(Instant.now().plus(Duration.ofHours(2)));
+        assertAborted(key, uploadId);
+        assertThat(startVideo(room.owner(), room.gatheringId(), newHash(), 1000).status())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void aStaleUnfinishedVideoHoldsNoBytesAndIsJudgedWhenItCompletes() throws Exception {
+        Room room = prepaidRoom("small");
+        seedVideos(room.gatheringId(), room.owner(), 1, SMALL_ROOM - 1500);
+        Session guest = newGuest("하객", room.roomId(), room.owner());
+        String stale = uploadVideoParts(guest, room.gatheringId(), 1000);
+        assertError(startVideo(room.owner(), room.gatheringId(), newHash(), 1000), 409, "VIDEO_ROOM_CAP");
+
+        jdbc.sql("UPDATE photos SET created_at = now() - interval '3 hours' WHERE id = :id")
+                .param("id", UUID.fromString(stale))
+                .update();
+        assertThat(room(room.owner(), room.roomId()).get("video").get("roomBytesUsed").asLong())
+                .isEqualTo(SMALL_ROOM - 1500);
+        uploadVideo(room.owner(), room.gatheringId(), 1000);
+
+        assertError(complete(guest, stale), 409, "VIDEO_ROOM_CAP");
+        assertThat(photoStatus(stale)).isEqualTo("removed");
+        assertThat(jdbc.sql("""
+                        SELECT sum(byte_size) FROM photos
+                         WHERE room_id = :id AND media_type = 'video' AND status = 'ready'
+                        """)
+                        .param("id", UUID.fromString(room.roomId()))
+                        .query(Long.class)
+                        .single())
+                .isLessThanOrEqualTo(SMALL_ROOM);
+    }
+
+    @Test
+    void theReplacementThatLosesARaceNeverDeletesTheWinnersFile() throws Exception {
+        Room room = prepaidRoom("small");
+        Session owner = room.owner();
+        String hash = newHash();
+        Response first = startVideo(owner, room.gatheringId(), hash, 1000);
+        String photoId = started(first);
+        putPosters(first.body().get("upload"));
+        String key = (String) photoRow(photoId).get("original_key");
+        String lost = (String) photoRow(photoId).get("upload_id");
+        S3.abortMultipartUpload(b -> b.bucket(BUCKET).key(key).uploadId(lost));
+
+        // Both find the upload lost and make a replacement before either can take the room lock.
+        List<CompletableFuture<Response>> starts = new ArrayList<>();
+        tx.executeWithoutResult(status -> {
+            jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR UPDATE")
+                    .param("id", UUID.fromString(room.roomId()))
+                    .query()
+                    .listOfRows();
+            for (int i = 0; i < 2; i++) {
+                starts.add(inThread(() -> startVideo(owner, room.gatheringId(), hash, 1000)));
+            }
+            for (int i = 0; i < 500 && waiting() < 2; i++) {
+                HardeningSupport.sleep(10);
+            }
+            assertThat(waiting()).isEqualTo(2);
+        });
+        for (CompletableFuture<Response> start : starts) {
+            assertThat(start.get(30, TimeUnit.SECONDS).status()).isEqualTo(200);
+        }
+        assertThat(S3.listMultipartUploads(b -> b.bucket(BUCKET).prefix(key)).uploads())
+                .hasSize(2);
+
+        JsonNode url = partUrls(owner, photoId, 1).body().get("parts").get(0);
+        assertThat(putPart(url, bytes(1000))).isEqualTo(200);
+        String winner = (String) photoRow(photoId).get("upload_id");
+        // The winner's file is joined, and the hourly job runs before the photo is complete.
+        var parts = S3.listParts(b -> b.bucket(BUCKET).key(key).uploadId(winner)).parts();
+        S3.completeMultipartUpload(b -> b.bucket(BUCKET)
+                .key(key)
+                .uploadId(winner)
+                .multipartUpload(m -> m.parts(parts.stream()
+                        .map(p -> software.amazon.awssdk.services.s3.model.CompletedPart.builder()
+                                .partNumber(p.partNumber())
+                                .eTag(p.eTag())
+                                .build())
+                        .toList())));
+        deletionJob.deleteDue(Instant.now().plus(Duration.ofHours(2)));
+
+        assertThat(objectExists(key)).isTrue();
+        assertThat(S3.listMultipartUploads(b -> b.bucket(BUCKET).prefix(key)).uploads())
+                .isEmpty();
+        assertThat(complete(owner, photoId).status()).isEqualTo(200);
+    }
+
+    @Test
+    void aSecondCompletionOfAVideoDoesNotCopyItWhileTheFirstRuns() throws Exception {
+        Room room = prepaidRoom("small");
+        Session owner = room.owner();
+        String photoId = uploadVideoParts(owner, room.gatheringId(), 1000);
+
+        List<CompletableFuture<Response>> completions = new ArrayList<>();
+        tx.executeWithoutResult(status -> {
+            jdbc.sql("SELECT id FROM rooms WHERE id = :id FOR UPDATE")
+                    .param("id", UUID.fromString(room.roomId()))
+                    .query()
+                    .listOfRows();
+            completions.add(inThread(() -> complete(owner, photoId)));
+            for (int i = 0; i < 500 && waiting() < 1; i++) {
+                HardeningSupport.sleep(10);
+            }
+            assertThat(waiting()).isEqualTo(1);
+            // Answered while the first one still waits for the room.
+            try {
+                assertError(
+                        inThread(() -> complete(owner, photoId)).get(10, TimeUnit.SECONDS), 429, "RATE_LIMITED");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertThat(completions.get(0).get(30, TimeUnit.SECONDS).status()).isEqualTo(200);
+        assertThat(complete(owner, photoId).status()).isEqualTo(200);
+    }
+
+    private int waiting() {
+        return jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                .query(Integer.class)
+                .single();
+    }
+
+    private static <T> CompletableFuture<T> inThread(Callable<T> call) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        new Thread(() -> {
+                    try {
+                        result.complete(call.call());
+                    } catch (Throwable e) {
+                        result.completeExceptionally(e);
+                    }
+                })
+                .start();
+        return result;
     }
 
     // ---- helpers

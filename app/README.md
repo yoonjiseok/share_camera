@@ -5,10 +5,11 @@ is `../CLAUDE.md`. There is no native app.
 
 Built: joining from a link without a login, Kakao web login and linking (to create a room, or to
 come back on another device), rooms, invite link + QR, gatherings, "사진 찍기" / "사진 고르기",
-upload queue, album (filter, sort, viewer, hearts, remove), saving originals, limit / lock /
-deletion banners, report and block, the room creator's moderation tools, and the three kinds of room (free, prepaid event,
-subscription), their prices, the payer's payment list and refunds. No payment provider is
-connected, so there is no checkout.
+rapid shooting (one photo after another), upload queue, video upload (prepaid rooms), album (filter,
+sort, viewer, hearts, remove), saving originals and "전체 저장" for a whole gathering, limit / lock /
+deletion banners, report and block, the room creator's moderation tools and room deletion, and the
+three kinds of room (free, prepaid event, subscription), their prices, the payer's payment list and
+refunds. No payment provider is connected, so there is no checkout.
 
 ## Setup
 
@@ -55,12 +56,15 @@ Title, meta tags and `lang` are in `public/index.html`.
   ("결제 준비 중이에요") and the `/v1/dev` addresses are not in the bundle. Check after a build:
   `grep -r "/v1/dev" dist` prints nothing.
 - A free room starts one gathering a day: `RoomDetail.gatheringStartBlock` greys "모임 시작하기"
-  with one line (`src/gathering/StartGathering.tsx`), on the room and invite screens.
+  with one line (`src/gathering/StartGathering.tsx`), on the room screen.
 - The creator can move the event date only until the first photo is uploaded
   (`prepaid.canChangeEventDate`); afterwards the event header says why it is fixed.
-- A prepaid room's room screen is its event album (`src/album/AlbumView.tsx`). Before / during /
-  after the upload period and the D-day are worked out in Korean dates (`src/plan/dates.ts`);
-  this is display only, the server decides what it accepts.
+- The room screen (`src/app/rooms/[roomId]/index.tsx`) has two tabs, "사진" and "QR 초대"
+  (`?tab=qr`; `/rooms/{id}/invite` redirects there). The photos tab is `src/album/AlbumView.tsx`
+  showing the open gathering, or a prepaid room's event album; without either it is the start
+  block and the past gatherings.
+- An event room's stage (before / during / after the upload period) and D-day are worked out in
+  Korean dates (`src/plan/dates.ts`); this is display only, the server decides what it accepts.
 - To see the stages locally, move the event with
   `PUT /v1/dev/rooms/{id}/prepaid/event-date`; end a subscription with
   `POST /v1/dev/rooms/{id}/subscription/expire`.
@@ -81,16 +85,16 @@ Title, meta tags and `lang` are in `public/index.html`.
 
 ## Members and moderation
 
-- `RoomDetail` carries `memberCount` and `memberPreview` (the first 8). Lists (the invite screen,
+- `RoomDetail` carries `memberCount` and `memberPreview` (the first 8). Lists (the "QR 초대" tab,
   "친구 고르기", "참여자") page through `GET /v1/rooms/{id}/members` (`src/room/useMembers.ts`);
   search is debounced and the list is never polled. Uploader names in the album come from the
   gathering's `uploaderCounts`.
-- "참여자" (`src/app/rooms/[roomId]/members.tsx`, from "방 설정" and the invite screen) is
+- "참여자" (`src/app/rooms/[roomId]/members.tsx`, from "방 설정" and the "QR 초대" tab) is
   read-only except for the room's creator, who can take out all of a person's photos, kick
   ("내보내기", optionally with the photos) and undo a kick. The creator can also remove other
   people's photos from the viewer ("이 사진 빼기") and in the album's selection mode (200 a call,
   `src/room/remove.ts`). Every removal is confirmed; none can be undone.
-- While the invite link is older than a kick (`inviteLinkPredatesKick`), the room, invite and
+- While the invite link is older than a kick (`inviteLinkPredatesKick`), the room and
   member screens suggest making a new one.
 - A screen of a room answered with 403 `FORBIDDEN` (kicked, or left) shows "이 방에서 나오게 됐어요"
   (`src/room/RoomClosed.tsx`) and drops the room's caches. Waiting uploads to it stop: a chosen
@@ -113,9 +117,8 @@ Title, meta tags and `lang` are in `public/index.html`.
   page's origin in `CORS_ALLOWED_ORIGINS`, and both must be same-site for the cookie to be sent.
 - Logging out without a linked Kakao account loses the participant for good.
 
-Linking Kakao (or a merge) signs out the participant's other browsers: they keep working until
-the access token runs out (at most 30 minutes) or the page is reloaded, then show the start
-screen.
+Linking Kakao (or a merge) signs out the participant's other browsers: the server refuses their
+access token at once, and on their next request they show the start screen.
 
 In a prepaid room only the creator is offered "새 링크 만들기" and renaming.
 
@@ -168,7 +171,8 @@ Web Locks), `thumbnails.ts` (two JPEG copies, one photo at a time).
 - 429 (too many unfinished uploads): no try is counted and no new upload is started for 15 s,
   doubling up to 5 min.
 - Failures are retried with a growing delay (2 s doubling, up to 5 min); coming back online or to
-  the page retries at once. After 8 tries an item is shown as failed, with "다시".
+  the page retries at once. There is no limit on tries: only a photo that trying again cannot help
+  stops, as failed or dropped (see below).
 - A chosen photo whose upload window is over (any kind of room), that an event room refuses
   (upload period, photo caps), both with the server's sentence, whose room no longer counts the
   participant as a member, or that the browser cannot decode (HEIC outside Safari,
@@ -183,7 +187,7 @@ Web Locks), `thumbnails.ts` (two JPEG copies, one photo at a time).
 
 Phones that can share files get the share sheet, one tap per batch of at most 10 files / 50 MB
 (Chrome on Android refuses more); if sharing fails, the rest goes into ZIP files. Elsewhere one
-photo is a download and several are ZIP files (`client-zip`, at most 200 photos / 300 MB each).
+photo is a download and several are ZIP files (`client-zip`, at most 50 photos / 100 MB each).
 
 ## Not verified on a phone
 

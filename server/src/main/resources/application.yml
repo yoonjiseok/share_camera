@@ -88,6 +88,10 @@ app:
     # Uploads started and not finished that one participant / one room may have.
     max-pending-per-uploader: 100
     max-pending-per-room: 1000
+    # An unfinished upload counts towards the room's limits (the pending ones above, a prepaid
+    # room's videos) only this long, and only while its uploader is a member. Upload addresses
+    # live 1 hour.
+    pending-counted-for: 2h
   storage:
     # Cloudflare R2 S3 endpoint, e.g. https://<ACCOUNT_ID>.r2.cloudflarestorage.com
     endpoint: ${STORAGE_ENDPOINT}
@@ -170,6 +174,8 @@ app:
     report: { max: 10, window: 10m }
     # Per participant: asking for part addresses and listing the parts of video uploads.
     upload-parts: { max: 1200, window: 10m }
+    # Per participant: completing an upload, one call per photo or video.
+    upload-complete: { max: 600, window: 10m }
   cors:
     # Comma-separated origins, other than the API's own, that may call with the cookie.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}

@@ -43,6 +43,10 @@ public class RateLimiter {
         check("upload:" + userId, config.uploadStart());
     }
 
+    public void uploadComplete(UUID userId) {
+        check("complete:" + userId, config.uploadComplete());
+    }
+
     public void uploadParts(UUID userId) {
         check("parts:" + userId, config.uploadParts());
     }

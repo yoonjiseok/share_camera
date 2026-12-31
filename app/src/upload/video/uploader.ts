@@ -532,5 +532,3 @@ export function createVideoUploader(deps: VideoDeps) {
     getSnapshot: (): VideoSnapshot => snapshot,
   };
 }
-
-export type VideoUploader = ReturnType<typeof createVideoUploader>;
